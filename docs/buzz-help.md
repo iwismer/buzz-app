@@ -676,10 +676,12 @@ if that desktop app is up and running.
   it again to talk to it there.
 - **Your default agent** (your Bestie) answers new chats and `ask:` searches.
   Set it with **Make my bestie** in an agent's menu. With the optional
-  **Bestie** plugin on, links to its DM or threads, including **In DM** in
-  Activity, open in Bestie. Single-message links, Forward and Members still
-  open in Messages. Without a Bestie, new chats and `ask:` searches use the
-  agent you last started a new chat with; make one your Bestie to keep it fixed.
+  **Bestie** plugin on, links to its DM, threads or messages, including **In DM**
+  in Activity, open in Bestie. Thread links open the thread and briefly mark its
+  root in the chat; message links scroll to the message or open its thread for
+  a reply. Forward and Members still open in Messages. Without a Bestie, new
+  chats and `ask:` searches use the agent you last started a new chat with;
+  make one your Bestie to keep it fixed.
 - **Who agents answer.** An agent acts for its owner, the owner's other agents
   and the owner's workflows. Other people can talk to it, but it won't do work
   for them. Its owner's watches hear their messages the same whether or not
