@@ -1,6 +1,7 @@
 import {
   useContext,
   useEffect,
+  useMemo,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -64,6 +65,11 @@ export function BestieNavigationProvider({
     session.channels.subscribeList,
     () => bestieChat(session.channels.list().channels, viewer, promoted)?.id,
   );
+  // The list changes with every preview; consumers re-render only on the DM.
+  const conversation = useMemo(
+    () => (channelId ? { session, channelId } : undefined),
+    [session, channelId],
+  );
   const bestie = agent?.pubkey;
   const generation = useProfileGeneration(session.profiles);
   // Evictions also count cancelled background reads, so a cache shrink while
@@ -114,9 +120,7 @@ export function BestieNavigationProvider({
       : undefined;
   return (
     <BestieNavigationContext value={mark}>
-      <BestieConversationContext
-        value={channelId ? { session, channelId } : undefined}
-      >
+      <BestieConversationContext value={conversation}>
         {children}
       </BestieConversationContext>
     </BestieNavigationContext>
