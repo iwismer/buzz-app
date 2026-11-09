@@ -143,8 +143,9 @@ export type ThreadPanelProps = {
   localOnly?: boolean | undefined;
   /** The hosting tab strip owns the title, close and Escape. */
   tabbed?: boolean | undefined;
-  /** Called with the reader's verified thread root once it is known. */
-  onResolvedRoot?: ((rootId: string) => void) | undefined;
+  /** Called with the reader's verified thread root once it is known, and
+   * again for each message it confirms under that root, naming the message. */
+  onResolvedRoot?: ((rootId: string, messageId: string) => void) | undefined;
   /** Workspace identity is retained when a link's claimed root was wrong. */
   onDifferentThread?: ((requested: string, kept: string) => void) | undefined;
   /** Retry a failed routed opening with fresh navigation authority. */
@@ -917,6 +918,11 @@ function ThreadMessages({
     else if (resolvedRoot)
       markThreadRoot(session.scope, channelId, resolvedRoot, true);
   }, [rootMissing, resolvedRoot, session.scope, channelId, messageId]);
+  // `messageId` is the message this reader settled on: a reply selected in
+  // the shown thread is confirmed under its root only once retarget agrees.
+  useEffect(() => {
+    if (resolvedRoot) reportRoot.current?.(resolvedRoot, messageId);
+  }, [resolvedRoot, messageId]);
   // Read the current root only when sharing; paging must not invalidate every reply row.
   const getThreadRoot = useCallback(() => {
     const current = view.snapshot();

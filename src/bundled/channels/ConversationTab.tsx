@@ -68,7 +68,7 @@ type ConversationTabProps = {
   /** Host navigator for conversation-level actions such as forwarding. */
   navigator?: Navigation | undefined;
   onRetryNavigation?: (() => void) | undefined;
-  onResolvedRoot?: ((rootId: string) => void) | undefined;
+  onResolvedRoot?: ((rootId: string, messageId: string) => void) | undefined;
   onDifferentThread?: ((requested: string, kept: string) => void) | undefined;
   /** Where this conversation lives, when it can open there. */
   parent?: ThreadPanelProps["parent"];
