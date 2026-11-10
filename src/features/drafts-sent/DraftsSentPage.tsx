@@ -20,6 +20,7 @@ import {
   useChannelRoster,
   useRelayConnection,
 } from "../../features/relay/react";
+import { useRecoverableRead } from "../../features/relay/RecoveryNotice";
 import { messageAuthor } from "../../features/relay/fold";
 import type { Navigation } from "../../features/navigation/controller";
 import { newMessageTarget } from "../channel-navigation/new-message-route";
@@ -266,6 +267,11 @@ function ScopedPage({
   const [notice, setNotice] = useState<string>();
   const searchInput = useRef<HTMLInputElement>(null);
   const { sent, refresh: refreshSent } = useSent(session, viewer);
+  // A connectivity failure belongs to the app's recovery notice, which retries
+  // the read on its own; only other failures show this page's Retry.
+  const { quiet: sentQuiet } = useRecoverableRead(session.recovery, sent, () =>
+    refreshSent.current(),
+  );
 
   const byId = useMemo(
     () => new Map(channels.map((channel) => [channel.id, channel])),
@@ -538,7 +544,7 @@ function ScopedPage({
     matches(text(row), row.place.title, search),
   );
   const sentLoading =
-    (sent.status === "loading" || sent.status === "idle") &&
+    (sent.status === "loading" || sent.status === "idle" || sentQuiet) &&
     !sent.events.length;
 
   /** In channel, a thread opens beside its root there, as other threads' links do. */
@@ -896,7 +902,7 @@ function ScopedPage({
           <div className={styles.draftList}>
             {view === "sent" && searchField}
             <div className={styles.section}>
-              {sent.status === "error" && (
+              {sent.status === "error" && !sentQuiet && (
                 <div
                   role="alert"
                   className={`${styles.notice} ${styles.sectionCopy}`}
