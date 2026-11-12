@@ -1575,6 +1575,9 @@ function MessageRowContent({
   const summaryParticipants = summaryWithoutAuthor
     ? row.participants.filter((id) => id !== row.authorId)
     : row.participants;
+  // Agent-audience replies fold into the thread's collapsed activity, so the
+  // count names only the replies a person reads; any reply still opens it.
+  const readReplyCount = row.replyCount - (row.agentReplyCount ?? 0);
   const renderMessageSummary = (activity?: MessageSummaryActivity) => {
     const remainingThreadAgents = threadAgents.filter(
       (agent) => !activity?.participants.includes(agent.pubkey),
@@ -1615,7 +1618,7 @@ function MessageRowContent({
             type="button"
             aria-label={
               row.replyCount > 0
-                ? `View thread: ${row.replyCount} ${row.replyCount === 1 ? "reply" : "replies"}${unreadLabel ? `. ${unreadLabel}` : ""}${workingLabel ? `. ${workingLabel}` : ""}${activity ? `. ${activity.label}` : ""}${threadDraft ? ". Draft reply" : ""}`
+                ? `View thread${readReplyCount > 0 ? `: ${readReplyCount} ${readReplyCount === 1 ? "reply" : "replies"}` : ""}${unreadLabel ? `. ${unreadLabel}` : ""}${workingLabel ? `. ${workingLabel}` : ""}${activity ? `. ${activity.label}` : ""}${threadDraft ? ". Draft reply" : ""}`
                 : `View thread: ${[
                     ...(activity
                       ? [remainingWorkingLabel, activity.label]
@@ -1643,7 +1646,7 @@ function MessageRowContent({
               }
               draft={threadDraft}
               replied={row.replyCount > 0}
-              count={activity ? 0 : row.replyCount}
+              count={activity ? 0 : readReplyCount}
               participants={summaryParticipants}
               profiles={participantProfiles}
               agentPubkeys={agentPubkeys}

@@ -246,6 +246,10 @@ export type ChannelMessage = Readonly<{
    * replies wait for the relay's summary).
    * Falls back to direct replies when the summary lacks a valid descendant total. */
   replyCount: number;
+  /** How many of `replyCount` are signed `audience=agents`: replies the thread
+   * folds into its collapsed agent activity. Absent when none, or when the
+   * relay does not report it. */
+  agentReplyCount?: number | undefined;
   /** Authors of this client's own reply sends no summary has counted yet, even
    * when the relay already lists them (so an own reply's avatar shows, first,
    * before the relay's summary arrives), followed by the other pubkeys the relay

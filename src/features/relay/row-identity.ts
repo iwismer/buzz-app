@@ -94,6 +94,7 @@ function sameRow(left: ChannelMessage, right: ChannelMessage) {
     left.sentFromThread?.rootId === right.sentFromThread?.rootId &&
     left.sentFromThread?.excerpt === right.sentFromThread?.excerpt &&
     left.replyCount === right.replyCount &&
+    left.agentReplyCount === right.agentReplyCount &&
     sameArray(left.participants, right.participants)
   );
 }
