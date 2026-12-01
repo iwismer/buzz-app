@@ -29,7 +29,10 @@ export function metadataName(event: RelayEvent): string | undefined {
 const noMembers: readonly string[] = Object.freeze([]);
 
 /** Distinct valid member keys of a signed roster, optionally with one role. */
-function rosterKeys(roster: RelayEvent, role?: string): readonly string[] {
+export function rosterKeys(
+  roster: RelayEvent,
+  role?: string,
+): readonly string[] {
   // biome-ignore lint/plugin: signed roster members stay frozen in production; frozen arrays count as stable
   return Object.freeze(
     [
@@ -558,7 +561,7 @@ export class DiscoveryState {
   }
   private summarize(id: string): ChannelSummary {
     const event = this.metadata.get(id);
-    // The relay tags a system roster too, so a roster that arrives before its
+    // The relay tags system and group rosters too, so a roster that arrives before its
     // metadata (the full pass reads names later) never lists as a channel.
     const roster = this.rosters.get(id);
     const parsed = roster && this.parse(roster);
@@ -569,12 +572,15 @@ export class DiscoveryState {
         ? tag(event, "t")
         : roster && hasTag(roster, "t", "system")
           ? "system"
-          : undefined;
+          : roster && hasTag(roster, "t", "group")
+            ? "group"
+            : undefined;
     const channelType =
       type === "stream" ||
       type === "forum" ||
       type === "dm" ||
       type === "system" ||
+      type === "group" ||
       (type === "solo" && this.isSolo(id))
         ? type
         : undefined;
@@ -712,13 +718,17 @@ export class DiscoveryState {
     this.lastReadable = { changes: this.changes, channels };
     return channels;
   }
-  /** The channel list. System channels (NIP-CL) hold app data, not
-   * conversation: they stay readable through get() but never list here. */
+  /** The channel list. System channels (NIP-CL) hold app data and groups
+   * hold people, not conversation: they stay readable through get() but never
+   * list here. */
   channels(
     readable: readonly ChannelSummary[] = this.readable(),
   ): ChannelSummary[] {
     return readable
-      .filter((channel) => channel.channelType !== "system")
+      .filter(
+        (channel) =>
+          channel.channelType !== "system" && channel.channelType !== "group",
+      )
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 }

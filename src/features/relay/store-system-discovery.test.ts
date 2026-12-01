@@ -275,3 +275,80 @@ it("keeps a confirmed system channel's saved history when a full pass completes"
     owner.dispose();
   }
 });
+
+it("keeps a group the viewer is in readable across full passes, never listed", async () => {
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const owner = createRelaySession({
+    ...wire.transport,
+    channelIdentity: true,
+    groups: true,
+  });
+  const channels = owner.session.channels;
+  const group = "44444444-4444-4444-8444-444444444444";
+  const groupRoster = signed(relay, {
+    kind: 39002,
+    content: "",
+    tags: [
+      ["d", group],
+      ["t", "group"],
+      ["p", viewer.pubkey, "", "member"],
+    ],
+  });
+  const groupMetadata = metadata(relay, group, "Release captains", undefined, [
+    ["public"],
+    ["admin_adds"],
+    ["t", "group"],
+  ]);
+  // Like system channels, the relay leaves groups out of the `#p` read, so a
+  // pass asks for them by type too.
+  async function groupPass(groupRosters: readonly RelayEvent[]) {
+    await vi.waitFor(() => expect(wire.pending).toHaveLength(1));
+    const systemRead = wire.next();
+    expect(systemRead.filters[0]).toMatchObject({ "#t": ["system"] });
+    systemRead.respond([]);
+    await vi.waitFor(() => expect(wire.pending).toHaveLength(1));
+    const groupRead = wire.next();
+    expect(groupRead.filters).toEqual([
+      expect.objectContaining({
+        kinds: [39002],
+        "#p": [viewer.pubkey],
+        "#t": ["group"],
+      }),
+    ]);
+    groupRead.respond([...groupRosters]);
+    await vi.waitFor(() => expect(wire.pending).toHaveLength(1));
+    const rosterRead = wire.next();
+    expect(rosterRead.filters[0]).not.toHaveProperty("#t");
+    rosterRead.respond([roster(relay, other, [viewer.pubkey])]);
+    await vi.waitFor(() => {
+      for (const request of wire.pending.splice(0))
+        request.respond(
+          (request.filters[0]?.["#d"] ?? []).map((id) =>
+            id === group
+              ? groupMetadata
+              : metadata(relay, id, "Existing", undefined, [["public"]]),
+          ),
+        );
+      expect(owner.session.live.snapshot().roster.state).toBe("verified");
+    });
+  }
+  try {
+    channels.ensureList();
+    await groupPass([groupRoster]);
+    expect(channels.get?.(group)).toMatchObject({
+      channelType: "group",
+      name: "Release captains",
+    });
+    expect(channels.list().channels.map((channel) => channel.id)).toEqual([
+      other,
+    ]);
+    channels.refreshList?.();
+    await groupPass([groupRoster]);
+    expect(channels.get?.(group)).toMatchObject({ channelType: "group" });
+    expect(channels.list().channels.map((channel) => channel.id)).toEqual([
+      other,
+    ]);
+  } finally {
+    owner.dispose();
+  }
+});

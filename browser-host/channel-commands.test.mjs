@@ -56,7 +56,8 @@ it("admits stream and NIP-CL system channel creation only", () => {
   });
   expect(validChannelCommand(create("stream"))).toBe(true);
   expect(validChannelCommand(create("system"))).toBe(true);
-  for (const type of ["dm", "forum", "session", "System", ""])
+  expect(validChannelCommand(create("group"))).toBe(true);
+  for (const type of ["dm", "forum", "session", "System", "Group", ""])
     expect(validChannelCommand(create(type))).toBe(false);
 });
 

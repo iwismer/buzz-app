@@ -57,3 +57,34 @@ it("loses a system channel when a complete read omits it", () => {
   state.retain(new Set(), new Map([["records", members]]));
   expect(state.get("records")).toBeUndefined();
 });
+
+it("reads an open group by id but never lists it, even for its members", () => {
+  const viewer = keypair(),
+    relay = keypair();
+  const state = new DiscoveryState(viewer.pubkey, relay.pubkey);
+  state.accept(
+    signed(relay, {
+      kind: 39000,
+      content: "",
+      tags: [["d", "design"], ["name", "Design"], ["public"], ["t", "group"]],
+    }),
+  );
+  state.accept(
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      tags: [
+        ["d", "design"],
+        ["t", "group"],
+        ["p", viewer.pubkey],
+      ],
+    }),
+  );
+  expect(state.get("design")).toMatchObject({
+    id: "design",
+    name: "Design",
+    channelType: "group",
+    members: [viewer.pubkey],
+  });
+  expect(state.channels()).toEqual([]);
+});

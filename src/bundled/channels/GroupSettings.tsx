@@ -1,0 +1,770 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  administerMember,
+  type MemberResult,
+} from "../../features/channel-members/administration";
+import {
+  canRemoveMember,
+  canSetMemberRole,
+  type MemberRole,
+} from "../../features/channel-members/administration-protocol";
+import { RecipientPicker } from "../../features/direct-messages/RecipientPicker";
+import type { Recipient } from "../../features/direct-messages/usePeople";
+import type { Navigation } from "../../features/navigation/controller";
+import type { PageNavigation } from "../../features/navigation/service";
+import {
+  useVerifiedNames,
+  withVerifiedNames,
+} from "../../features/profiles/useVerifiedNames";
+import type { ChannelSummary } from "../../features/relay/contracts";
+import { useHeaderChannel } from "../../features/relay/listed-channel";
+import { useRelayConnection } from "../../features/relay/react";
+import type { RelayData } from "../../features/relay/service";
+import type { RelaySession } from "../../features/relay/session";
+import { selectProfiles } from "../../features/relay/profile-selection";
+import { useIdentityNames } from "../../features/identity-names/react";
+import { avatarMedia } from "../../shared/avatar-source";
+import {
+  CaretLeftIcon,
+  CaretRightIcon,
+  DotsThreeIcon,
+  PlusIcon,
+  UsersIcon,
+  UsersPlusIcon,
+} from "../../shared/design-system/icons";
+import { Avatar } from "../../shared/design-system/ui/Avatar";
+import { Button } from "../../shared/design-system/ui/Button";
+import { Dialog } from "../../shared/design-system/ui/Dialog";
+import { EmptyState } from "../../shared/design-system/ui/EmptyState";
+import { Field } from "../../shared/design-system/ui/Field";
+import { Header, InlineHeader } from "../../shared/design-system/ui/Header";
+import { IconButton } from "../../shared/design-system/ui/IconButton";
+import { Input } from "../../shared/design-system/ui/Input";
+import { LoadingRegion } from "../../shared/design-system/ui/LoadingRegion";
+import {
+  MenuItem,
+  MenuPopup,
+  MenuRoot,
+  MenuTrigger,
+} from "../../shared/design-system/ui/Menu";
+import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
+import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
+import { Textarea } from "../../shared/design-system/ui/Textarea";
+import { useToastNotification } from "../../shared/design-system/ui/Toast";
+import { abbreviatedPublicKey } from "../../shared/identity/public-key";
+import styles from "./GroupSettings.module.css";
+
+/** A group's page is this card's route: `{ group: <channel id> }`. */
+export function groupRoute(navigation: PageNavigation | undefined) {
+  const params =
+    navigation?.target.kind === "settings" &&
+    navigation.target.route?.version === 1
+      ? navigation.target.route.params
+      : undefined;
+  const group =
+    params && typeof params === "object" && !Array.isArray(params)
+      ? (params as Readonly<Record<string, unknown>>).group
+      : undefined;
+  return typeof group === "string" && group ? group : undefined;
+}
+
+const message = (reason: unknown, fallback: string) =>
+  reason instanceof Error && reason.message ? reason.message : fallback;
+const people = (count: number) =>
+  count === 1 ? "1 person" : `${count} people`;
+const noPeople: Recipient[] = [];
+const noKeys: readonly string[] = [];
+
+/** Settings → Groups: the community's groups of people, listed and managed
+ * through their channel's membership. Groups never join the channel list. */
+export function GroupSettings({
+  relay,
+  navigator,
+  section,
+  navigation,
+}: {
+  relay: RelayData;
+  navigator: Pick<Navigation, "open">;
+  /** This card's Settings section id, for its own routes. */
+  section: string;
+  navigation?: PageNavigation | undefined;
+}) {
+  const connection = useRelayConnection(relay);
+  const group = groupRoute(navigation);
+  const open = (id?: string) =>
+    void navigator.open({
+      version: 1,
+      kind: "settings",
+      section,
+      ...(id ? { route: { version: 1, params: { group: id } } } : {}),
+    });
+  if (connection.status !== "ready")
+    return (
+      <section aria-labelledby="groups-settings-title">
+        <Header id="groups-settings-title" title="Groups" />
+      </section>
+    );
+  const partition = connection.scope ?? "";
+  const scope = `${partition}:${connection.generation}`;
+  return group ? (
+    <GroupPage
+      key={`${scope}:${group}`}
+      session={connection.session}
+      scope={partition}
+      id={group}
+      onBack={() => open()}
+    />
+  ) : (
+    <GroupList
+      key={scope}
+      session={connection.session}
+      scope={partition}
+      onOpen={open}
+    />
+  );
+}
+
+/** Reads the community's groups once each time the list shows. */
+function useGroups(session: RelaySession) {
+  const [state, setState] = useState<{
+    groups?: readonly ChannelSummary[];
+    error?: string;
+  }>({});
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the read.
+  useEffect(() => {
+    const find = session.channels.findGroups;
+    if (!find) {
+      setState({ error: "Groups aren't available in this community." });
+      return;
+    }
+    const controller = new AbortController();
+    setState((current) => (current.groups ? { groups: current.groups } : {}));
+    find({ signal: controller.signal }).then(
+      (groups) => setState({ groups }),
+      (error) => {
+        if (!controller.signal.aborted)
+          setState({ error: message(error, "Groups couldn't load.") });
+      },
+    );
+    return () => controller.abort();
+  }, [session, attempt]);
+  return { ...state, retry: () => setAttempt((n) => n + 1) };
+}
+
+function GroupList({
+  session,
+  scope,
+  onOpen,
+}: {
+  session: RelaySession;
+  scope: string;
+  onOpen(id: string): void;
+}) {
+  const { groups, error, retry } = useGroups(session);
+  const [creating, setCreating] = useState(false);
+  const viewer = session.viewer;
+  const mine = groups?.filter(
+    (group) => viewer && group.members?.includes(viewer),
+  );
+  const others = groups?.filter(
+    (group) => !viewer || !group.members?.includes(viewer),
+  );
+  const row = (group: ChannelSummary) => (
+    <PreferenceRow
+      key={group.id}
+      icon={<UsersIcon size={16} aria-hidden="true" />}
+      title={group.name}
+      subtitle={people(group.members?.length ?? 0)}
+      trailing={<CaretRightIcon size={16} aria-hidden="true" />}
+      onClick={() => onOpen(group.id)}
+    />
+  );
+  const newGroup = (
+    <Button onClick={() => setCreating(true)}>
+      <PlusIcon size={14} aria-hidden="true" /> New group
+    </Button>
+  );
+  return (
+    <section aria-labelledby="groups-settings-title">
+      <Header
+        id="groups-settings-title"
+        title="Groups"
+        subtitle="Named lists of people in this community. Anyone here can see who's in a group."
+        actions={groups?.length ? newGroup : undefined}
+      />
+      <LoadingRegion
+        statusVisibility="screen-reader"
+        pending={!groups && !error}
+        label="Loading groups…"
+        feedback={
+          error ? (
+            <EmptyState
+              icon={<UsersIcon />}
+              title="Groups couldn't load"
+              description={error}
+              action={<Button onClick={retry}>Try again</Button>}
+            />
+          ) : undefined
+        }
+      >
+        {groups &&
+          (groups.length ? (
+            <div className={styles.stack}>
+              {!!mine?.length && (
+                <div className={styles.section}>
+                  <InlineHeader title="Your groups" />
+                  <SettingsGroup>{mine.map(row)}</SettingsGroup>
+                </div>
+              )}
+              {!!others?.length && (
+                <div className={styles.section}>
+                  <InlineHeader title="Other groups" />
+                  <SettingsGroup>{others.map(row)}</SettingsGroup>
+                </div>
+              )}
+            </div>
+          ) : (
+            <EmptyState
+              icon={<UsersIcon />}
+              title="No groups yet"
+              description="Create a group to keep a list of people you work with. You'll be its owner."
+              action={newGroup}
+            />
+          ))}
+      </LoadingRegion>
+      {creating && (
+        <NewGroupDialog
+          session={session}
+          scope={scope}
+          onClose={() => setCreating(false)}
+          onCreated={(id) => {
+            setCreating(false);
+            onOpen(id);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/** People chosen in a picker, named by their current verified names. */
+function usePicked(session: RelaySession) {
+  const [picked, setPicked] = useState<Recipient[]>(noPeople);
+  const verified = useVerifiedNames(session, picked);
+  const profiles = useSyncExternalStore(
+    session.profiles.subscribe,
+    session.profiles.snapshot,
+  );
+  const labels = useMemo(
+    () => withVerifiedNames(picked, verified, profiles),
+    [picked, verified, profiles],
+  );
+  return { picked, setPicked, labels };
+}
+
+/** Adds each person as a plain member, one fresh roster read at a time.
+ * Tries everyone; returns who wasn't added and why, if anyone. */
+async function addPeople(
+  session: RelaySession,
+  group: string,
+  keys: readonly string[],
+) {
+  const missed: string[] = [];
+  let failure: string | undefined;
+  let unconfirmed = false;
+  for (const pubkey of keys) {
+    const result: MemberResult = await administerMember(
+      session.memberAdministration,
+      group,
+      pubkey,
+      (role) => (role ? undefined : { expectedRole: "absent", role: "member" }),
+    );
+    if (result.status === "failed") {
+      missed.push(pubkey);
+      failure ??= result.error;
+    } else if (result.status === "uncertain") unconfirmed = true;
+  }
+  if (!missed.length && !unconfirmed) return;
+  const error = missed.length
+    ? `${keys.length === 1 ? "Couldn't add that person." : `Couldn't add ${missed.length} of ${keys.length} people.`}${failure ? ` ${failure}` : ""}`
+    : "Some additions are unconfirmed. Check the member list before trying again.";
+  return { missed, error };
+}
+
+function NewGroupDialog({
+  session,
+  scope,
+  onClose,
+  onCreated,
+}: {
+  session: RelaySession;
+  scope: string;
+  onClose(): void;
+  onCreated(id: string): void;
+}) {
+  const notify = useToastNotification();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const { picked, setPicked, labels } = usePicked(session);
+  const [typed, setTyped] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  // A creation left behind would confirm into a later dialog.
+  const close = () => {
+    session.channelCreation.forget();
+    onClose();
+  };
+  const create = async () => {
+    if (pending || !name.trim() || typed) return;
+    setPending(true);
+    setError("");
+    try {
+      const id = await session.channelCreation.create({
+        name,
+        description,
+        visibility: "open",
+        group: true,
+      });
+      const failed = await addPeople(
+        session,
+        id,
+        picked.map((person) => person.pubkey),
+      );
+      if (failed) notify(failed.error, "error");
+      onCreated(id);
+    } catch (reason) {
+      setError(message(reason, "The group couldn't be created."));
+      setPending(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      preventClose={pending}
+      title="New group"
+      description="You'll be the owner. You can add admins and more people later."
+      actions={
+        <>
+          <Button disabled={pending} onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            variant="prominent"
+            loading={pending}
+            disabled={!name.trim() || typed}
+            onClick={() => void create()}
+          >
+            Create group
+          </Button>
+        </>
+      }
+    >
+      <form
+        className={styles.section}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void create();
+        }}
+      >
+        <Field label="Name" error={error || undefined}>
+          <Input
+            value={name}
+            maxLength={120}
+            disabled={pending}
+            autoFocus
+            onChange={(event) => setName(event.target.value)}
+          />
+        </Field>
+        <Field label="Description" optional>
+          <Textarea
+            rows={2}
+            maxLength={1000}
+            value={description}
+            disabled={pending}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </Field>
+        <Field label="People" optional nativeLabel={false}>
+          <RecipientPicker
+            session={session}
+            scope={scope}
+            selected={picked}
+            labels={labels}
+            disabled={pending}
+            peopleOnly
+            maxRecipients={32}
+            appearance="field"
+            initiallyOpen={false}
+            searchOnly
+            onChange={setPicked}
+            onTyped={setTyped}
+            onComplete={() => {}}
+          />
+        </Field>
+        <p className="text-body-sm text-subtle">
+          Only owners and admins can add people. Anyone in the community can see
+          who's in it.
+        </p>
+      </form>
+    </Dialog>
+  );
+}
+
+const roleLabel: Partial<Record<MemberRole, string>> = {
+  owner: "Owner",
+  admin: "Admin",
+};
+
+function GroupPage({
+  session,
+  scope,
+  id,
+  onBack,
+}: {
+  session: RelaySession;
+  scope: string;
+  id: string;
+  onBack(): void;
+}) {
+  const notify = useToastNotification();
+  const viewer = session.viewer ?? "";
+  const name = useHeaderChannel(session.channels, id, (group) =>
+    group?.channelType === "group" ? group.name : undefined,
+  );
+  const description = useHeaderChannel(session.channels, id, (group) =>
+    group?.channelType === "group" ? group.description : undefined,
+  );
+  // A group read by link or after a restart is not in discovery yet.
+  const [lookup, setLookup] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries the read.
+  useEffect(() => {
+    if (name !== undefined) return;
+    setLookup("");
+    const controller = new AbortController();
+    void session.channels.findGroups?.({ signal: controller.signal }).then(
+      (groups) => {
+        if (!groups.some((group) => group.id === id))
+          setLookup("This group couldn't be found.");
+      },
+      (error) => {
+        if (!controller.signal.aborted)
+          setLookup(message(error, "This group couldn't load."));
+      },
+    );
+    return () => controller.abort();
+  }, [session, id, name, attempt]);
+  // Only while the group is unread: once its name arrives, it was found.
+  const missing = name === undefined ? lookup : "";
+  const admin = session.memberAdministration;
+  const state = useSyncExternalStore(
+    admin.subscribe,
+    () => admin.snapshot(id),
+    () => admin.snapshot(id),
+  );
+  useEffect(() => {
+    void admin.refresh(id).catch(() => {});
+  }, [admin, id]);
+  const authority = state.authority;
+  const members = useMemo(
+    () =>
+      Object.keys(authority.roles).sort((a, b) =>
+        a === viewer ? -1 : b === viewer ? 1 : 0,
+      ),
+    [authority.roles, viewer],
+  );
+  const profiles = useMemo(
+    () => selectProfiles(session.profiles, members),
+    [session.profiles, members],
+  );
+  const profileMap = useSyncExternalStore(
+    profiles.subscribe,
+    profiles.snapshot,
+  );
+  useEffect(() => {
+    if (members.length)
+      void session.profiles.ensure(members, "background").catch(() => {});
+  }, [session.profiles, members]);
+  const label = useIdentityNames(session.names);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<string>();
+  const change = async (
+    pubkey: string,
+    role: "admin" | "member" | "remove",
+    current: MemberRole,
+  ) => {
+    setBusy(pubkey);
+    const result = await administerMember(admin, id, pubkey, (stored) =>
+      stored === current ? { expectedRole: current, role } : undefined,
+    );
+    setBusy(undefined);
+    if (result.status === "failed")
+      notify(result.error ?? "That change didn't go through.", "error");
+    else if (result.status === "uncertain")
+      notify("That change is unconfirmed. Check the member list.", "info");
+  };
+  const title = name ?? (missing ? "Group" : "");
+  return (
+    <section aria-labelledby="group-settings-title">
+      <div className={styles.pageHeader}>
+        <div className={styles.navigation}>
+          <IconButton
+            aria-label="Back to Groups"
+            title="Back to Groups"
+            hint="familiar"
+            icon={<CaretLeftIcon />}
+            onClick={onBack}
+          />
+        </div>
+        <div className={styles.heading}>
+          <Header
+            id="group-settings-title"
+            title={<span className={styles.pageTitle}>{title}</span>}
+            subtitle={
+              description ||
+              "Owners and admins add and remove people. Anyone in the community can see who's in it."
+            }
+            actions={
+              !missing && authority.canManage ? (
+                <Button onClick={() => setAdding(true)}>
+                  <UsersPlusIcon size={14} aria-hidden="true" /> Add people
+                </Button>
+              ) : undefined
+            }
+          />
+        </div>
+      </div>
+      {missing ? (
+        <EmptyState
+          icon={<UsersIcon />}
+          title="Group unavailable"
+          description={missing}
+          action={
+            <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+          }
+        />
+      ) : (
+        <div className={styles.section}>
+          <InlineHeader
+            title={
+              state.status === "ready"
+                ? `Members · ${members.length}`
+                : "Members"
+            }
+          />
+          <LoadingRegion
+            statusVisibility="screen-reader"
+            pending={state.status !== "ready" && state.status !== "error"}
+            label="Loading members…"
+            feedback={
+              state.status === "error" ? (
+                <EmptyState
+                  icon={<UsersIcon />}
+                  title="Members couldn't load"
+                  description={state.error}
+                  action={
+                    <Button
+                      onClick={() => void admin.refresh(id).catch(() => {})}
+                    >
+                      Try again
+                    </Button>
+                  }
+                />
+              ) : undefined
+            }
+          >
+            {state.status === "ready" && (
+              <SettingsGroup>
+                {members.map((pubkey) => {
+                  const role = authority.roles[pubkey] ?? "unknown";
+                  const profile = profileMap.get(pubkey);
+                  const shown = label(
+                    pubkey,
+                    profile?.name ?? abbreviatedPublicKey(pubkey) ?? pubkey,
+                  );
+                  const canPromote = canSetMemberRole(
+                    authority,
+                    viewer,
+                    pubkey,
+                    role === "admin" ? "member" : "admin",
+                  );
+                  const canRemove = canRemoveMember(authority, viewer, pubkey);
+                  return (
+                    <PreferenceRow
+                      key={pubkey}
+                      icon={
+                        <Avatar
+                          alt=""
+                          fallback={shown}
+                          src={avatarMedia(profile?.picture, session.media)}
+                          size="small"
+                          shape="circle"
+                        />
+                      }
+                      title={pubkey === viewer ? `${shown} (you)` : shown}
+                      trailing={
+                        canPromote || canRemove ? (
+                          <span className={styles.trailing}>
+                            {roleLabel[role] && (
+                              <span className="text-body-sm text-subtle">
+                                {roleLabel[role]}
+                              </span>
+                            )}
+                            <MenuRoot>
+                              <MenuTrigger
+                                render={
+                                  <IconButton
+                                    aria-label={`Options for ${shown}`}
+                                    title={`Options for ${shown}`}
+                                    size="xs"
+                                    disabled={busy === pubkey}
+                                    icon={
+                                      <DotsThreeIcon
+                                        size={16}
+                                        aria-hidden="true"
+                                      />
+                                    }
+                                  />
+                                }
+                              />
+                              <MenuPopup align="end" size="compact">
+                                {canPromote && (
+                                  <MenuItem
+                                    onClick={() =>
+                                      void change(
+                                        pubkey,
+                                        role === "admin" ? "member" : "admin",
+                                        role,
+                                      )
+                                    }
+                                  >
+                                    {role === "admin"
+                                      ? "Remove admin"
+                                      : "Make admin"}
+                                  </MenuItem>
+                                )}
+                                {canRemove && (
+                                  <MenuItem
+                                    tone="danger"
+                                    onClick={() =>
+                                      void change(pubkey, "remove", role)
+                                    }
+                                  >
+                                    Remove from group
+                                  </MenuItem>
+                                )}
+                              </MenuPopup>
+                            </MenuRoot>
+                          </span>
+                        ) : roleLabel[role] ? (
+                          <span className="text-body-sm text-subtle">
+                            {roleLabel[role]}
+                          </span>
+                        ) : undefined
+                      }
+                    />
+                  );
+                })}
+              </SettingsGroup>
+            )}
+          </LoadingRegion>
+        </div>
+      )}
+      {adding && (
+        <AddPeopleDialog
+          session={session}
+          scope={scope}
+          group={id}
+          members={members}
+          onClose={() => setAdding(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+function AddPeopleDialog({
+  session,
+  scope,
+  group,
+  members = noKeys,
+  onClose,
+}: {
+  session: RelaySession;
+  scope: string;
+  group: string;
+  members?: readonly string[];
+  onClose(): void;
+}) {
+  const { picked, setPicked, labels } = usePicked(session);
+  const [typed, setTyped] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const add = async () => {
+    if (pending || !picked.length || typed) return;
+    setPending(true);
+    setError("");
+    const failed = await addPeople(
+      session,
+      group,
+      picked.map((person) => person.pubkey),
+    );
+    if (failed) {
+      // Keep only who still needs adding, so trying again retries them.
+      if (failed.missed.length)
+        setPicked((current) =>
+          current.filter((person) => failed.missed.includes(person.pubkey)),
+        );
+      setError(failed.error);
+      setPending(false);
+    } else onClose();
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      preventClose={pending}
+      title="Add people"
+      description="They can see the group and its members. Only owners and admins can add people."
+      actions={
+        <>
+          <Button disabled={pending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="prominent"
+            loading={pending}
+            disabled={!picked.length || typed}
+            onClick={() => void add()}
+          >
+            Add
+          </Button>
+        </>
+      }
+    >
+      <Field label="People" error={error || undefined} nativeLabel={false}>
+        <RecipientPicker
+          session={session}
+          scope={scope}
+          selected={picked}
+          labels={labels}
+          disabled={pending}
+          excludedPubkeys={members}
+          peopleOnly
+          maxRecipients={32}
+          appearance="field"
+          searchOnly
+          onChange={setPicked}
+          onTyped={setTyped}
+          onComplete={() => {}}
+        />
+      </Field>
+    </Dialog>
+  );
+}

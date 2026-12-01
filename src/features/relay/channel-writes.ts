@@ -227,6 +227,7 @@ export function createChannelWrites(
       member?: string;
       members?: readonly string[];
       system?: boolean | undefined;
+      group?: boolean | undefined;
     } = {},
     soloOnly = true,
   ) {
@@ -235,14 +236,16 @@ export function createChannelWrites(
     // Aborted once the gate decides, so a still-running exact read releases
     // its reader slot instead of holding it until the connection closes.
     const exact = new AbortController();
-    // A system channel never lists; `get` carries it once discovery is ready.
+    // A system channel or group never lists; `get` carries it once
+    // discovery is ready.
+    const hidden = expected.system ? "system" : expected.group && "group";
     const found = (
       matches: (channel: ChannelSummary) => boolean | undefined,
     ) => {
-      if (!expected.system) return channels.list().channels.some(matches);
+      if (!hidden) return channels.list().channels.some(matches);
       const channel = channels.get?.(id);
       return (
-        channel?.channelType === "system" && !channel.cached && matches(channel)
+        channel?.channelType === hidden && !channel.cached && matches(channel)
       );
     };
     const wait = new Promise<void>((resolve, reject) => {
@@ -823,6 +826,8 @@ export function createChannelWrites(
         labels?: readonly string[] | undefined;
         /** NIP-CL system channel: left out of reads that do not name it. */
         system?: boolean | undefined;
+        /** A group of people: left out of reads that do not name it. */
+        group?: boolean | undefined;
         migration?: string | undefined;
       }> = {},
     ) {
@@ -840,6 +845,8 @@ export function createChannelWrites(
         throw new Error("Keep the channel description under 1,000 characters.");
       if (options.labels?.includes(SOLO_LABEL))
         throw new Error("Start a Solo chat from Solo instead.");
+      if (options.system && options.group)
+        throw new Error("Choose one channel type.");
       if (
         ttlSeconds !== undefined &&
         (!Number.isInteger(ttlSeconds) ||
@@ -855,7 +862,10 @@ export function createChannelWrites(
             ["h", id],
             ["name", name],
             ["visibility", visibility],
-            ["channel_type", options.system ? "system" : "stream"],
+            [
+              "channel_type",
+              options.system ? "system" : options.group ? "group" : "stream",
+            ],
             ...(about ? [["about", about]] : []),
             ...(ttlSeconds ? [["ttl", String(ttlSeconds)]] : []),
             ...labelTags,

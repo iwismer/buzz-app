@@ -16,6 +16,8 @@ export type ChannelCreationInput = Readonly<{
   labels?: readonly string[] | undefined;
   /** Create a NIP-CL system channel: left out of channel lists. */
   system?: true | undefined;
+  /** Create a group: a list of people, left out of channel lists. */
+  group?: true | undefined;
   /** Source label for an imported channel creation. */
   migration?: string | undefined;
   setup?: ChannelSetup | undefined;

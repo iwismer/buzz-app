@@ -100,6 +100,11 @@ if that desktop app is up and running.
   elsewhere and keep working while that computer is off, but can't open its
   files.
 - **Teams**: saved groups of agents that can be mentioned together and carry instructions.
+- **Groups**: named lists of people in a community, in **Settings → Groups**.
+  Anyone can make one and becomes its owner. Owners and admins add and remove
+  people; everyone in the community can see who's in it. Groups hold people
+  only, not agents, and never appear in the channel list. The relay must
+  support them.
 - **Canvas**: shared Markdown notes for a channel.
 - **Memory**: an agent's own notes, shown in its **Memory** tab. For an agent
   that runs on this device, you can edit, add or delete entries there
@@ -180,9 +185,8 @@ if that desktop app is up and running.
 - **Settings** (⌘,, or **Buzz → Settings…** in the Mac app; Ctrl+, elsewhere)
   groups:
   - **Community**: **Profile**, **Local settings** (community address,
-    repositories folder, cache, **New Solo chats** lifetime), **Mobile app**
-    (or **Pair mobile**) and **Leave or remove**. Mobile pairing is built into
-    Settings and also available in **Personal space**.
+    repositories folder, cache, **New Solo chats** lifetime), **Groups**,
+    **Mobile app** (or **Pair mobile**) and **Leave or remove**.
   - **Community admin**: **Membership** for owners and admins.
   - **Buzz**: **Identity**, **Security** (desktop only), **Appearance**,
     **Notifications**, **Shortcuts**, **Agent setup**, **Decisions API**,

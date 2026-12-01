@@ -1537,7 +1537,7 @@ it("creates a stream with NIP-CL labels after about and ttl, and rejects bad lab
     undefined,
     undefined,
   );
-  for (const labels of [["system"], ["Upper"], [""]])
+  for (const labels of [["system"], ["group"], ["Upper"], [""]])
     expect(() =>
       test.service.createChannel(
         id,
@@ -1661,6 +1661,91 @@ it("creates a NIP-CL system channel with its labels", () => {
     undefined,
     undefined,
   );
+});
+
+it("creates an open group, and confirms it through the store's exact read", async () => {
+  const test = setup();
+  const id = "55555555-5555-4555-8555-555555555555";
+  const viewer = "b".repeat(64);
+  test.service.createChannel(
+    id,
+    "Design",
+    "open",
+    "People who review designs",
+    undefined,
+    undefined,
+    { group: true },
+  );
+  expect(test.outbox.send).toHaveBeenLastCalledWith(
+    {
+      kind: 9007,
+      content: "",
+      tags: [
+        ["h", id],
+        ["name", "Design"],
+        ["visibility", "open"],
+        ["channel_type", "group"],
+        ["about", "People who review designs"],
+      ],
+    },
+    undefined,
+    undefined,
+  );
+  expect(() =>
+    test.service.createChannel(
+      id,
+      "Design",
+      "open",
+      undefined,
+      undefined,
+      undefined,
+      { group: true, system: true },
+    ),
+  ).toThrow(/one channel type/);
+  // A group never joins the channel list, so its create is found by id.
+  test.resolve.mockImplementation(async () => {
+    test.setKnown({
+      id,
+      name: "Design",
+      channelType: "group",
+      members: [viewer],
+    });
+  });
+  await expect(
+    test.service.refresh(id, { member: viewer, group: true }, false),
+  ).resolves.toBeUndefined();
+  expect(test.refreshList).not.toHaveBeenCalled();
+});
+
+it("refuses a new group without signing when the relay does not advertise groups", async () => {
+  const viewer = keypair(),
+    relay = keypair();
+  const sign = vi.fn();
+  const publish = vi.fn();
+  const owner = createRelaySession(
+    {
+      viewer: viewer.pubkey,
+      relayAuthor: relay.pubkey,
+      channelIdentity: true,
+      media: () => undefined,
+      query: async () => [],
+      writer: { kinds: [9, 9000, 9007], sign, publish },
+    },
+    { outboxStorage: { load: () => [], save() {} } },
+  );
+  try {
+    await expect(
+      owner.session.channelCreation.create({
+        name: "Design",
+        visibility: "open",
+        group: true,
+      }),
+    ).rejects.toThrow(/does not support groups/);
+    expect(sign).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    owner.dispose();
+  }
 });
 
 describe("starting a Solo chat", () => {

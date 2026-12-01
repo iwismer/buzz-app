@@ -80,7 +80,7 @@ afterEach(() => {
 });
 function setup(
   options: ChannelStoreOptions = {},
-  relayInfo: { channelIdentity?: true } = {},
+  relayInfo: { channelIdentity?: true; groups?: true } = {},
 ) {
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
   let receive!: (events: readonly RelayEvent[]) => void;
@@ -2052,6 +2052,81 @@ it("finds one creator's labeled channels oldest first and admits only relay-prov
   await expect(
     h.channels.findLabeled?.({ creator: "nope", label: "for-you" }),
   ).rejects.toThrow(/creator/);
+});
+
+it("offers no group lookup when the relay does not advertise groups", () => {
+  expect(setup().channels.findGroups).toBeUndefined();
+});
+
+it("finds the community's groups oldest first without listing them", async () => {
+  const h = setup({}, { groups: true });
+  h.channels.ensureList();
+  await h.rosters(0);
+  await h.settled();
+  const id = (n: number) =>
+    `40000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const group = (n: number, created: string, author: typeof relay = relay) =>
+    metadata(author, id(n), `group ${n}`, 1_700_000_000, [
+      ["public"],
+      ["t", "group"],
+      ["created_at", created],
+    ]);
+  const page = [
+    group(1, "200"),
+    group(2, "100"),
+    // A label that only looks like the type, and metadata signed by someone
+    // else, are both dropped.
+    metadata(relay, id(3), "labeled", 1_700_000_000, [
+      ["public"],
+      ["t", "stream"],
+      ["t", "group"],
+    ]),
+    group(4, "50", keypair()),
+  ];
+  const done = h.channels.findGroups?.();
+  assert.exists(done);
+  const request = await h.next(39000);
+  expect(request.filters).toEqual([
+    { kinds: [39000], authors: [relay.pubkey], "#t": ["group"], limit: 100 },
+  ]);
+  request.respond(page);
+  // Anyone may see who is in a group, so the found groups' rosters are read.
+  const rosters = await h.next(39002);
+  expect(rosters.filters).toEqual([
+    {
+      kinds: [39002],
+      authors: [relay.pubkey],
+      "#t": ["group"],
+      "#d": [id(1), id(2)],
+      limit: 2,
+    },
+  ]);
+  const outsider = keypair().pubkey;
+  rosters.respond([
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      tags: [
+        ["d", id(1)],
+        ["t", "group"],
+        ["p", outsider, "", "owner"],
+      ],
+    }),
+  ]);
+  const resolve = await h.next(39000);
+  const ids = resolve.filters[0]?.["#d"] ?? [];
+  expect([...ids].sort()).toEqual([id(1), id(2)]);
+  resolve.respond(page.filter((event) => ids.includes(tag(event, "d") ?? "")));
+  const found = await done;
+  expect(found.map((channel) => channel.id)).toEqual([id(2), id(1)]);
+  expect(found[0]).toMatchObject({ channelType: "group", name: "group 2" });
+  expect(found[1]?.members).toEqual([outsider]);
+  // A group is a list of people, not a channel: it never reaches the sidebar.
+  const listed = h.channels.list();
+  expect(
+    listed.status === "ready" &&
+      listed.channels.some((channel) => ids.includes(channel.id)),
+  ).toBe(false);
 });
 
 it("finds a labeled system channel whose roster arrived before its metadata", async () => {

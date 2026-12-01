@@ -205,8 +205,10 @@ export function lifecycleOffer(
   const type = channel.channelType === "solo" ? "stream" : channel.channelType;
   // Restored membership is display-only until the relay confirms it, and a
   // revoked roster stays read-only (guests read through their membership).
+  // Groups are managed from Settings, not channel lifecycle actions.
   if (
     !type ||
+    type === "group" ||
     channel.cached ||
     (channel.readOnly && channel.viewerRole !== "guest") ||
     !UUID.test(channel.id) ||

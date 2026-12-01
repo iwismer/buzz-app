@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { PageNavigation } from "../../features/navigation/service";
+import type { RelayEvent } from "../../features/relay/events";
+import { matchesEvent } from "../../features/relay/projection";
+import type { RelayData } from "../../features/relay/service";
+import { createRelaySession } from "../../features/relay/session";
+import { keypair, profile, signed } from "../../features/relay/testing";
+import { ToastProvider } from "../../shared/design-system/ui/Toast";
+import { GroupSettings, groupRoute } from "./GroupSettings";
+
+const relay = keypair();
+const avery = keypair();
+const taylor = keypair();
+const jordan = keypair();
+const priya = keypair();
+const release = "22222222-2222-4222-8222-222222222222";
+const design = "33333333-3333-4333-8333-333333333333";
+const ops = "44444444-4444-4444-8444-444444444444";
+const stops: (() => void)[] = [];
+
+beforeEach(() => {
+  // jsdom has no top layer; browser tests own popup paint and hit testing.
+  HTMLElement.prototype.showPopover = function () {
+    this.style.display = "block";
+  };
+});
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+  for (const stop of stops.splice(0)) stop();
+});
+
+// The relay's own group events: open, admin_adds, typed `group` first.
+function group(
+  id: string,
+  name: string,
+  owner: string,
+  members: readonly string[],
+  created: number,
+): RelayEvent[] {
+  const tags = [
+    ["d", id],
+    ["t", "group"],
+    ["P", owner],
+  ];
+  return [
+    signed(relay, {
+      kind: 39000,
+      content: "",
+      tags: [
+        ["d", id],
+        ["name", name],
+        ["about", `About ${name}`],
+        ["public"],
+        ["admin_adds"],
+        ["closed"],
+        ["t", "group"],
+        ["P", owner],
+        ["created_at", String(created)],
+      ],
+    }),
+    signed(relay, {
+      kind: 39001,
+      content: "",
+      tags: [...tags, ["p", owner, "owner"]],
+    }),
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      tags: [
+        ...tags,
+        ["p", owner, "", "owner"],
+        ...members.map((member) => ["p", member, "", "member"]),
+      ],
+    }),
+  ];
+}
+
+const events = [
+  ...group(
+    release,
+    "Release captains",
+    taylor.pubkey,
+    [avery.pubkey, jordan.pubkey],
+    100,
+  ),
+  ...group(design, "Design reviews", avery.pubkey, [priya.pubkey], 200),
+  ...group(ops, "Ops", taylor.pubkey, [jordan.pubkey, priya.pubkey], 300),
+  profile(avery, { name: "Avery Kim" }),
+  profile(taylor, { name: "Taylor Brooks" }),
+  profile(jordan, { name: "Jordan Park" }),
+  profile(priya, { name: "Priya Raman" }),
+];
+
+function setup(route?: string) {
+  const owner = createRelaySession(
+    {
+      viewer: avery.pubkey,
+      relayAuthor: relay.pubkey,
+      groups: true,
+      media: () => undefined,
+      async query(filters) {
+        return events.filter((event) =>
+          filters.some((filter) => matchesEvent(event, filter)),
+        );
+      },
+      memberAdministration: {
+        sign: async (template) => signed(avery, template),
+        publish: vi.fn(),
+      },
+    },
+    { outboxStorage: { load: () => [], save() {} } },
+  );
+  stops.push(owner.dispose);
+  const snapshot = Object.freeze({
+    status: "ready",
+    generation: 1,
+    viewer: avery.pubkey,
+    scope: "fixture",
+    session: owner.session,
+  });
+  const relayData = {
+    subscribe: () => () => {},
+    snapshot: () => snapshot,
+  } as unknown as RelayData;
+  const navigator = {
+    open: vi.fn(async () => ({ status: "opened" }) as never),
+  };
+  const navigation = {
+    target: {
+      version: 1,
+      kind: "settings",
+      section: "buzz.channels/groups",
+      ...(route ? { route: { version: 1, params: { group: route } } } : {}),
+    },
+  } as unknown as PageNavigation;
+  render(
+    <ToastProvider>
+      <GroupSettings
+        relay={relayData}
+        navigator={navigator}
+        section="buzz.channels/groups"
+        navigation={navigation}
+      />
+    </ToastProvider>,
+  );
+  return { navigator };
+}
+
+it("lists the viewer's groups apart from the community's other groups", async () => {
+  const user = userEvent.setup();
+  const { navigator } = setup();
+  const yours = (
+    await screen.findByRole("heading", { name: "Your groups" })
+  ).closest(".buzz-content-header")?.parentElement as HTMLElement;
+  expect(
+    await within(yours).findByRole("button", { name: /Release captains/ }),
+  ).toHaveTextContent("3 people");
+  expect(
+    within(yours).getByRole("button", { name: /Design reviews/ }),
+  ).toHaveTextContent("2 people");
+  const others = screen
+    .getByRole("heading", { name: "Other groups" })
+    .closest(".buzz-content-header")?.parentElement as HTMLElement;
+  // Anyone may see who is in a group, so its count is right for outsiders.
+  expect(within(others).getByRole("button", { name: /Ops/ })).toHaveTextContent(
+    "3 people",
+  );
+  expect(
+    within(others).queryByRole("button", { name: /Release captains/ }),
+  ).toBeNull();
+  await user.click(screen.getByRole("button", { name: /Release captains/ }));
+  expect(navigator.open).toHaveBeenCalledWith({
+    version: 1,
+    kind: "settings",
+    section: "buzz.channels/groups",
+    route: { version: 1, params: { group: release } },
+  });
+});
+
+it("lets a group's owner add and manage people", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  expect(
+    await screen.findByRole("heading", { name: "Design reviews" }),
+  ).toBeVisible();
+  expect(await screen.findByText("Priya Raman")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Add people/ })).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Options for Priya Raman" }),
+  );
+  expect(
+    await screen.findByRole("menuitem", { name: "Make admin" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("menuitem", { name: "Remove from group" }),
+  ).toBeVisible();
+});
+
+it("shows a member the group's people read-only", async () => {
+  setup(release);
+  expect(
+    await screen.findByRole("heading", { name: "Release captains" }),
+  ).toBeVisible();
+  expect(await screen.findByText("Taylor Brooks")).toBeVisible();
+  expect(screen.getByText("Jordan Park")).toBeVisible();
+  expect(screen.getByText("Owner")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Add people/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Options for/ })).toBeNull();
+});
+
+it("reads a group page from its Settings route", () => {
+  const target = (params: unknown) =>
+    ({
+      target: {
+        version: 1,
+        kind: "settings",
+        section: "groups",
+        route: { version: 1, params },
+      },
+    }) as unknown as PageNavigation;
+  expect(groupRoute(target({ group: release }))).toBe(release);
+  expect(groupRoute(target({ group: "" }))).toBeUndefined();
+  expect(groupRoute(target(["x"]))).toBeUndefined();
+  expect(groupRoute(undefined)).toBeUndefined();
+});

@@ -24,6 +24,7 @@ import {
   DiscoveryState,
   metadataName,
   openMetadata,
+  rosterKeys,
   soloChannelMetadata,
 } from "./discovery";
 import {
@@ -392,6 +393,8 @@ export function createChannelStore(
         rosterChanged?(strong?: boolean): void;
         /** The relay advertises NIP-CL; label lookups are refused without it. */
         channelIdentity?: true | undefined;
+        /** The relay advertises `buzz-groups`; group lookups need it. */
+        groups?: true | undefined;
         /** A `viewerLookup` read these channels' metadata, or a mounted
          * link named a channel already known. */
         resolved?(ids: readonly string[]): void;
@@ -2921,8 +2924,14 @@ export function createChannelStore(
       // Their ids join the same complete set, which proves their loss like any
       // other channel's. They apply with the first roster page, never before
       // it: applying commits the list as ready.
+      // Groups are opted in the same way, and join the same complete set.
       let system: RelayEvent[] = [];
-      if (transport.channelIdentity) {
+      const optIns = transport.channelIdentity
+        ? transport.groups
+          ? ["system", "group"]
+          : ["system"]
+        : [];
+      for (const optIn of optIns) {
         let systemCursor: RelayEvent | undefined;
         for (;;) {
           if (scannedBytes >= discovery.maxBytes)
@@ -2936,7 +2945,7 @@ export function createChannelStore(
                 kinds: [39002],
                 ...consistency,
                 "#p": [transport.viewer],
-                "#t": ["system"],
+                "#t": [optIn],
                 limit: DISCOVERY_LIMIT,
                 ...(systemCursor
                   ? {
@@ -2956,7 +2965,7 @@ export function createChannelStore(
                 event.kind === 39002 &&
                 event.pubkey === transport.relayAuthor &&
                 hasTag(event, "p", transport.viewer) &&
-                hasTag(event, "t", "system") &&
+                hasTag(event, "t", optIn) &&
                 tag(event, "d"),
             )
             .sort(
@@ -4137,6 +4146,90 @@ export function createChannelStore(
       })
       .sort(compareChannelAge);
   }
+  /** The community's groups, oldest first, up to one page. The relay leaves
+   * groups out of every read that does not ask for them by type, so this is
+   * their only listing. Matches become readable through `get`; they never
+   * enter `list()`. */
+  async function findGroups(
+    settings?: ChannelReadOptions,
+  ): Promise<readonly ChannelSummary[]> {
+    if (disposed || !transport || !discovery || options.cachedOnly)
+      throw new Error("Relay is unavailable");
+    const generation = epoch;
+    const consistency = settings?.consistency
+      ? { consistency: settings.consistency }
+      : {};
+    const relaySigned = (event: RelayEvent, kind: number) =>
+      event.kind === kind &&
+      event.pubkey === transport.relayAuthor &&
+      tag(event, "t") === "group" &&
+      tag(event, "d");
+    const metadata = await transport.read(
+      [
+        {
+          kinds: [39000],
+          ...consistency,
+          authors: [transport.relayAuthor],
+          "#t": ["group"],
+          limit: LABELED_CHANNEL_PAGE,
+        },
+      ],
+      { ...settings, fresh: true },
+    );
+    settings?.signal?.throwIfAborted();
+    if (disposed || generation !== epoch)
+      throw new DOMException("Stale group lookup", "AbortError");
+    const ids = [
+      ...new Set(
+        metadata.flatMap((event) => {
+          const id = relaySigned(event, 39000);
+          return id ? [id] : [];
+        }),
+      ),
+    ];
+    if (!ids.length) return [];
+    // Anyone in the community may see who is in a group, so the found
+    // groups' rosters are read too; discovery keeps only the viewer's own.
+    const rosterEvents = await transport.read(
+      [
+        {
+          kinds: [39002],
+          ...consistency,
+          authors: [transport.relayAuthor],
+          "#t": ["group"],
+          "#d": ids,
+          limit: ids.length,
+        },
+      ],
+      { ...settings, fresh: true },
+    );
+    settings?.signal?.throwIfAborted();
+    if (disposed || generation !== epoch)
+      throw new DOMException("Stale group lookup", "AbortError");
+    const wanted = new Set(ids);
+    const rosters = new Map<string, RelayEvent>();
+    for (const event of rosterEvents) {
+      const id = relaySigned(event, 39002);
+      const known = id && rosters.get(id);
+      if (
+        id &&
+        wanted.has(id) &&
+        (!known || event.created_at > known.created_at)
+      )
+        rosters.set(id, event);
+    }
+    await resolve(ids, { ...settings, viewerLookup: true }, true);
+    if (disposed || generation !== epoch)
+      throw new DOMException("Stale group lookup", "AbortError");
+    return ids
+      .flatMap((id) => {
+        const channel = discovery.get(id);
+        const roster = rosters.get(id);
+        if (channel?.channelType !== "group") return [];
+        return [roster ? { ...channel, members: rosterKeys(roster) } : channel];
+      })
+      .sort(compareChannelAge);
+  }
   /** An open channel's current read-only preview, as name search admits it. */
   function previewable(id: string) {
     const channel = discovery?.get(id);
@@ -4607,6 +4700,8 @@ export function createChannelStore(
     findLabeled,
     channelIdentity: () =>
       transport ? transport.channelIdentity === true : undefined,
+    // Only where the relay advertises groups, so Settings can hide them.
+    ...(transport?.groups ? { findGroups } : {}),
     matchPublic,
     readDirectory,
     anyChannel,
