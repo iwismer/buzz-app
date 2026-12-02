@@ -56,6 +56,8 @@ function group(
         ["name", name],
         ["about", `About ${name}`],
         ["public"],
+        // Admin-only adds, as the relay states them.
+        ["restricted"],
         ["admin_adds"],
         ["closed"],
         ["t", "group"],

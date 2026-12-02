@@ -66,7 +66,14 @@ it("reads an open group by id but never lists it, even for its members", () => {
     signed(relay, {
       kind: 39000,
       content: "",
-      tags: [["d", "design"], ["name", "Design"], ["public"], ["t", "group"]],
+      tags: [
+        ["d", "design"],
+        ["name", "Design"],
+        ["public"],
+        ["restricted"],
+        ["admin_adds"],
+        ["t", "group"],
+      ],
     }),
   );
   state.accept(
