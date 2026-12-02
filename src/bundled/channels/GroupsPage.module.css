@@ -1,3 +1,25 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  width: 100%;
+  max-width: 45rem;
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-panel-inset);
+}
+.intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
 .stack {
   display: grid;
   gap: var(--space-6);
@@ -6,7 +28,7 @@
   display: grid;
   gap: var(--space-2);
 }
-/* Back sits beside the heading, as in other Settings sub-pages. */
+/* Back sits beside the group's heading. */
 .pageHeader {
   display: flex;
   align-items: start;

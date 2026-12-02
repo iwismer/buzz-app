@@ -10,7 +10,7 @@ import type { RelayData } from "../../features/relay/service";
 import { createRelaySession } from "../../features/relay/session";
 import { keypair, profile, signed } from "../../features/relay/testing";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
-import { GroupSettings, groupRoute } from "./GroupSettings";
+import { GroupsPage, groupRoute, isGroupsRoute } from "./GroupsPage";
 
 const relay = keypair();
 const avery = keypair();
@@ -135,17 +135,17 @@ function setup(route?: string) {
   const navigation = {
     target: {
       version: 1,
-      kind: "settings",
-      section: "buzz.channels/groups",
+      kind: "page",
+      pluginId: "buzz.channels",
+      pageId: "groups",
       ...(route ? { route: { version: 1, params: { group: route } } } : {}),
     },
   } as unknown as PageNavigation;
   render(
     <ToastProvider>
-      <GroupSettings
+      <GroupsPage
         relay={relayData}
         navigator={navigator}
-        section="buzz.channels/groups"
         navigation={navigation}
       />
     </ToastProvider>,
@@ -178,8 +178,9 @@ it("lists the viewer's groups apart from the community's other groups", async ()
   await user.click(screen.getByRole("button", { name: /Release captains/ }));
   expect(navigator.open).toHaveBeenCalledWith({
     version: 1,
-    kind: "settings",
-    section: "buzz.channels/groups",
+    kind: "page",
+    pluginId: "buzz.channels",
+    pageId: "groups",
     route: { version: 1, params: { group: release } },
   });
 });
@@ -215,13 +216,14 @@ it("shows a member the group's people read-only", async () => {
   expect(screen.queryByRole("button", { name: /^Options for/ })).toBeNull();
 });
 
-it("reads a group page from its Settings route", () => {
+it("reads a group from the page's route", () => {
   const target = (params: unknown) =>
     ({
       target: {
         version: 1,
-        kind: "settings",
-        section: "groups",
+        kind: "page",
+        pluginId: "buzz.channels",
+        pageId: "groups",
         route: { version: 1, params },
       },
     }) as unknown as PageNavigation;
@@ -229,4 +231,8 @@ it("reads a group page from its Settings route", () => {
   expect(groupRoute(target({ group: "" }))).toBeUndefined();
   expect(groupRoute(target(["x"]))).toBeUndefined();
   expect(groupRoute(undefined)).toBeUndefined();
+  expect(isGroupsRoute({})).toBe(true);
+  expect(isGroupsRoute({ group: release })).toBe(true);
+  expect(isGroupsRoute({ group: release, extra: "x" })).toBe(false);
+  expect(isGroupsRoute(["x"])).toBe(false);
 });

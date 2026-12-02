@@ -14,12 +14,8 @@ import { ConversationWorkspace, PageTabs } from "./PageTabs";
 import { registerCanvas } from "./canvas-panel";
 import { registerPins } from "./pins-panel";
 import { ChannelTemplateSettings } from "./ChannelTemplateSettings";
-import { GroupSettings } from "./GroupSettings";
-import {
-  ChatCircleIcon,
-  CopyIcon,
-  UsersIcon,
-} from "../../shared/design-system/icons";
+import { GroupsPage, isGroupsRoute } from "./GroupsPage";
+import { ChatCircleIcon, CopyIcon } from "../../shared/design-system/icons";
 import { isApplePlatform } from "../../features/shortcuts/format";
 import type { ArchiveShortcut, ReadShortcut } from "./ChannelsPage";
 import { createConversationFocus } from "./conversation-focus";
@@ -215,35 +211,6 @@ export const apply: PluginModule["apply"] = (ctx) => {
       <ChannelTemplateSettings agents={agents} active={active} />
     ),
   });
-  // Groups are lists of people in the selected community, kept out of the
-  // channel list; their page is this card's route.
-  ctx.settingsCards.register({
-    id: "groups",
-    title: "Groups",
-    icon: UsersIcon,
-    // Shown only where the relay supports groups.
-    visibility: {
-      snapshot: () => {
-        const connection = relay.snapshot();
-        if (connection.status === "ready")
-          return !!connection.session.channels.findGroups;
-        return connection.status === "error" ||
-          connection.status === "disconnected"
-          ? "error"
-          : "pending";
-      },
-      subscribe: relay.subscribe,
-      ensure: () => () => {},
-    },
-    component: ({ navigation }) => (
-      <GroupSettings
-        relay={relay}
-        navigator={navigator}
-        section={`${ctx.pluginOwner?.id ?? "buzz.channels"}/groups`}
-        navigation={navigation}
-      />
-    ),
-  });
   ctx.pages.register({
     id: "channels",
     title: "Channels",
@@ -272,6 +239,18 @@ export const apply: PluginModule["apply"] = (ctx) => {
         claimsMessageLinks={() => claimsMessageLinks(ctx.pages)}
         claimsThreadOpens={() => claimsThreadOpens(ctx.pages)}
       />
+    ),
+  });
+  // Groups are lists of people in the active community, kept out of the
+  // channel list. Its own page, listed beside Agents and Workflows.
+  ctx.pages.register({
+    id: "groups",
+    title: "Groups",
+    layout: "workspace",
+    primary: true,
+    route: { version: 1, validate: isGroupsRoute },
+    component: ({ navigation }) => (
+      <GroupsPage relay={relay} navigator={navigator} navigation={navigation} />
     ),
   });
 };

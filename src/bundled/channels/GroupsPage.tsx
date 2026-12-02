@@ -36,6 +36,7 @@ import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { Button } from "../../shared/design-system/ui/Button";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
+import { FullPageSurface } from "../../shared/design-system/ui/FullPageSurface";
 import { Field } from "../../shared/design-system/ui/Field";
 import { Header, InlineHeader } from "../../shared/design-system/ui/Header";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -47,25 +48,49 @@ import {
   MenuRoot,
   MenuTrigger,
 } from "../../shared/design-system/ui/Menu";
+import {
+  PanelHeader,
+  PanelHeaderLabel,
+} from "../../shared/design-system/ui/PanelHeader";
 import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
 import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { abbreviatedPublicKey } from "../../shared/identity/public-key";
-import styles from "./GroupSettings.module.css";
+import styles from "./GroupsPage.module.css";
 
-/** A group's page is this card's route: `{ group: <channel id> }`. */
-export function groupRoute(navigation: PageNavigation | undefined) {
-  const params =
-    navigation?.target.kind === "settings" &&
-    navigation.target.route?.version === 1
-      ? navigation.target.route.params
-      : undefined;
+/** The Groups page's address; a group's own view adds `{ group: <channel id> }`. */
+export const groupsTarget = {
+  version: 1,
+  kind: "page",
+  pluginId: "buzz.channels",
+  pageId: "groups",
+} as const;
+
+function groupParam(params: unknown) {
   const group =
     params && typeof params === "object" && !Array.isArray(params)
       ? (params as Readonly<Record<string, unknown>>).group
       : undefined;
   return typeof group === "string" && group ? group : undefined;
+}
+
+/** The page's routes: the list, or one group. */
+export function isGroupsRoute(params: unknown) {
+  if (!params || typeof params !== "object" || Array.isArray(params))
+    return false;
+  const keys = Object.keys(params);
+  return (
+    keys.length === 0 || (keys.length === 1 && groupParam(params) !== undefined)
+  );
+}
+
+/** The group this visit opens, if any. */
+export function groupRoute(navigation: PageNavigation | undefined) {
+  const target = navigation?.target;
+  return target?.kind === "page" && target.route?.version === 1
+    ? groupParam(target.route.params)
+    : undefined;
 }
 
 const message = (reason: unknown, fallback: string) =>
@@ -75,52 +100,69 @@ const people = (count: number) =>
 const noPeople: Recipient[] = [];
 const noKeys: readonly string[] = [];
 
-/** Settings → Groups: the community's groups of people, listed and managed
+/** Groups: the active community's groups of people, listed and managed
  * through their channel's membership. Groups never join the channel list. */
-export function GroupSettings({
+export function GroupsPage({
   relay,
   navigator,
-  section,
   navigation,
 }: {
   relay: RelayData;
   navigator: Pick<Navigation, "open">;
-  /** This card's Settings section id, for its own routes. */
-  section: string;
   navigation?: PageNavigation | undefined;
 }) {
   const connection = useRelayConnection(relay);
   const group = groupRoute(navigation);
   const open = (id?: string) =>
     void navigator.open({
-      version: 1,
-      kind: "settings",
-      section,
+      ...groupsTarget,
       ...(id ? { route: { version: 1, params: { group: id } } } : {}),
     });
-  if (connection.status !== "ready")
-    return (
-      <section aria-labelledby="groups-settings-title">
-        <Header id="groups-settings-title" title="Groups" />
-      </section>
-    );
-  const partition = connection.scope ?? "";
-  const scope = `${partition}:${connection.generation}`;
-  return group ? (
-    <GroupPage
-      key={`${scope}:${group}`}
-      session={connection.session}
-      scope={partition}
-      id={group}
-      onBack={() => open()}
-    />
-  ) : (
-    <GroupList
-      key={scope}
-      session={connection.session}
-      scope={partition}
-      onOpen={open}
-    />
+  const partition =
+    connection.status === "ready" ? (connection.scope ?? "") : "";
+  const scope =
+    connection.status === "ready"
+      ? `${partition}:${connection.generation}`
+      : "";
+  return (
+    <div className="h-full min-h-0">
+      <FullPageSurface aria-label="Groups">
+        <div data-buzz-ui="" className={styles.page}>
+          <PanelHeader
+            title={
+              <PanelHeaderLabel
+                title="Groups"
+                icon={<UsersIcon size="1rem" />}
+              />
+            }
+          />
+          <div className={styles.body}>
+            {connection.status !== "ready" ? (
+              <p role="status" className="text-body text-subtle">
+                {connection.status === "connecting"
+                  ? "Connecting to your community…"
+                  : "Connect to a community to see its groups."}
+              </p>
+            ) : group ? (
+              <GroupDetail
+                key={`${scope}:${group}`}
+                session={connection.session}
+                scope={partition}
+                id={group}
+                onBack={() => open()}
+              />
+            ) : (
+              <GroupList
+                key={scope}
+                session={connection.session}
+                scope={partition}
+                onOpen={open}
+              />
+            )}
+          </div>
+        </div>
+      </FullPageSurface>
+    </div>
   );
 }
 
@@ -186,13 +228,14 @@ function GroupList({
     </Button>
   );
   return (
-    <section aria-labelledby="groups-settings-title">
-      <Header
-        id="groups-settings-title"
-        title="Groups"
-        subtitle="Named lists of people in this community. Anyone here can see who's in a group."
-        actions={groups?.length ? newGroup : undefined}
-      />
+    <section aria-label="Groups" className={styles.stack}>
+      <div className={styles.intro}>
+        <p className="text-body text-subtle">
+          Named lists of people in this community. Anyone here can see who's in
+          a group.
+        </p>
+        {!!groups?.length && newGroup}
+      </div>
       <LoadingRegion
         statusVisibility="screen-reader"
         pending={!groups && !error}
@@ -419,7 +462,7 @@ const roleLabel: Partial<Record<MemberRole, string>> = {
   admin: "Admin",
 };
 
-function GroupPage({
+function GroupDetail({
   session,
   scope,
   id,
@@ -509,7 +552,7 @@ function GroupPage({
   };
   const title = name ?? (missing ? "Group" : "");
   return (
-    <section aria-labelledby="group-settings-title">
+    <section aria-labelledby="group-page-title" className={styles.stack}>
       <div className={styles.pageHeader}>
         <div className={styles.navigation}>
           <IconButton
@@ -522,7 +565,7 @@ function GroupPage({
         </div>
         <div className={styles.heading}>
           <Header
-            id="group-settings-title"
+            id="group-page-title"
             title={<span className={styles.pageTitle}>{title}</span>}
             subtitle={
               description ||
