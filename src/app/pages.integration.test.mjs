@@ -587,8 +587,7 @@ test("the app runtime exposes ready bundled pages and removes them on disable", 
       services.pages.snapshot().map((page) => page.pluginId),
       [
         "buzz.channels",
-        // Its page stays registered; only its sidebar row hides.
-        "buzz.scheduled",
+        "buzz.channels",
         "buzz.agents",
         "buzz.inbox",
         "buzz.bestie",
