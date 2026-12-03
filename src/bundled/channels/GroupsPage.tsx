@@ -33,6 +33,8 @@ import {
   UsersPlusIcon,
 } from "../../shared/design-system/icons";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
+import { AvatarStack } from "../../shared/design-system/ui/AvatarStack";
+import { Badge } from "../../shared/design-system/ui/Badge";
 import { Button } from "../../shared/design-system/ui/Button";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
@@ -99,6 +101,8 @@ const people = (count: number) =>
   count === 1 ? "1 person" : `${count} people`;
 const noPeople: Recipient[] = [];
 const noKeys: readonly string[] = [];
+/** Avatars a group row shows before its "+N". */
+const faces = 3;
 
 /** Groups: the active community's groups of people, listed and managed
  * through their channel's membership. Groups never join the channel list. */
@@ -124,6 +128,8 @@ export function GroupsPage({
     connection.status === "ready"
       ? `${partition}:${connection.generation}`
       : "";
+  const [creating, setCreating] = useState(false);
+  const listing = connection.status === "ready" && !group;
   return (
     <div className="h-full min-h-0">
       <FullPageSurface aria-label="Groups">
@@ -134,6 +140,20 @@ export function GroupsPage({
                 title="Groups"
                 icon={<UsersIcon size="1rem" />}
               />
+            }
+            actions={
+              listing ? (
+                <IconButton
+                  hint="familiar"
+                  size="sm"
+                  variant="ghost"
+                  aria-label="New group"
+                  title="New group"
+                  aria-haspopup="dialog"
+                  icon={<PlusIcon size="1rem" aria-hidden="true" />}
+                  onClick={() => setCreating(true)}
+                />
+              ) : undefined
             }
           />
           <div className={styles.body}>
@@ -156,6 +176,8 @@ export function GroupsPage({
                 key={scope}
                 session={connection.session}
                 scope={partition}
+                creating={creating}
+                onCreating={setCreating}
                 onOpen={open}
               />
             )}
@@ -194,17 +216,64 @@ function useGroups(session: RelaySession) {
   return { ...state, retry: () => setAttempt((n) => n + 1) };
 }
 
+/** Each group's first few members, with their profile pictures. */
+function useGroupFaces(
+  session: RelaySession,
+  groups: readonly ChannelSummary[] | undefined,
+) {
+  const key = [
+    ...new Set(
+      groups?.flatMap((group) => group.members?.slice(0, faces) ?? []) ?? [],
+    ),
+  ]
+    .sort()
+    .join(":");
+  const ids = useMemo(() => (key ? key.split(":") : noKeys), [key]);
+  const profiles = useMemo(
+    () => selectProfiles(session.profiles, ids),
+    [session.profiles, ids],
+  );
+  const profileMap = useSyncExternalStore(
+    profiles.subscribe,
+    profiles.snapshot,
+  );
+  useEffect(() => {
+    if (ids.length)
+      void session.profiles.ensure(ids, "background").catch(() => {});
+  }, [session.profiles, ids]);
+  const label = useIdentityNames(session.names);
+  return (group: ChannelSummary) =>
+    (group.members ?? noKeys).map((pubkey, index) => {
+      if (index >= faces)
+        return { id: pubkey, name: "", shape: "circle" } as const;
+      const profile = profileMap.get(pubkey);
+      return {
+        id: pubkey,
+        name: label(
+          pubkey,
+          profile?.name ?? abbreviatedPublicKey(pubkey) ?? "Member",
+        ),
+        src: avatarMedia(profile?.picture, session.media),
+        shape: "circle",
+      } as const;
+    });
+}
+
 function GroupList({
   session,
   scope,
+  creating,
+  onCreating: setCreating,
   onOpen,
 }: {
   session: RelaySession;
   scope: string;
+  creating: boolean;
+  onCreating(creating: boolean): void;
   onOpen(id: string): void;
 }) {
   const { groups, error, retry } = useGroups(session);
-  const [creating, setCreating] = useState(false);
+  const facesOf = useGroupFaces(session, groups);
   const viewer = session.viewer;
   const mine = groups?.filter(
     (group) => viewer && group.members?.includes(viewer),
@@ -212,16 +281,24 @@ function GroupList({
   const others = groups?.filter(
     (group) => !viewer || !group.members?.includes(viewer),
   );
-  const row = (group: ChannelSummary) => (
-    <PreferenceRow
-      key={group.id}
-      icon={<UsersIcon size={16} aria-hidden="true" />}
-      title={group.name}
-      subtitle={people(group.members?.length ?? 0)}
-      trailing={<CaretRightIcon size={16} aria-hidden="true" />}
-      onClick={() => onOpen(group.id)}
-    />
-  );
+  const row = (group: ChannelSummary) => {
+    const role = group.viewerRole && roleLabel[group.viewerRole];
+    return (
+      <PreferenceRow
+        key={group.id}
+        title={group.name}
+        subtitle={people(group.members?.length ?? 0)}
+        trailing={
+          <span className={styles.trailing}>
+            {role && <Badge>{role}</Badge>}
+            <AvatarStack size="small" max={faces} items={facesOf(group)} />
+            <CaretRightIcon size={16} aria-hidden="true" />
+          </span>
+        }
+        onClick={() => onOpen(group.id)}
+      />
+    );
+  };
   const newGroup = (
     <Button onClick={() => setCreating(true)}>
       <PlusIcon size={14} aria-hidden="true" /> New group
@@ -229,13 +306,10 @@ function GroupList({
   );
   return (
     <section aria-label="Groups" className={styles.stack}>
-      <div className={styles.intro}>
-        <p className="text-body text-subtle">
-          Named lists of people in this community. Anyone here can see who's in
-          a group.
-        </p>
-        {!!groups?.length && newGroup}
-      </div>
+      <p className="text-body text-subtle">
+        Named lists of people in this community. Anyone here can see who's in a
+        group.
+      </p>
       <LoadingRegion
         statusVisibility="screen-reader"
         pending={!groups && !error}
@@ -653,9 +727,7 @@ function GroupDetail({
                         canPromote || canRemove ? (
                           <span className={styles.trailing}>
                             {roleLabel[role] && (
-                              <span className="text-body-sm text-subtle">
-                                {roleLabel[role]}
-                              </span>
+                              <Badge>{roleLabel[role]}</Badge>
                             )}
                             <MenuRoot>
                               <MenuTrigger
@@ -704,9 +776,7 @@ function GroupDetail({
                             </MenuRoot>
                           </span>
                         ) : roleLabel[role] ? (
-                          <span className="text-body-sm text-subtle">
-                            {roleLabel[role]}
-                          </span>
+                          <Badge>{roleLabel[role]}</Badge>
                         ) : undefined
                       }
                     />
@@ -715,6 +785,13 @@ function GroupDetail({
               </SettingsGroup>
             )}
           </LoadingRegion>
+          {state.status === "ready" &&
+            members.length <= 2 &&
+            authority.canManage && (
+              <p className="text-body-sm text-subtle">
+                Add people so this group can own agents later.
+              </p>
+            )}
         </div>
       )}
       {adding && (

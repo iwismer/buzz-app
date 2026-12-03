@@ -14,12 +14,6 @@
   margin-inline: auto;
   padding: var(--space-6) var(--space-panel-inset);
 }
-.intro {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
 .stack {
   display: grid;
   gap: var(--space-6);
