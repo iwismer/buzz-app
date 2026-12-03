@@ -45,7 +45,8 @@ to the DM, one of its threads or one of its messages, such as a thread tab's
 **In DM** link or **Open in channel** in Activity, a notification, a permalink,
 or the DM or a message chosen in search, resolves in place to this page's visit
 before Messages presents it. On its first presentation, a thread visit opens
-the thread in its pane, which keeps focus, and marks the thread's root in the
+the thread at the linked reply, inline or in a pane under the placement
+preference, and marks the thread's root in the
 chat history once it is loaded or found in older history, without hiding the
 history or moving focus. The root marked is the one a thread's reader
 verifies for the visit's own message, not the link's thread hint: a hint
@@ -53,6 +54,11 @@ naming an unrelated message never marks that message, even when that
 message's thread is already open and verified, and nothing is sought until
 the reader confirms the linked message's thread. A fresh link to the message
 a retained thread already shows is verified, and marks its root, the same way.
+Inline presentation keeps the incoming address and its message-qualified proof;
+moving it to the side preserves the linked reply and verified root. An existing
+tab for the verified thread wins over an inline sheet, even when the link hinted
+at a different thread. Closing the sheet retires visits by verified ownership,
+not by a conflicting hint.
 A reader who scrolls the history or sends from the main composer first has
 moved on, and the root is neither sought nor marked.
 A message visit holds the history until that message

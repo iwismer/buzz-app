@@ -50,7 +50,7 @@ import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { PinnedBestie } from "./PinnedBestie";
-import { bestieInlineTarget, bestieRoute, bestieThreadTarget } from "./routes";
+import { bestieRoute, bestieThreadTarget } from "./routes";
 import { BestieNavigationProvider } from "../../app/shell/BestieNavigation";
 import { useBestieConversation } from "../../app/shell/bestie-context";
 import type { RegisteredPage } from "../../features/pages/service";
@@ -164,6 +164,15 @@ async function fixture({
   // The timeline waits for a measurable host before mounting its virtualizer.
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  // Inline sheets use the real composer's dock; jsdom otherwise reports no
+  // boxes even for mounted, visible elements.
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(
+    function (this: HTMLElement) {
+      return (this.closest('[hidden], [aria-hidden="true"]')
+        ? []
+        : [new DOMRect(0, 0, 800, 600)]) as unknown as DOMRectList;
+    },
+  );
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -740,6 +749,7 @@ async function linkedVisit(
     threadRootId?: string;
   },
   hold: {
+    placement?: "side" | "inline";
     holdHead?: boolean;
     holdThread?: boolean;
     olderRoot?: boolean;
@@ -748,6 +758,8 @@ async function linkedVisit(
     withActivity?: boolean;
   } = {},
 ) {
+  if (!localStorage.getItem("buzz-thread-placement.v1"))
+    setThreadPlacementPreference(hold.placement ?? "side");
   const f = await fixture({ existing: true, withReply: true, ...hold });
   f.choose(pollen);
   // Browser history outlives the previous test's host; start at Home.
@@ -890,32 +902,48 @@ it("opens a message linked from another page at that message in Bestie's page", 
   bestieVisit(h, { messageId: h.f.rootId });
 });
 
-it("opens a reply linked without its thread as its thread in Bestie's page", async () => {
-  const h = await linkedVisit(({ replyId }) => ({ messageId: replyId }));
-  const thread = await screen.findByLabelText("Thread");
-  expect(
-    await within(thread).findByText("Yep, here. What’s up?"),
-  ).toBeVisible();
-  bestieVisit(h, { messageId: h.f.replyId });
-});
+it.each(["side", "inline"] as const)(
+  "opens a reply linked without its thread %s in Bestie's page",
+  async (placement) => {
+    const h = await linkedVisit(({ replyId }) => ({ messageId: replyId }), {
+      placement,
+    });
+    await waitFor(() => {
+      const thread = screen.getByRole("complementary", { name: "Thread" });
+      expect(within(thread).getByText("Yep, here. What’s up?")).toBeVisible();
+      if (placement === "inline")
+        expect(thread.closest('[role="dialog"]')).not.toBeNull();
+    });
+    bestieVisit(h, { messageId: h.f.replyId });
+  },
+);
 
 // A link's thread hint is not trusted: the root marked in the chat history is
 // the one the thread's reader verifies, so an unrelated hinted message is
 // never revealed, and the reply's real thread opens.
-it("reveals a reply's verified root, not the unrelated message its link hinted", async () => {
-  const h = await linkedVisit(
-    ({ replyId, linkId }) => ({ messageId: replyId, threadRootId: linkId }),
-    { withLink: true },
-  );
-  const thread = await screen.findByLabelText("Thread");
-  expect(
-    await within(thread).findByText("Yep, here. What’s up?"),
-  ).toBeVisible();
-  expect(within(thread).getByText("Are you there?")).toBeVisible();
-  await waitFor(() => expect(h.revealed(h.f.rootId)).toBeDefined());
-  expect(h.revealed(h.f.rootId)).toHaveTextContent("Are you there?");
-  expect(h.revealed(h.f.linkId)).toBeUndefined();
-});
+it.each(["side", "inline"] as const)(
+  "reveals a reply's verified root %s, not the unrelated message its link hinted",
+  async (placement) => {
+    const h = await linkedVisit(
+      ({ replyId, linkId }) => ({ messageId: replyId, threadRootId: linkId }),
+      { placement, withLink: true, holdThread: true },
+    );
+    const thread = await screen.findByLabelText("Thread");
+    await waitFor(() => expect(chatRow(h.f.linkId)).toBeDefined());
+    await act(() => frames(2));
+    expect(h.revealed(h.f.linkId)).toBeUndefined();
+    expect(h.revealed(h.f.rootId)).toBeUndefined();
+    await act(async () => h.f.release.thread());
+    expect(
+      await within(thread).findByText("Yep, here. What’s up?"),
+    ).toBeVisible();
+    expect(within(thread).getByText("Are you there?")).toBeVisible();
+    await waitFor(() => expect(h.revealed(h.f.rootId)).toBeDefined());
+    expect(h.revealed(h.f.rootId)).toHaveTextContent("Are you there?");
+    expect(h.revealed(h.f.linkId)).toBeUndefined();
+    bestieVisit(h, { messageId: h.f.replyId, threadRootId: h.f.linkId });
+  },
+);
 
 // An open thread's earlier verification is no evidence for a new link into
 // it: its tab takes the reply before its reader agrees, so the hinted root
@@ -1223,37 +1251,52 @@ it("resolves message visits with no stored resolution on Back, without revealing
   expect(screen.queryByText("Loading messages…")).toBeNull();
 });
 
-it("leaves the chat history in place for View thread and for Back and Forward", async () => {
-  const f = await threadHistoryFixture();
-  const { navigator, rerender } = f;
-  const row = (await screen.findByText("Are you there?")).closest(
-    "[data-message-id]",
-  );
-  expect(row).not.toBeNull();
-  await userEvent.click(
-    await screen.findByRole("button", { name: "View thread: 1 reply" }),
-  );
-  rerender();
-  expect(await screen.findByLabelText("Thread")).toBeVisible();
-  await act(() => frames(2));
-  expect(f.revealed(f.rootId)).toBeUndefined();
-  expect(row).toBeInTheDocument();
-  expect(screen.queryByText("Loading messages…")).toBeNull();
-  act(() => navigator.back());
-  rerender();
-  expect(
-    await screen.findByRole("textbox", { name: "Message Pollen" }),
-  ).toBeVisible();
-  act(() => navigator.forward());
-  rerender();
-  expect(await screen.findByLabelText("Thread")).toBeVisible();
-  await act(() => frames(2));
-  expect(f.revealed(f.rootId)).toBeUndefined();
-  expect(row).toBeInTheDocument();
-  expect(screen.queryByText("Loading messages…")).toBeNull();
-});
+it.each(["side", "inline"] as const)(
+  "leaves the chat history in place for %s View thread and for Back and Forward",
+  async (placement) => {
+    setThreadPlacementPreference(placement);
+    const f = await threadHistoryFixture();
+    const { navigator, rerender } = f;
+    const row = (await screen.findByText("Are you there?")).closest(
+      "[data-message-id]",
+    );
+    expect(row).not.toBeNull();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "View thread: 1 reply" }),
+    );
+    rerender();
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    expect(
+      await within(thread).findByText("Yep, here. What’s up?"),
+    ).toBeVisible();
+    if (placement === "inline")
+      expect(thread.closest('[role="dialog"]')).not.toBeNull();
+    await act(() => frames(2));
+    expect(f.revealed(f.rootId)).toBeUndefined();
+    expect(row).toBeInTheDocument();
+    expect(screen.queryByText("Loading messages…")).toBeNull();
+    act(() => navigator.back());
+    rerender();
+    expect(
+      await screen.findByRole("textbox", { name: "Message Pollen" }),
+    ).toBeVisible();
+    act(() => navigator.forward());
+    rerender();
+    const restored = await screen.findByRole("complementary", {
+      name: "Thread",
+    });
+    expect(
+      await within(restored).findByText("Yep, here. What’s up?"),
+    ).toBeVisible();
+    await act(() => frames(2));
+    expect(f.revealed(f.rootId)).toBeUndefined();
+    expect(row).toBeInTheDocument();
+    expect(screen.queryByText("Loading messages…")).toBeNull();
+  },
+);
 
 it("leaves the chat history in place when View thread opens its shown thread again", async () => {
+  setThreadPlacementPreference("side");
   const f = await threadHistoryFixture();
   const { navigator, rerender } = f;
   const viewThread = await screen.findByRole("button", {
@@ -1278,6 +1321,7 @@ it("leaves the chat history in place when View thread opens its shown thread aga
 });
 
 it("keeps a message visit that showed the chat when its View thread tab closes", async () => {
+  setThreadPlacementPreference("side");
   const f = await threadHistoryFixture();
   const { navigator, rerender, bestie } = f;
   const message = {
@@ -1435,7 +1479,10 @@ it("keeps a failed DM retry focused and announces another failure", async () => 
   expect(retry).toHaveFocus();
 });
 
-async function threadHistoryFixture({ resolves = false, withLink = false } = {}) {
+async function threadHistoryFixture({
+  resolves = false,
+  withLink = false,
+} = {}) {
   const f = await fixture({ existing: true, withReply: true, withLink });
   f.choose(pollen);
   const previous = {
@@ -1543,70 +1590,185 @@ it("restores Bestie threads with Back and Forward and retires every explicitly c
   expect(navigator.snapshot().entry.target).toEqual(bestie);
 });
 
-it("reads a Bestie thread's address inline under Inline after the page settled its visit", async () => {
+it("reads a Bestie thread's original address inline after the page settled its visit", async () => {
+  setThreadPlacementPreference("inline");
   const f = await threadHistoryFixture();
   const { navigator, rerender, bestie } = f;
-  // The address names a reply; the thread opens inline at it.
-  const reply = "c".repeat(64);
-  void navigator.open(
-    bestieThreadTarget(bestie, {
-      channelId: pollenDM,
-      messageId: reply,
-      threadRootId: f.rootId,
-    }),
-  );
+  const target = bestieThreadTarget(bestie, {
+    channelId: pollenDM,
+    messageId: f.replyId,
+    threadRootId: f.rootId,
+  });
+  act(() => void navigator.open(target));
   rerender();
-  await waitFor(() =>
-    expect(navigator.snapshot().entry.target).toEqual(
-      bestieInlineTarget(bestie, {
-        channelId: pollenDM,
-        inline: f.rootId,
-        inlineMessage: reply,
-      }),
-    ),
-  );
+  const thread = await screen.findByLabelText("Thread");
+  expect(
+    await within(thread).findByText("Yep, here. What’s up?"),
+  ).toBeVisible();
+  expect(thread.closest('[role="dialog"]')).not.toBeNull();
+  expect(navigator.snapshot().entry.target).toEqual(target);
   expect(
     screen.queryByRole("tab", { name: "Are you there?" }),
   ).not.toBeInTheDocument();
 });
 
-it("brings the conversation forward when a Bestie thread's address resolves inline in place", async () => {
+it("brings the conversation forward for an original thread address presented inline", async () => {
   setThreadPlacementPreference("main");
-  const f = await threadHistoryFixture({ resolves: true });
+  const f = await threadHistoryFixture({ resolves: true, withLink: true });
   const { navigator, rerender, bestie } = f;
   await userEvent.click(
     await screen.findByRole("button", { name: "View thread: 1 reply" }),
   );
   rerender();
+  const conversation = () =>
+    document.querySelector('[role="tab"][data-tab-value="conversation"]');
   await waitFor(() =>
-    expect(
-      document.querySelector('[role="tab"][data-tab-value="conversation"]'),
-    ).toHaveAttribute("aria-selected", "false"),
+    expect(conversation()).toHaveAttribute("aria-selected", "false"),
   );
-  // Another thread's address reads inline over the conversation, so the
-  // thread tab selected in the main pane gives way to it.
   setThreadPlacementPreference("inline");
-  const other = "d".repeat(64);
-  void navigator.open(
-    bestieThreadTarget(bestie, {
-      channelId: pollenDM,
-      messageId: other,
-      threadRootId: other,
-    }),
-  );
+  // Another thread, not the retained main-pane tab, opens over the chat.
+  const target = bestieThreadTarget(bestie, {
+    channelId: pollenDM,
+    messageId: f.linkId,
+    threadRootId: f.linkId,
+  });
+  act(() => void navigator.open(target));
   rerender();
   await waitFor(() =>
-    expect(navigator.snapshot().entry.target).toEqual(
-      bestieInlineTarget(bestie, { channelId: pollenDM, inline: other }),
-    ),
+    expect(conversation()).toHaveAttribute("aria-selected", "true"),
   );
-  rerender();
-  await waitFor(() =>
-    expect(
-      document.querySelector('[role="tab"][data-tab-value="conversation"]'),
-    ).toHaveAttribute("aria-selected", "true"),
-  );
+  const dialog = await screen.findByRole("dialog", { name: "Thread" });
+  expect(await within(dialog).findByLabelText("Thread")).toBeVisible();
+  expect(
+    await within(dialog).findByRole("textbox", { name: "Reply to thread" }),
+  ).toBeVisible();
+  expect(navigator.snapshot().entry.target).toEqual(target);
 });
+
+it("yields an inline reply's verified thread to its existing side tab", async () => {
+  const h = await linkedVisit(
+    ({ rootId }) => ({ messageId: rootId, threadRootId: rootId }),
+    { withLink: true },
+  );
+  await waitFor(() => expect(h.revealed(h.f.rootId)).toBeDefined());
+  setThreadPlacementPreference("inline");
+  h.f.forgetReveals();
+  act(() => {
+    void h.host.navigation.open({
+      version: 1,
+      kind: "conversation",
+      scope: h.scope,
+      channelId: pollenDM,
+      messageId: h.f.replyId,
+      threadRootId: h.f.linkId,
+    });
+  });
+  await waitFor(() =>
+    bestieVisit(h, { messageId: h.f.replyId, threadRootId: h.f.rootId }),
+  );
+  const tabs = screen.getByLabelText("Bestie panel tabs");
+  expect(within(tabs).getAllByRole("tab")).toHaveLength(1);
+  expect(within(tabs).getByRole("tab", { selected: true })).toHaveTextContent(
+    "Are you there?",
+  );
+  const thread = screen.getByRole("complementary", { name: "Thread" });
+  expect(within(thread).getByText("Yep, here. What’s up?")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Thread" })).toBeNull();
+  expect(h.revealed(h.f.linkId)).toBeUndefined();
+});
+
+it("keeps a verified inline visit when closing the thread its link only hinted", async () => {
+  const h = await linkedVisit(
+    ({ replyId, linkId }) => ({ messageId: replyId, threadRootId: linkId }),
+    { placement: "inline", withLink: true },
+  );
+  await waitFor(() => expect(h.revealed(h.f.rootId)).toBeDefined());
+  const replyVisit = h.host.navigation.snapshot().entry.target;
+  act(() => {
+    void h.host.navigation.open({
+      version: 1,
+      kind: "conversation",
+      scope: h.scope,
+      channelId: pollenDM,
+      messageId: h.f.linkId,
+      threadRootId: h.f.linkId,
+    });
+  });
+  await waitFor(() =>
+    bestieVisit(h, { messageId: h.f.linkId, threadRootId: h.f.linkId }),
+  );
+  await waitFor(() => expect(h.revealed(h.f.linkId)).toBeDefined());
+  const dialog = screen.getByRole("dialog", { name: "Thread" });
+  expect(within(dialog).queryByText("Yep, here. What’s up?")).toBeNull();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() =>
+    expect(h.host.navigation.snapshot().entry.target).toEqual(bestieTarget(h)),
+  );
+  act(() => h.host.navigation.back());
+  await waitFor(() =>
+    expect(h.host.navigation.snapshot().entry.target).toEqual(replyVisit),
+  );
+  const restored = await screen.findByRole("dialog", { name: "Thread" });
+  expect(
+    await within(restored).findByText("Yep, here. What’s up?"),
+  ).toBeVisible();
+  expect(within(restored).getByText("Are you there?")).toBeVisible();
+});
+
+it("moves a linked inline reply to the side with its message and verified root", async () => {
+  const h = await linkedVisit(
+    ({ replyId, linkId }) => ({ messageId: replyId, threadRootId: linkId }),
+    { placement: "inline", withLink: true },
+  );
+  await waitFor(() => {
+    const dialog = screen.getByRole("dialog", { name: "Thread" });
+    expect(within(dialog).getByText("Yep, here. What’s up?")).toBeVisible();
+  });
+  await waitFor(() => expect(h.revealed(h.f.rootId)).toBeDefined());
+  const dialog = screen.getByRole("dialog", { name: "Thread" });
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Move to side panel" }),
+  );
+  await waitFor(() =>
+    bestieVisit(h, { messageId: h.f.replyId, threadRootId: h.f.rootId }),
+  );
+  const tabs = await screen.findByLabelText("Bestie panel tabs");
+  expect(within(tabs).getByRole("tab", { selected: true })).toHaveTextContent(
+    "Are you there?",
+  );
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  expect(
+    await within(thread).findByText("Yep, here. What’s up?"),
+  ).toBeVisible();
+  expect(within(thread).getByText("Are you there?")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Thread" })).toBeNull();
+  expect(h.revealed(h.f.linkId)).toBeUndefined();
+});
+
+it.each(["side", "inline"] as const)(
+  "does not reveal a %s linked root after reader intent before proof",
+  async (placement) => {
+    const h = await linkedVisit(
+      ({ rootId, replyId }) => ({ messageId: replyId, threadRootId: rootId }),
+      { placement, holdThread: true },
+    );
+    await screen.findByLabelText("Thread");
+    await waitFor(() => expect(chatRow(h.f.rootId)).toBeDefined());
+    fireEvent.wheel(inChat("[data-message-scroller]") as HTMLElement, {
+      deltaY: -40,
+    });
+    await act(async () => h.f.release.thread());
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("complementary", { name: "Thread" })).getByText(
+          "Yep, here. What’s up?",
+        ),
+      ).toBeVisible(),
+    );
+    await act(() => frames(2));
+    expect(h.revealed(h.f.rootId)).toBeUndefined();
+  },
+);
 
 it("retires an old Bestie's thread visits instead of reading them in the replacement DM", async () => {
   setThreadPlacementPreference("side");

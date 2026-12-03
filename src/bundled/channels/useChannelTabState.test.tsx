@@ -96,6 +96,116 @@ test("a layer's visit that names another thread selects the tab the layer is rea
   expect(h.result.current.threadVisits("alpha", "host")).toEqual([]);
 });
 
+test("inline routed visits select the conversation without opening a thread tab", () => {
+  const session = {} as RelaySession;
+  const h = renderHook(() => useChannelTabState(session, "alpha"));
+  act(() =>
+    h.result.current.openThreadTab(
+      "alpha",
+      "other",
+      "other",
+      undefined,
+      "main",
+    ),
+  );
+  const tabs = h.result.current.tabs;
+  act(() =>
+    h.result.current.enterVisit(
+      "inline:channel",
+      { channelId: "alpha", messageId: "reply", rootId: "hint" },
+      true,
+      undefined,
+      undefined,
+      true,
+    ),
+  );
+  expect(h.result.current.tabs).toBe(tabs);
+  expect(h.result.current.mainSelected).toBeUndefined();
+  expect(h.result.current.threadVisits("alpha", "hint")).toEqual(["inline"]);
+});
+
+test("inline verification requires an existing entry with the same channel and message", () => {
+  const session = {} as RelaySession;
+  const h = renderHook(() => useChannelTabState(session, "alpha"));
+  const verify = h.result.current.verifyThreadVisit;
+  for (const id of ["first", "second"]) {
+    act(() =>
+      h.result.current.enterVisit(
+        `${id}:channel`,
+        { channelId: "alpha", messageId: "reply", rootId: "hint" },
+        false,
+        undefined,
+        undefined,
+        true,
+      ),
+    );
+  }
+  act(() => {
+    verify("missing", "alpha", "wrong", "reply");
+    verify("first", "beta", "wrong", "reply");
+    verify("first", "alpha", "wrong", "other");
+  });
+  expect(h.result.current.threadVisits("alpha", "hint")).toEqual([
+    "first",
+    "second",
+  ]);
+  act(() => verify("first", "alpha", "root", "reply"));
+  expect(h.result.current.threadVisits("alpha", "root")).toEqual(["first"]);
+  expect(h.result.current.threadVisits("alpha", "hint")).toEqual(["second"]);
+  expect(h.result.current.tabs).toEqual([]);
+  expect(h.result.current.verifyThreadVisit).toBe(verify);
+  const verified = h.result.current;
+  act(() => verify("first", "alpha", "root", "reply"));
+  expect(h.result.current).toBe(verified);
+});
+
+test("inline re-entry and successor sessions preserve a message's verified root", () => {
+  const scope = crypto.randomUUID();
+  const h = renderHook(({ session }) => useChannelTabState(session, "alpha"), {
+    initialProps: { session: { scope, viewer: "viewer" } as RelaySession },
+  });
+  const route = { channelId: "alpha", messageId: "reply", rootId: "hint" };
+  const enter = () =>
+    h.result.current.enterVisit(
+      "inline:channel",
+      route,
+      false,
+      undefined,
+      undefined,
+      true,
+    );
+  act(enter);
+  act(() =>
+    h.result.current.verifyThreadVisit("inline", "alpha", "root", "reply"),
+  );
+  act(() => h.result.current.enterVisit("other:channel"));
+  act(enter);
+  expect(h.result.current.threadVisits("alpha", "root")).toEqual(["inline"]);
+  h.rerender({ session: { scope, viewer: "viewer" } as RelaySession });
+  act(enter);
+  expect(h.result.current.threadVisits("alpha", "root")).toEqual(["inline"]);
+  expect(h.result.current.threadVisits("alpha", "hint")).toEqual([]);
+  expect(h.result.current.tabs).toEqual([]);
+  // Reusing an entry for a different message must not inherit that evidence.
+  act(() => h.result.current.enterVisit("other:channel"));
+  act(() =>
+    h.result.current.enterVisit(
+      "inline:channel",
+      { ...route, messageId: "different" },
+      false,
+      undefined,
+      undefined,
+      true,
+    ),
+  );
+  act(() =>
+    h.result.current.verifyThreadVisit("inline", "alpha", "stale", "reply"),
+  );
+  expect(h.result.current.threadVisits("alpha", "hint")).toEqual(["inline"]);
+  expect(h.result.current.threadVisits("alpha", "root")).toEqual([]);
+  expect(h.result.current.threadVisits("alpha", "stale")).toEqual([]);
+});
+
 test("selection readers stay stable during local updates and change with the channel", () => {
   const session = {} as RelaySession;
   const observations: unknown[] = [];
