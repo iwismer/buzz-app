@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import type { PageNavigation } from "../../features/navigation/service";
 import type { RelayEvent } from "../../features/relay/events";
 import { matchesEvent } from "../../features/relay/projection";
@@ -10,7 +10,8 @@ import type { RelayData } from "../../features/relay/service";
 import { createRelaySession } from "../../features/relay/session";
 import { keypair, profile, signed } from "../../features/relay/testing";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
-import { GroupsPage, groupRoute, isGroupsRoute } from "./GroupsPage";
+import { addPeople, GroupsPage, groupRoute, isGroupsRoute } from "./GroupsPage";
+import type { RelaySession } from "../../features/relay/session";
 
 const relay = keypair();
 const avery = keypair();
@@ -23,6 +24,15 @@ const ops = "44444444-4444-4444-8444-444444444444";
 const stops: (() => void)[] = [];
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   // jsdom has no top layer; browser tests own popup paint and hit testing.
   HTMLElement.prototype.showPopover = function () {
     this.style.display = "block";
@@ -30,7 +40,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   for (const stop of stops.splice(0)) stop();
 });
 
@@ -98,16 +110,23 @@ const events = [
   profile(priya, { name: "Priya Raman" }),
 ];
 
-function setup(route?: string) {
+function setup(route?: string, { groups = true } = {}) {
   const owner = createRelaySession(
     {
       viewer: avery.pubkey,
       relayAuthor: relay.pubkey,
-      groups: true,
+      ...(groups ? { groups: true as const } : {}),
       media: () => undefined,
       async query(filters) {
         return events.filter((event) =>
-          filters.some((filter) => matchesEvent(event, filter)),
+          filters.some(({ search, ...filter }) =>
+            // The people picker's directory search: profiles by name.
+            search
+              ? event.kind === 0 &&
+                matchesEvent(event, filter) &&
+                event.content.toLowerCase().includes(search.toLowerCase())
+              : matchesEvent(event, filter),
+          ),
         );
       },
       memberAdministration: {
@@ -235,4 +254,86 @@ it("reads a group from the page's route", () => {
   expect(isGroupsRoute({ group: release })).toBe(true);
   expect(isGroupsRoute({ group: release, extra: "x" })).toBe(false);
   expect(isGroupsRoute(["x"])).toBe(false);
+});
+
+it("shows a group route as unavailable on a relay without groups", async () => {
+  setup(release, { groups: false });
+  await vi.waitFor(() =>
+    expect(
+      screen.getByRole("heading", { name: "Group unavailable" }),
+    ).toBeVisible(),
+  );
+  expect(
+    screen.getByText("Groups aren't available in this community."),
+  ).toBeVisible();
+  expect(screen.queryByText(/^Members/)).toBeNull();
+});
+
+/** A person the open people picker offers. */
+async function chooseable(name: string) {
+  return vi.waitFor(
+    () => {
+      const option = document.querySelector<HTMLElement>(
+        `[role="option"][aria-label="${name}"]`,
+      );
+      assert.exists(option);
+      return option;
+    },
+    { timeout: 4000 },
+  );
+}
+
+it("lets forward Tab leave the people picker once someone is chosen", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  await user.click(await screen.findByRole("button", { name: /Add people/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Add people" });
+  const picker = within(dialog).getByRole("combobox");
+  await user.type(picker, "Jordan");
+  await user.click(await chooseable("Jordan Park"));
+  expect(picker).toHaveFocus();
+  await user.tab();
+  expect(picker).not.toHaveFocus();
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+});
+
+it("lets forward Tab leave the people picker in a new group", async () => {
+  const user = userEvent.setup();
+  setup();
+  await user.click(await screen.findByRole("button", { name: "New group" }));
+  const dialog = await screen.findByRole("dialog", { name: "New group" });
+  const picker = within(dialog).getByRole("combobox");
+  await user.click(picker);
+  await user.type(picker, "Jordan");
+  await user.click(await chooseable("Jordan Park"));
+  expect(picker).toHaveFocus();
+  await user.tab();
+  expect(picker).not.toHaveFocus();
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
+});
+
+it("keeps the unconfirmed warning when some adds fail and others are unconfirmed", async () => {
+  const failed = jordan.pubkey;
+  let operation: unknown;
+  const memberAdministration = {
+    refresh: async () => {},
+    snapshot: () => ({
+      status: "ready",
+      authority: { roles: {} },
+      operation,
+    }),
+    run: async (_group: string, change: { pubkey: string }) => {
+      if (change.pubkey === failed) throw new Error("Relay said no.");
+      // The relay never confirms this one.
+      operation = undefined;
+    },
+  };
+  const result = await addPeople(
+    { memberAdministration } as unknown as RelaySession,
+    design,
+    [failed, priya.pubkey],
+  );
+  expect(result?.missed).toEqual([failed]);
+  expect(result?.error).toContain("Couldn't add 1 of 2 people.");
+  expect(result?.error).toContain("Some additions are unconfirmed.");
 });

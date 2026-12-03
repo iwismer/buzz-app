@@ -2219,3 +2219,64 @@ it("accepts only a directory page size that divides its budget", () => {
     maxPublicDirectory: 20,
   }).dispose();
 });
+
+it("takes the viewer's group role from the fresh roster, not discovery", async () => {
+  const h = setup({}, { groups: true });
+  h.channels.ensureList();
+  const id = "40000000-0000-4000-8000-000000000009";
+  const groupRoster = (role: string, created: number) =>
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      created_at: created,
+      tags: [
+        ["d", id],
+        ["t", "group"],
+        ["p", viewer.pubkey, "", role],
+      ],
+    });
+  const groupMetadata = metadata(relay, id, "Release", 1_700_000_000, [
+    ["public"],
+    ["t", "group"],
+    ["created_at", "100"],
+  ]);
+  // Discovery first sees the viewer as the group's owner.
+  (await h.next(39002)).respond([groupRoster("owner", 1_700_000_000)]);
+  for (;;) {
+    await vi.waitFor(() => expect(h.pending.length).toBeGreaterThan(0));
+    const request = h.pending.shift();
+    assert.exists(request);
+    if (request.filters[0]?.kinds?.[0] === 39000)
+      request.respond([groupMetadata]);
+    else request.respond([]);
+    if (h.channels.get?.(id)?.viewerRole === "owner") break;
+  }
+  const done = h.channels.findGroups?.();
+  assert.exists(done);
+  for (;;) {
+    await vi.waitFor(() => expect(h.pending.length).toBeGreaterThan(0));
+    const request = h.pending.shift();
+    assert.exists(request);
+    const kind = request.filters[0]?.kinds?.[0];
+    if (kind === 39002 && request.filters[0]?.["#t"])
+      // Since then, an owner made the viewer a plain member.
+      request.respond([groupRoster("member", 1_700_000_100)]);
+    else if (kind === 39000) request.respond([groupMetadata]);
+    else request.respond([]);
+    if (kind === 39002 && request.filters[0]?.["#t"]) break;
+  }
+  for (;;) {
+    const settled = await Promise.race([
+      done.then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 20)),
+    ]);
+    if (settled) break;
+    const request = h.pending.shift();
+    if (request?.filters[0]?.kinds?.[0] === 39000)
+      request.respond([groupMetadata]);
+    else request?.respond([]);
+  }
+  const [found] = await done;
+  expect(found?.members).toEqual([viewer.pubkey]);
+  expect(found?.viewerRole).toBe("member");
+});

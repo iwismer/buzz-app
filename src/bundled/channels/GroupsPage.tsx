@@ -382,7 +382,7 @@ function usePicked(session: RelaySession) {
 
 /** Adds each person as a plain member, one fresh roster read at a time.
  * Tries everyone; returns who wasn't added and why, if anyone. */
-async function addPeople(
+export async function addPeople(
   session: RelaySession,
   group: string,
   keys: readonly string[],
@@ -403,9 +403,12 @@ async function addPeople(
     } else if (result.status === "uncertain") unconfirmed = true;
   }
   if (!missed.length && !unconfirmed) return;
+  const notice = unconfirmed
+    ? "Some additions are unconfirmed. Check the member list before trying again."
+    : "";
   const error = missed.length
-    ? `${keys.length === 1 ? "Couldn't add that person." : `Couldn't add ${missed.length} of ${keys.length} people.`}${failure ? ` ${failure}` : ""}`
-    : "Some additions are unconfirmed. Check the member list before trying again.";
+    ? `${keys.length === 1 ? "Couldn't add that person." : `Couldn't add ${missed.length} of ${keys.length} people.`}${failure ? ` ${failure}` : ""}${notice ? ` ${notice}` : ""}`
+    : notice;
   return { missed, error };
 }
 
@@ -519,7 +522,6 @@ function NewGroupDialog({
             searchOnly
             onChange={setPicked}
             onTyped={setTyped}
-            onComplete={() => {}}
           />
         </Field>
         <p className="text-body-sm text-subtle">
@@ -562,8 +564,13 @@ function GroupDetail({
   useEffect(() => {
     if (name !== undefined) return;
     setLookup("");
+    const find = session.channels.findGroups;
+    if (!find) {
+      setLookup("Groups aren't available in this community.");
+      return;
+    }
     const controller = new AbortController();
-    void session.channels.findGroups?.({ signal: controller.signal }).then(
+    void find({ signal: controller.signal }).then(
       (groups) => {
         if (!groups.some((group) => group.id === id))
           setLookup("This group couldn't be found.");
@@ -882,7 +889,6 @@ function AddPeopleDialog({
           searchOnly
           onChange={setPicked}
           onTyped={setTyped}
-          onComplete={() => {}}
         />
       </Field>
     </Dialog>

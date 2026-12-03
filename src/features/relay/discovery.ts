@@ -29,6 +29,25 @@ export function metadataName(event: RelayEvent): string | undefined {
 const noMembers: readonly string[] = Object.freeze([]);
 
 /** Distinct valid member keys of a signed roster, optionally with one role. */
+const hasViewerEntry = (roster: RelayEvent, viewer: string) =>
+  roster.tags.some(([key, value]) => key === "p" && value === viewer);
+
+/** The viewer's role in a signed roster; undefined when absent or unclear. */
+export function rosterViewerRole(
+  roster: RelayEvent,
+  viewer: string,
+): ChannelSummary["viewerRole"] {
+  const entries = roster.tags.filter(
+    ([key, value]) => key === "p" && value === viewer,
+  );
+  // A contradictory guest entry cannot restore writing through another role.
+  if (entries.some((entry) => entry[3] === "guest")) return "guest";
+  const role = entries.length === 1 ? entries[0]?.[3] : undefined;
+  return ["owner", "admin", "member", "bot"].includes(role ?? "")
+    ? (role as ChannelSummary["viewerRole"])
+    : undefined;
+}
+
 export function rosterKeys(
   roster: RelayEvent,
   role?: string,
@@ -463,20 +482,11 @@ export class DiscoveryState {
   private parse(roster: RelayEvent) {
     let parsed = this.parsed.get(roster);
     if (!parsed) {
-      const entries = roster.tags.filter(
-        ([key, value]) => key === "p" && value === this.viewer,
-      );
-      const role = entries.length === 1 ? entries[0]?.[3] : undefined;
       parsed = {
-        member: entries.length > 0,
+        member: hasViewerEntry(roster, this.viewer),
         members: rosterKeys(roster),
         owners: rosterKeys(roster, "owner"),
-        // A contradictory guest entry cannot restore writing through another role.
-        viewerRole: entries.some((entry) => entry[3] === "guest")
-          ? "guest"
-          : ["owner", "admin", "member", "bot"].includes(role ?? "")
-            ? (role as ChannelSummary["viewerRole"])
-            : undefined,
+        viewerRole: rosterViewerRole(roster, this.viewer),
       };
       this.parsed.set(roster, parsed);
     }

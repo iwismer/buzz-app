@@ -115,7 +115,8 @@ export function RecipientPicker({
   selectedChannel?: RecipientChannel | undefined;
   onChannelChange?(channel: RecipientChannel | undefined): void;
   onChange(people: Recipient[]): void;
-  onComplete(): void;
+  /** Forward Tab after choosing people. Without it, Tab moves focus on. */
+  onComplete?(): void;
   /** Whether the To field holds text that is not a recipient yet. */
   onTyped(typed: boolean): void;
 }) {
@@ -684,9 +685,11 @@ export function RecipientPicker({
                 !query.trim() &&
                 selected.length > 0
               ) {
-                event.preventDefault();
                 setOpen(false);
-                onComplete();
+                if (onComplete) {
+                  event.preventDefault();
+                  onComplete();
+                }
               } else if (atLimit) {
                 if (event.key === "Enter" && open) event.preventDefault();
               } else if (event.key === " " && !event.shiftKey) {
