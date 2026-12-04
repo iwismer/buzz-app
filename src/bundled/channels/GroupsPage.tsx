@@ -4,10 +4,13 @@ import {
   type MemberResult,
 } from "../../features/channel-members/administration";
 import {
+  canGrantOwnership,
   canRemoveMember,
   canSetMemberRole,
+  type MemberChange,
   type MemberRole,
 } from "../../features/channel-members/administration-protocol";
+import { ChannelLifecycleUnconfirmed } from "../../features/relay/channel-lifecycle";
 import { RecipientPicker } from "../../features/direct-messages/RecipientPicker";
 import type { Recipient } from "../../features/direct-messages/usePeople";
 import type { Navigation } from "../../features/navigation/controller";
@@ -28,10 +31,12 @@ import {
   CaretLeftIcon,
   CaretRightIcon,
   DotsThreeIcon,
+  InfoIcon,
   PlusIcon,
   UsersIcon,
   UsersPlusIcon,
 } from "../../shared/design-system/icons";
+import { AlertDialog } from "../../shared/design-system/ui/AlertDialog";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { AvatarStack } from "../../shared/design-system/ui/AvatarStack";
 import { Badge } from "../../shared/design-system/ui/Badge";
@@ -48,6 +53,7 @@ import {
   MenuItem,
   MenuPopup,
   MenuRoot,
+  MenuSeparator,
   MenuTrigger,
 } from "../../shared/design-system/ui/Menu";
 import {
@@ -55,6 +61,7 @@ import {
   PanelHeaderLabel,
 } from "../../shared/design-system/ui/PanelHeader";
 import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
+import { SearchField } from "../../shared/design-system/ui/SearchField";
 import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
@@ -147,16 +154,14 @@ export function GroupsPage({
             }
             actions={
               listing ? (
-                <IconButton
-                  hint="familiar"
+                <Button
                   size="sm"
                   variant="ghost"
-                  aria-label="New group"
-                  title="New group"
                   aria-haspopup="dialog"
-                  icon={<PlusIcon size="1rem" aria-hidden="true" />}
                   onClick={() => setCreating(true)}
-                />
+                >
+                  <PlusIcon size={14} aria-hidden="true" /> New group
+                </Button>
               ) : undefined
             }
           />
@@ -546,6 +551,19 @@ const roleLabel: Partial<Record<MemberRole, string>> = {
   admin: "Admin",
 };
 
+/** "A", "A or B", "A, B or C". */
+const either = (names: readonly string[]) =>
+  names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+
+/** A confirmation the page is showing, if any. */
+type Confirming =
+  | { kind: "remove"; pubkey: string; name: string; role: MemberRole }
+  | { kind: "leave" }
+  | { kind: "last-owner" }
+  | { kind: "rename" };
+
 function GroupDetail({
   session,
   scope,
@@ -625,19 +643,27 @@ function GroupDetail({
       void session.profiles.ensure(members, "background").catch(() => {});
   }, [session.profiles, members]);
   const label = useIdentityNames(session.names);
+  const nameOf = (pubkey: string) =>
+    label(
+      pubkey,
+      profileMap.get(pubkey)?.name ?? abbreviatedPublicKey(pubkey) ?? pubkey,
+    );
   const [adding, setAdding] = useState(false);
+  const [confirming, setConfirming] = useState<Confirming>();
+  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string>();
   const change = async (
     pubkey: string,
-    role: "admin" | "member" | "remove",
+    role: MemberChange["role"],
     current: MemberRole,
   ) => {
     setBusy(pubkey);
     // Done already only if the stored role is the target. Anything else
     // goes to the relay against the role this menu showed, so a change made
     // by someone else first fails as one, not silently.
+    const target = role === "co-owner" ? "owner" : role;
     const result = await administerMember(admin, id, pubkey, (stored) =>
-      (role === "remove" ? stored === undefined : stored === role)
+      (role === "remove" ? stored === undefined : stored === target)
         ? undefined
         : { expectedRole: current, role },
     );
@@ -649,35 +675,69 @@ function GroupDetail({
   };
   const title = name ?? (missing ? "Group" : "");
   const shown = state.status === "ready" || members.length > 0;
+  const ready = state.status === "ready";
+  const viewerRole = authority.roles[viewer];
+  const member = !!viewerRole && viewerRole !== "unknown";
+  const owners = members.filter((key) => authority.roles[key] === "owner");
+  const elevated = members.filter(
+    (key) =>
+      authority.roles[key] === "owner" || authority.roles[key] === "admin",
+  );
+  const search = query.trim().toLowerCase();
+  const listed = search
+    ? members.filter((pubkey) => nameOf(pubkey).toLowerCase().includes(search))
+    : members;
+  const leave = () =>
+    setConfirming(
+      viewerRole === "owner" && owners.length === 1
+        ? { kind: "last-owner" }
+        : { kind: "leave" },
+    );
   return (
     <section aria-labelledby="group-page-title" className={styles.stack}>
       <div className={styles.pageHeader}>
-        <div className={styles.navigation}>
-          <IconButton
-            aria-label="Back to Groups"
-            title="Back to Groups"
-            hint="familiar"
-            icon={<CaretLeftIcon />}
-            onClick={onBack}
-          />
+        <div>
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <CaretLeftIcon size={14} aria-hidden="true" /> All groups
+          </Button>
         </div>
-        <div className={styles.heading}>
-          <Header
-            id="group-page-title"
-            title={<span className={styles.pageTitle}>{title}</span>}
-            subtitle={
-              description ||
-              "Owners and admins add and remove people. Anyone in the community can see who's in it."
-            }
-            actions={
-              known && authority.canManage ? (
-                <Button onClick={() => setAdding(true)}>
-                  <UsersPlusIcon size={14} aria-hidden="true" /> Add people
-                </Button>
-              ) : undefined
-            }
-          />
-        </div>
+        <Header
+          id="group-page-title"
+          title={<span className={styles.pageTitle}>{title}</span>}
+          subtitle={
+            description ||
+            "Owners and admins add and remove people. Anyone in the community can see who's in it."
+          }
+          actions={
+            known && ready && member ? (
+              <MenuRoot>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      aria-label="Group options"
+                      title="Group options"
+                      hint="familiar"
+                      icon={<DotsThreeIcon size={16} aria-hidden="true" />}
+                    />
+                  }
+                />
+                <MenuPopup align="end" size="compact">
+                  {authority.canManage && (
+                    <>
+                      <MenuItem
+                        onClick={() => setConfirming({ kind: "rename" })}
+                      >
+                        Rename group
+                      </MenuItem>
+                      <MenuSeparator />
+                    </>
+                  )}
+                  <MenuItem onClick={leave}>Leave group</MenuItem>
+                </MenuPopup>
+              </MenuRoot>
+            ) : undefined
+          }
+        />
       </div>
       {missing ? (
         <EmptyState
@@ -701,148 +761,195 @@ function GroupDetail({
           {null}
         </LoadingRegion>
       ) : (
-        <div className={styles.section}>
-          <InlineHeader
-            title={
-              state.status === "ready" || members.length
-                ? `Members · ${members.length}`
-                : "Members"
-            }
-          />
-          {/* A failed or unconfirmed change keeps the roles last read, with
-              the error beside them. */}
-          {shown && state.error && (
-            <p role="alert" className="text-body-sm text-danger">
-              {state.error}{" "}
-              <Button
-                variant="link"
-                size="inline"
-                onClick={() => void admin.refresh(id).catch(() => {})}
-              >
-                Try again
-              </Button>
-            </p>
+        <>
+          {ready && !member && elevated.length > 0 && (
+            <SettingsGroup>
+              <PreferenceRow
+                icon={<InfoIcon size={16} aria-hidden="true" />}
+                title="Want to join?"
+                subtitle={`Ask ${either(elevated.map(nameOf))}. Owners and admins add people to this group.`}
+              />
+            </SettingsGroup>
           )}
-          <LoadingRegion
-            statusVisibility="screen-reader"
-            pending={!shown && state.status !== "error"}
-            label="Loading members…"
-            feedback={
-              !shown && state.status === "error" ? (
-                <EmptyState
-                  icon={<UsersIcon />}
-                  title="Members couldn't load"
-                  description={state.error}
-                  action={
-                    <Button
-                      onClick={() => void admin.refresh(id).catch(() => {})}
-                    >
-                      Try again
-                    </Button>
-                  }
-                />
-              ) : undefined
-            }
-          >
+          <div className={styles.section}>
+            <InlineHeader
+              title={
+                ready || members.length
+                  ? `Members · ${members.length}`
+                  : "Members"
+              }
+              actions={
+                authority.canManage ? (
+                  <Button size="sm" onClick={() => setAdding(true)}>
+                    <UsersPlusIcon size={14} aria-hidden="true" /> Add people
+                  </Button>
+                ) : undefined
+              }
+            />
+            {/* A failed or unconfirmed change keeps the roles last read, with
+                the error beside them. */}
+            {shown && state.error && (
+              <p role="alert" className="text-body-sm text-danger">
+                {state.error}{" "}
+                <Button
+                  variant="link"
+                  size="inline"
+                  onClick={() => void admin.refresh(id).catch(() => {})}
+                >
+                  Try again
+                </Button>
+              </p>
+            )}
             {shown && (
-              <SettingsGroup>
-                {members.map((pubkey) => {
-                  const role = authority.roles[pubkey] ?? "unknown";
-                  const profile = profileMap.get(pubkey);
-                  const shown = label(
-                    pubkey,
-                    profile?.name ?? abbreviatedPublicKey(pubkey) ?? pubkey,
-                  );
-                  const canPromote = canSetMemberRole(
-                    authority,
-                    viewer,
-                    pubkey,
-                    role === "admin" ? "member" : "admin",
-                  );
-                  const canRemove = canRemoveMember(authority, viewer, pubkey);
-                  return (
-                    <PreferenceRow
-                      key={pubkey}
-                      icon={
-                        <Avatar
-                          alt=""
-                          fallback={shown}
-                          src={avatarMedia(profile?.picture, session.media)}
-                          size="small"
-                          shape="circle"
-                        />
-                      }
-                      title={pubkey === viewer ? `${shown} (you)` : shown}
-                      trailing={
-                        canPromote || canRemove ? (
-                          <span className={styles.trailing}>
-                            {roleLabel[role] && (
-                              <Badge>{roleLabel[role]}</Badge>
-                            )}
-                            <MenuRoot>
-                              <MenuTrigger
-                                render={
-                                  <IconButton
-                                    aria-label={`Options for ${shown}`}
-                                    title={`Options for ${shown}`}
-                                    size="xs"
-                                    disabled={busy === pubkey}
-                                    icon={
-                                      <DotsThreeIcon
-                                        size={16}
-                                        aria-hidden="true"
+              <SearchField
+                variant="compact"
+                label="Search members"
+                placeholder="Search members"
+                value={query}
+                onValueChange={setQuery}
+              />
+            )}
+            <LoadingRegion
+              statusVisibility="screen-reader"
+              pending={!shown && state.status !== "error"}
+              label="Loading members…"
+              feedback={
+                !shown && state.status === "error" ? (
+                  <EmptyState
+                    icon={<UsersIcon />}
+                    title="Members couldn't load"
+                    description={state.error}
+                    action={
+                      <Button
+                        onClick={() => void admin.refresh(id).catch(() => {})}
+                      >
+                        Try again
+                      </Button>
+                    }
+                  />
+                ) : undefined
+              }
+            >
+              {shown &&
+                (listed.length ? (
+                  <SettingsGroup>
+                    {listed.map((pubkey) => {
+                      const role = authority.roles[pubkey] ?? "unknown";
+                      const profile = profileMap.get(pubkey);
+                      const shown = nameOf(pubkey);
+                      const next = role === "admin" ? "member" : "admin";
+                      const canPromote = canSetMemberRole(
+                        authority,
+                        viewer,
+                        pubkey,
+                        next,
+                      );
+                      const canOwn = canGrantOwnership(
+                        authority,
+                        viewer,
+                        pubkey,
+                      );
+                      const canRemove = canRemoveMember(
+                        authority,
+                        viewer,
+                        pubkey,
+                      );
+                      return (
+                        <PreferenceRow
+                          key={pubkey}
+                          icon={
+                            <Avatar
+                              alt=""
+                              fallback={shown}
+                              src={avatarMedia(profile?.picture, session.media)}
+                              size="small"
+                              shape="circle"
+                            />
+                          }
+                          title={pubkey === viewer ? `${shown} (you)` : shown}
+                          trailing={
+                            canPromote || canOwn || canRemove ? (
+                              <span className={styles.trailing}>
+                                {roleLabel[role] && (
+                                  <Badge>{roleLabel[role]}</Badge>
+                                )}
+                                <MenuRoot>
+                                  <MenuTrigger
+                                    render={
+                                      <IconButton
+                                        aria-label={`Options for ${shown}`}
+                                        title={`Options for ${shown}`}
+                                        size="xs"
+                                        disabled={busy === pubkey}
+                                        icon={
+                                          <DotsThreeIcon
+                                            size={16}
+                                            aria-hidden="true"
+                                          />
+                                        }
                                       />
                                     }
                                   />
-                                }
-                              />
-                              <MenuPopup align="end" size="compact">
-                                {canPromote && (
-                                  <MenuItem
-                                    onClick={() =>
-                                      void change(
-                                        pubkey,
-                                        role === "admin" ? "member" : "admin",
-                                        role,
-                                      )
-                                    }
-                                  >
-                                    {role === "admin"
-                                      ? "Remove admin"
-                                      : "Make admin"}
-                                  </MenuItem>
-                                )}
-                                {canRemove && (
-                                  <MenuItem
-                                    tone="danger"
-                                    onClick={() =>
-                                      void change(pubkey, "remove", role)
-                                    }
-                                  >
-                                    Remove from group
-                                  </MenuItem>
-                                )}
-                              </MenuPopup>
-                            </MenuRoot>
-                          </span>
-                        ) : roleLabel[role] ? (
-                          <Badge>{roleLabel[role]}</Badge>
-                        ) : undefined
-                      }
-                    />
-                  );
-                })}
-              </SettingsGroup>
-            )}
-          </LoadingRegion>
-          {state.status === "ready" &&
-            members.length <= 2 &&
-            authority.canManage && (
-              <p className="text-body-sm text-subtle">
-                Add people so this group can own agents later.
-              </p>
-            )}
-        </div>
+                                  <MenuPopup align="end" size="compact">
+                                    {canOwn && (
+                                      <MenuItem
+                                        onClick={() =>
+                                          void change(pubkey, "co-owner", role)
+                                        }
+                                      >
+                                        Make owner
+                                      </MenuItem>
+                                    )}
+                                    {canPromote && (
+                                      <MenuItem
+                                        onClick={() =>
+                                          void change(pubkey, next, role)
+                                        }
+                                      >
+                                        {next === "member"
+                                          ? "Make member"
+                                          : "Make admin"}
+                                      </MenuItem>
+                                    )}
+                                    {canRemove && (
+                                      <>
+                                        {(canOwn || canPromote) && (
+                                          <MenuSeparator />
+                                        )}
+                                        <MenuItem
+                                          tone="danger"
+                                          onClick={() =>
+                                            setConfirming({
+                                              kind: "remove",
+                                              pubkey,
+                                              name: shown,
+                                              role,
+                                            })
+                                          }
+                                        >
+                                          Remove from group
+                                        </MenuItem>
+                                      </>
+                                    )}
+                                  </MenuPopup>
+                                </MenuRoot>
+                              </span>
+                            ) : roleLabel[role] ? (
+                              <Badge>{roleLabel[role]}</Badge>
+                            ) : undefined
+                          }
+                        />
+                      );
+                    })}
+                  </SettingsGroup>
+                ) : (
+                  <p role="status" className="text-body text-subtle">
+                    No members match “{query.trim()}”.
+                  </p>
+                ))}
+            </LoadingRegion>
+          </div>
+        </>
       )}
       {adding && (
         <AddPeopleDialog
@@ -853,7 +960,199 @@ function GroupDetail({
           onClose={() => setAdding(false)}
         />
       )}
+      {confirming?.kind === "remove" && (
+        <ConfirmDialog
+          title={`Remove ${confirming.name} from ${title}?`}
+          description={`${confirming.name} stays in any chat channels.`}
+          action="Remove"
+          onClose={() => setConfirming(undefined)}
+          onConfirm={async () => {
+            await change(confirming.pubkey, "remove", confirming.role);
+          }}
+        />
+      )}
+      {confirming?.kind === "leave" && (
+        <ConfirmDialog
+          title={`Leave ${title}?`}
+          description="You'll stay in your chat channels. An owner or admin can add you back."
+          action="Leave group"
+          onClose={() => setConfirming(undefined)}
+          onConfirm={async () => {
+            try {
+              await session.channelLifecycle.run("leave", id);
+              notify(`Left ${title}`, "success");
+              onBack();
+            } catch (error) {
+              if (error instanceof ChannelLifecycleUnconfirmed) {
+                notify("Leaving is unconfirmed. Check your groups.", "info");
+                onBack();
+              } else throw error;
+            }
+          }}
+        />
+      )}
+      {confirming?.kind === "last-owner" && (
+        <AlertDialog
+          title="Make someone else owner first"
+          description={`You're the only owner of ${title}. Make another member owner, then you can leave.`}
+          onClose={() => setConfirming(undefined)}
+          actions={
+            <Button
+              variant="prominent"
+              onClick={() => setConfirming(undefined)}
+            >
+              Got it
+            </Button>
+          }
+        />
+      )}
+      {confirming?.kind === "rename" && (
+        <RenameDialog
+          session={session}
+          id={id}
+          current={title}
+          onClose={() => setConfirming(undefined)}
+        />
+      )}
     </section>
+  );
+}
+
+/** Asks before a change that's hard to undo; keeps a refusal in view. */
+function ConfirmDialog({
+  title,
+  description,
+  action,
+  onClose,
+  onConfirm,
+}: {
+  title: string;
+  description: string;
+  action: string;
+  onClose(): void;
+  /** Throws to show its error here; resolves when done. */
+  onConfirm(): Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <AlertDialog
+      title={title}
+      description={description}
+      pending={pending}
+      onClose={onClose}
+      actions={
+        <>
+          <Button disabled={pending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            loading={pending}
+            onClick={() => {
+              setPending(true);
+              setError("");
+              onConfirm().then(onClose, (reason) => {
+                setError(message(reason, "That didn't go through."));
+                setPending(false);
+              });
+            }}
+          >
+            {action}
+          </Button>
+        </>
+      }
+    >
+      {error && (
+        <p role="alert" className="text-body-sm text-danger">
+          {error}
+        </p>
+      )}
+    </AlertDialog>
+  );
+}
+
+/** Renames a group through its details, keeping everything else as read. */
+function RenameDialog({
+  session,
+  id,
+  current,
+  onClose,
+}: {
+  session: RelaySession;
+  id: string;
+  current: string;
+  onClose(): void;
+}) {
+  const [name, setName] = useState(current);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const next = name.trim();
+  const save = async () => {
+    if (pending || !next) return;
+    if (next === current) return onClose();
+    setPending(true);
+    setError("");
+    try {
+      const details = session.channelDetails;
+      const base = await details.load(id);
+      await details.save(base, {
+        name: next,
+        description: base.description,
+        visibility: base.visibility,
+        ...(base.joinRole ? { joinRole: base.joinRole } : {}),
+        ...(base.ttlSeconds !== undefined
+          ? { ttlSeconds: base.ttlSeconds }
+          : {}),
+      });
+      onClose();
+    } catch (reason) {
+      setError(message(reason, "The group couldn't be renamed."));
+      setPending(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      size="compact"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      preventClose={pending}
+      title="Rename group"
+      actions={
+        <>
+          <Button disabled={pending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="prominent"
+            loading={pending}
+            disabled={!next}
+            onClick={() => void save()}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <Field label="Name" error={error || undefined}>
+          <Input
+            value={name}
+            maxLength={120}
+            disabled={pending}
+            autoFocus
+            onChange={(event) => setName(event.target.value)}
+          />
+        </Field>
+      </form>
+    </Dialog>
   );
 }
 

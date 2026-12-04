@@ -24,6 +24,9 @@ const ops = "44444444-4444-4444-8444-444444444444";
 const stops: (() => void)[] = [];
 // Events a test adds to the relay after the page first reads.
 const later: RelayEvent[] = [];
+// What the relay stores for each write the page publishes.
+let relayed: (event: RelayEvent) => RelayEvent[] = () => [];
+const published: RelayEvent[] = [];
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -47,6 +50,8 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   for (const stop of stops.splice(0)) stop();
   later.length = 0;
+  published.length = 0;
+  relayed = () => [];
 });
 
 // The relay's own group events: open, admin_adds, typed `group` first.
@@ -57,11 +62,6 @@ function group(
   members: readonly string[],
   created: number,
 ): RelayEvent[] {
-  const tags = [
-    ["d", id],
-    ["t", "group"],
-    ["P", owner],
-  ];
   return [
     signed(relay, {
       kind: 39000,
@@ -80,21 +80,78 @@ function group(
         ["created_at", String(created)],
       ],
     }),
+    ...roster(id, owner, [
+      [owner, "owner"],
+      ...members.map((member) => [member, "member"] as const),
+    ]),
+  ];
+}
+
+/** A group's roles and roster as the relay states them, at `at`. */
+function roster(
+  id: string,
+  creator: string,
+  roles: readonly (readonly [string, string])[],
+  at?: number,
+): RelayEvent[] {
+  const tags = [
+    ["d", id],
+    ["t", "group"],
+    ["P", creator],
+  ];
+  const time = at ? { created_at: at } : {};
+  return [
     signed(relay, {
       kind: 39001,
       content: "",
-      tags: [...tags, ["p", owner, "owner"]],
+      ...time,
+      tags: [
+        ...tags,
+        ...roles
+          .filter(([, role]) => role === "owner" || role === "admin")
+          .map(([key, role]) => ["p", key, role]),
+      ],
     }),
     signed(relay, {
       kind: 39002,
       content: "",
-      tags: [
-        ...tags,
-        ["p", owner, "", "owner"],
-        ...members.map((member) => ["p", member, "", "member"]),
-      ],
+      ...time,
+      tags: [...tags, ...roles.map(([key, role]) => ["p", key, "", role])],
     }),
   ];
+}
+
+/** A group's metadata after a rename: the same but for its name. */
+function renamed(id: string, name: string) {
+  const metadata = events.find(
+    (event) =>
+      event.kind === 39000 && event.tags.some(([, value]) => value === id),
+  );
+  return signed(relay, {
+    kind: 39000,
+    content: "",
+    created_at: 1_700_000_100,
+    tags: (metadata?.tags ?? []).map((tag) =>
+      tag[0] === "name" ? ["name", name] : tag,
+    ),
+  });
+}
+
+/** The relay keeps only the newest of each group record. */
+function current(stored: readonly RelayEvent[]) {
+  const newest = new Map<string, RelayEvent>();
+  for (const event of stored) {
+    if (event.kind < 39000 || event.kind > 39002) continue;
+    const key = `${event.kind}:${event.tags.find(([name]) => name === "d")?.[1]}`;
+    const held = newest.get(key);
+    if (!held || held.created_at < event.created_at) newest.set(key, event);
+  }
+  return stored.filter(
+    (event) =>
+      event.kind < 39000 ||
+      event.kind > 39002 ||
+      [...newest.values()].includes(event),
+  );
 }
 
 const events = [
@@ -113,6 +170,15 @@ const events = [
   profile(priya, { name: "Priya Raman" }),
 ];
 
+const writer = {
+  sign: async (template: Parameters<typeof signed>[1]) =>
+    signed(avery, template),
+  publish: async (event: RelayEvent) => {
+    published.push(event);
+    later.push(...relayed(event));
+  },
+};
+
 function setup(route?: string, { groups = true } = {}) {
   const reads: Record<string, unknown>[] = [];
   const owner = createRelaySession(
@@ -123,7 +189,7 @@ function setup(route?: string, { groups = true } = {}) {
       media: () => undefined,
       async query(filters) {
         reads.push(...filters);
-        return [...events, ...later].filter((event) =>
+        return current([...events, ...later]).filter((event) =>
           filters.some(({ search, ...filter }) =>
             // The people picker's directory search: profiles by name.
             search
@@ -134,10 +200,9 @@ function setup(route?: string, { groups = true } = {}) {
           ),
         );
       },
-      memberAdministration: {
-        sign: async (template) => signed(avery, template),
-        publish: vi.fn(),
-      },
+      memberAdministration: writer,
+      channelLifecycle: writer,
+      channelDetails: writer,
     },
     { outboxStorage: { load: () => [], save() {} } },
   );
@@ -221,11 +286,140 @@ it("lets a group's owner add and manage people", async () => {
     screen.getByRole("button", { name: "Options for Priya Raman" }),
   );
   expect(
-    await screen.findByRole("menuitem", { name: "Make admin" }),
+    await screen.findByRole("menuitem", { name: "Make owner" }),
   ).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Make admin" })).toBeVisible();
   expect(
     screen.getByRole("menuitem", { name: "Remove from group" }),
   ).toBeVisible();
+});
+
+it("asks before removing someone, and removes them once confirmed", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  relayed = (event) =>
+    event.kind === 9001
+      ? roster(design, avery.pubkey, [[avery.pubkey, "owner"]], 1_700_000_100)
+      : [];
+  await user.click(
+    await screen.findByRole("button", { name: "Options for Priya Raman" }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Remove from group" }),
+  );
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Remove Priya Raman from Design reviews?",
+  });
+  expect(dialog).toHaveTextContent("Priya Raman stays in any chat channels.");
+  // Cancel sends nothing.
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(published).toEqual([]);
+  await user.click(
+    screen.getByRole("button", { name: "Options for Priya Raman" }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Remove from group" }),
+  );
+  await user.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Remove",
+    }),
+  );
+  await vi.waitFor(() => expect(screen.queryByText("Priya Raman")).toBeNull());
+  expect(published.map(({ kind, tags }) => ({ kind, tags }))).toEqual([
+    {
+      kind: 9001,
+      tags: [
+        ["h", design],
+        ["p", priya.pubkey],
+      ],
+    },
+  ]);
+});
+
+it("has an only owner make someone else owner before leaving", async () => {
+  const user = userEvent.setup();
+  const { navigator } = setup(design);
+  relayed = (event) =>
+    event.kind === 9000
+      ? roster(
+          design,
+          avery.pubkey,
+          [
+            [avery.pubkey, "owner"],
+            [priya.pubkey, "owner"],
+          ],
+          1_700_000_100,
+        )
+      : event.kind === 9022
+        ? roster(design, avery.pubkey, [[priya.pubkey, "owner"]], 1_700_000_200)
+        : [];
+  await screen.findByText("Priya Raman");
+  await user.click(screen.getByRole("button", { name: "Group options" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Leave group" }),
+  );
+  const blocked = await screen.findByRole("alertdialog", {
+    name: "Make someone else owner first",
+  });
+  expect(blocked).toHaveTextContent(
+    "You're the only owner of Design reviews. Make another member owner, then you can leave.",
+  );
+  await user.click(within(blocked).getByRole("button", { name: "Got it" }));
+  expect(published).toEqual([]);
+  // Making Priya an owner keeps the viewer one too.
+  await user.click(
+    screen.getByRole("button", { name: "Options for Priya Raman" }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Make owner" }));
+  await vi.waitFor(() => expect(screen.getAllByText("Owner")).toHaveLength(2));
+  expect(published.at(-1)?.tags).toEqual([
+    ["h", design],
+    ["p", priya.pubkey],
+    ["role", "owner"],
+  ]);
+  await user.click(screen.getByRole("button", { name: "Group options" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Leave group" }),
+  );
+  const leave = await screen.findByRole("alertdialog", {
+    name: "Leave Design reviews?",
+  });
+  await user.click(within(leave).getByRole("button", { name: "Leave group" }));
+  await vi.waitFor(() =>
+    expect(navigator.open).toHaveBeenCalledWith(
+      expect.not.objectContaining({ route: expect.anything() }),
+    ),
+  );
+  expect(published.at(-1)).toMatchObject({ kind: 9022, tags: [["h", design]] });
+});
+
+it("lets an owner rename a group and keeps its description", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  relayed = (event) =>
+    event.kind === 9002 ? [renamed(design, "Design crit")] : [];
+  await screen.findByText("Priya Raman");
+  await user.click(screen.getByRole("button", { name: "Group options" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Rename group" }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "Rename group" });
+  const field = within(dialog).getByRole("textbox", { name: "Name" });
+  await user.clear(field);
+  await user.type(field, "Design crit");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByRole("heading", { name: "Design crit" }),
+  ).toBeVisible();
+  expect(published.at(-1)).toMatchObject({
+    kind: 9002,
+    tags: [
+      ["h", design],
+      ["name", "Design crit"],
+      ["about", "About Design reviews"],
+    ],
+  });
 });
 
 it("shows a member the group's people read-only", async () => {
@@ -238,6 +432,13 @@ it("shows a member the group's people read-only", async () => {
   expect(screen.getByText("Owner")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Add people/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Options for/ })).toBeNull();
+  expect(screen.queryByText("Want to join?")).toBeNull();
+  // A member may only leave.
+  await userEvent.click(screen.getByRole("button", { name: "Group options" }));
+  expect(
+    await screen.findByRole("menuitem", { name: "Leave group" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Rename group" })).toBeNull();
 });
 
 it("reads a group from the page's route", () => {
@@ -289,6 +490,19 @@ it("opens a direct link to a group the viewer isn't in by its exact id", async (
   // Members load once the group is known.
   expect(await screen.findByText("Priya Raman")).toBeVisible();
   expect(screen.getByText("Jordan Park")).toBeVisible();
+  // Someone outside it learns whom to ask.
+  expect(
+    screen.getByText(
+      "Ask Taylor Brooks. Owners and admins add people to this group.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Group options" })).toBeNull();
+  await userEvent.type(
+    screen.getByRole("searchbox", { name: "Search members" }),
+    "jor",
+  );
+  expect(screen.getByText("Jordan Park")).toBeVisible();
+  expect(screen.queryByText("Priya Raman")).toBeNull();
   const lookups = reads.filter(
     (filter) =>
       (filter.kinds as number[] | undefined)?.includes(39000) &&
@@ -355,6 +569,13 @@ it("fails a role change someone else made first instead of reporting it done", a
   );
   await user.click(
     await screen.findByRole("menuitem", { name: "Remove from group" }),
+  );
+  await user.click(
+    within(
+      await screen.findByRole("alertdialog", {
+        name: "Remove Priya Raman from Design reviews?",
+      }),
+    ).getByRole("button", { name: "Remove" }),
   );
   // The member list stays, with the error beside it.
   expect(

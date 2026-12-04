@@ -120,7 +120,7 @@ export function lifecycleRecord(
 
 export type ChannelLifecycleSettings = Readonly<{
   channelId: string;
-  channelType: "stream" | "forum" | "dm" | "system";
+  channelType: "stream" | "forum" | "dm" | "system" | "group";
   canArchive: boolean;
   canUnarchive: boolean;
   canDelete: boolean;
@@ -146,7 +146,8 @@ export function lifecycleSettings(
     type !== "stream" &&
     type !== "forum" &&
     type !== "dm" &&
-    type !== "system"
+    type !== "system" &&
+    type !== "group"
   )
     throw new Error("Current channel type could not be verified");
   const members = new Set<string>();
@@ -205,7 +206,7 @@ export function lifecycleOffer(
   const type = channel.channelType === "solo" ? "stream" : channel.channelType;
   // Restored membership is display-only until the relay confirms it, and a
   // revoked roster stays read-only (guests read through their membership).
-  // Groups are managed from Settings, not channel lifecycle actions.
+  // Groups are managed from the Groups page, not channel lifecycle actions.
   if (
     !type ||
     type === "group" ||
@@ -269,6 +270,21 @@ function lifecycleRules(
 ): ChannelLifecycleSettings {
   const lastOwner = role === "owner" && owners === 1;
   const admin = role === "owner" || role === "admin";
+  // A group is a list of people: its members only leave it, and the relay
+  // refuses a leave from its last owner.
+  if (type === "group")
+    return Object.freeze({
+      channelId: id,
+      channelType: type,
+      canArchive: false,
+      canUnarchive: false,
+      canDelete: false,
+      canLeave: !lastOwner,
+      canHide: false,
+      ...(lastOwner
+        ? { leaveReason: "Make someone else owner before leaving the group." }
+        : {}),
+    });
   return Object.freeze({
     channelId: id,
     channelType: type,

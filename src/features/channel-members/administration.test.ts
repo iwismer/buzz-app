@@ -915,7 +915,7 @@ it("narrow validator rejects self-removal and arbitrary role/metadata payloads",
         ["role", "member"],
       ],
     },
-    ...["owner", "bot", ""].map((role) => ({
+    ...["bot", ""].map((role) => ({
       ...base,
       tags: [
         ["h", id],

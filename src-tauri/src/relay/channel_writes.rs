@@ -135,18 +135,10 @@ fn member_administration(event: &EventTemplate) -> bool {
     }
     let target = tag(event, 1, "p").is_some_and(super::hex_key);
     let role = matches!(tag(event, 2, "role"), Some("admin" | "member" | "guest"));
+    // A plain owner grant: the relay lets only an owner make one.
+    let owner = tag(event, 2, "role") == Some("owner");
     match (event.kind, event.tags.len()) {
-        // Only an add or role change grants `writer`; the Solo role command has none.
-        (9000, 3) => {
-            ownership_transfer(event).is_some()
-                || (target && (role || tag(event, 2, "role") == Some("writer")))
-        }
-        // Outbox admin additions carry a `client-id` (Solo owned-agent add, Doc admin share).
-        (9000, 4) => {
-            target
-                && tag(event, 2, "role") == Some("admin")
-                && tag(event, 3, "client-id").is_some_and(uuid)
-        }
+        (9000, 3) => ownership_transfer(event).is_some() || (target && (role || owner)),
         (9001, 2) => target,
         (9050, 4) => {
             target

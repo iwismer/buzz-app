@@ -23,8 +23,9 @@ export type MemberChange = Readonly<{
   pubkey: string;
   /** `none` is reserved for system setup; `absent` is an explicit role addition. */
   expectedRole: MemberRole | "none" | "absent";
-  /** `owner` transfers ownership: `pubkey` becomes owner and the viewer an admin. */
-  role: EditableMemberRole | "owner" | "remove";
+  /** `owner` transfers ownership: `pubkey` becomes owner and the viewer an
+   * admin. `co-owner` makes `pubkey` an owner too; the viewer stays one. */
+  role: EditableMemberRole | "owner" | "co-owner" | "remove";
 }>;
 export type MemberAuthority = Readonly<{
   roles: Readonly<Record<string, MemberRole>>;
@@ -37,12 +38,8 @@ export type MemberAuthority = Readonly<{
   canRemoveDmAgent: boolean;
   /** A NIP-CL system channel, where administration may also add members. */
   system: boolean;
-  /**
-   * Only an owner or admin grants `writer`, and only a private stream gives it
-   * meaning: an open channel's writer still reads what anyone reads, and a
-   * writer cannot post in a forum.
-   */
-  canGrantWriter: boolean;
+  /** A group, where an owner may make another member an owner too. */
+  group?: boolean;
 }>;
 const PUBKEY = /^[0-9a-f]{64}$/;
 
@@ -147,12 +144,7 @@ export function memberAuthority(
       roles[viewer] !== "unknown" &&
       roles[viewer] !== "bot",
     system: type === "system",
-    canGrantWriter:
-      activeChannel &&
-      !solo &&
-      elevated.has(viewer) &&
-      type === "stream" &&
-      channelVisibility(metadata) === "private",
+    group: type === "group",
   });
 }
 
@@ -222,12 +214,20 @@ export function canTransferOwnership(
   );
 }
 
-/** Adding someone takes manage rights, and writer also takes a channel that gives it meaning. */
-function canAddAs(state: MemberAuthority, role: MemberChange["role"]) {
+/** Only an owner makes another person an owner too, and only in a group,
+ * whose members are people. */
+export function canGrantOwnership(
+  state: MemberAuthority,
+  viewer: string,
+  key: string,
+) {
   return (
-    isEditableMemberRole(role) &&
+    !!state.group &&
+    state.roles[viewer] === "owner" &&
     state.canManage &&
-    (role !== "writer" || state.canGrantWriter)
+    isRoleTarget(state, viewer, key) &&
+    state.roles[key] !== "bot" &&
+    state.roles[key] !== "guest"
   );
 }
 
@@ -263,14 +263,16 @@ export function authorizeMemberChange(
         ? canRemoveMember(state, viewer, change.pubkey, owner)
         : change.role === "owner"
           ? canTransferOwnership(state, viewer, change.pubkey, agent !== false)
-          : isEditableMemberRole(change.role) &&
-            canSetMemberRole(
-              state,
-              viewer,
-              change.pubkey,
-              change.role,
-              owner,
-            )) ||
+          : change.role === "co-owner"
+            ? canGrantOwnership(state, viewer, change.pubkey)
+            : isEditableMemberRole(change.role) &&
+              canSetMemberRole(
+                state,
+                viewer,
+                change.pubkey,
+                change.role,
+                owner,
+              )) ||
     (change.expectedRole !== "absent" &&
       state.roles[change.pubkey] !== change.expectedRole) ||
     change.expectedRole === change.role
@@ -296,6 +298,7 @@ export function memberChangeConfirmed(
     return (
       state.roles[change.pubkey] === "owner" && state.roles[viewer] === "admin"
     );
+  if (change.role === "co-owner") return state.roles[change.pubkey] === "owner";
   const stored = state.roles[change.pubkey];
   return (
     stored === change.role || (change.role === "member" && stored === "bot")
@@ -325,7 +328,9 @@ export function memberAdministrationTemplate(
         : [
             h,
             ["p", change.pubkey],
-            ...(change.role === "remove" ? [] : [["role", change.role]]),
+            ...(change.role === "remove"
+              ? []
+              : [["role", change.role === "co-owner" ? "owner" : change.role]]),
             ...(soloRoleUpdate ? [["expected_role", change.expectedRole]] : []),
           ],
   };
@@ -392,8 +397,11 @@ export function validateMemberAdministrationTemplate(
       !transfer &&
       (last?.length !== 2 ||
         last[0] !== "role" ||
-        !isEditableMemberRole(last[1]) ||
-        (soloRoleUpdate && last[1] === "writer"))) ||
+        !(
+          isEditableMemberRole(last[1]) ||
+          // A plain owner grant; the relay lets only owners make one.
+          (event.kind === 9000 && last[1] === "owner")
+        ))) ||
     (soloRoleUpdate &&
       (expected?.length !== 2 ||
         expected[0] !== "expected_role" ||

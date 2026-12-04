@@ -4384,14 +4384,6 @@ test("member administration uses isolated shape-limited routes and the current c
         tags: [
           ["h", id],
           ["p", target],
-          ["role", "owner"],
-        ],
-      },
-      {
-        ...template,
-        tags: [
-          ["h", id],
-          ["p", target],
           ["role", "bot"],
         ],
       },
