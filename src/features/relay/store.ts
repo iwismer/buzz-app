@@ -2934,70 +2934,90 @@ export function createChannelStore(
         : [];
       for (const optIn of optIns) {
         let systemCursor: RelayEvent | undefined;
-        for (;;) {
-          if (scannedBytes >= discovery.maxBytes)
-            throw new ReadError(
-              "invalid-response",
-              "System channel discovery exceeded its read budget",
+        const found: RelayEvent[] = [];
+        try {
+          for (;;) {
+            if (scannedBytes >= discovery.maxBytes)
+              throw new ReadError(
+                "invalid-response",
+                "System channel discovery exceeded its read budget",
+              );
+            const rosters = await transport.read(
+              [
+                {
+                  kinds: [39002],
+                  ...consistency,
+                  "#p": [transport.viewer],
+                  "#t": [optIn],
+                  limit: DISCOVERY_LIMIT,
+                  ...(systemCursor
+                    ? {
+                        until: systemCursor.created_at,
+                        before_id: systemCursor.id,
+                      }
+                    : {}),
+                },
+              ],
+              { signal: controller.signal, deadlineMs: LARGE_READ_DEADLINE_MS },
             );
-          const rosters = await transport.read(
-            [
-              {
-                kinds: [39002],
-                ...consistency,
-                "#p": [transport.viewer],
-                "#t": [optIn],
-                limit: DISCOVERY_LIMIT,
-                ...(systemCursor
-                  ? {
-                      until: systemCursor.created_at,
-                      before_id: systemCursor.id,
-                    }
-                  : {}),
-              },
-            ],
-            { signal: controller.signal, deadlineMs: LARGE_READ_DEADLINE_MS },
-          );
-          if (disposed || generation !== epoch) return;
-          scannedBytes += listByteSize(rosters);
-          const members = rosters
-            .filter(
-              (event) =>
-                event.kind === 39002 &&
-                event.pubkey === transport.relayAuthor &&
-                hasTag(event, "p", transport.viewer) &&
-                hasTag(event, "t", optIn) &&
-                tag(event, "d"),
+            if (disposed || generation !== epoch) return;
+            scannedBytes += listByteSize(rosters);
+            const members = rosters
+              .filter(
+                (event) =>
+                  event.kind === 39002 &&
+                  event.pubkey === transport.relayAuthor &&
+                  hasTag(event, "p", transport.viewer) &&
+                  hasTag(event, "t", optIn) &&
+                  tag(event, "d"),
+              )
+              .sort(
+                (a, b) =>
+                  b.created_at - a.created_at || compareIds(a.id, b.id),
+              );
+            const last = members.at(-1);
+            if (
+              !members.every(
+                (event) =>
+                  !systemCursor ||
+                  event.created_at < systemCursor.created_at ||
+                  (event.created_at === systemCursor.created_at &&
+                    event.id > systemCursor.id),
+              ) ||
+              (rosters.length >= DISCOVERY_LIMIT && !last)
             )
-            .sort(
-              (a, b) => b.created_at - a.created_at || compareIds(a.id, b.id),
-            );
-          const last = members.at(-1);
-          if (
-            !members.every(
-              (event) =>
-                !systemCursor ||
-                event.created_at < systemCursor.created_at ||
-                (event.created_at === systemCursor.created_at &&
-                  event.id > systemCursor.id),
-            ) ||
-            (rosters.length >= DISCOVERY_LIMIT && !last)
-          )
-            throw new ReadError(
-              "invalid-response",
-              "System channel discovery cursor did not advance",
-            );
-          for (const event of members) {
-            const id = tag(event, "d");
-            if (id) ids.add(id);
+              throw new ReadError(
+                "invalid-response",
+                "System channel discovery cursor did not advance",
+              );
+            found.push(...members);
+            if (rosters.length < DISCOVERY_LIMIT) break;
+            systemCursor = last;
+            // A roster can move ahead of this cursor mid-scan, as below, so a
+            // paged system read needs the same omission confirmation.
+            paged = true;
           }
-          system.push(...members);
-          if (rosters.length < DISCOVERY_LIMIT) break;
-          systemCursor = last;
-          // A roster can move ahead of this cursor mid-scan, as below, so a
-          // paged system read needs the same omission confirmation.
-          paged = true;
+        } catch (error) {
+          // Groups are optional: a failed group scan leaves the channel list
+          // to the ordinary pass, but proves no group lost. Every group the
+          // viewer held stays in the complete set; the next pass reads them.
+          if (
+            optIn !== "group" ||
+            disposed ||
+            generation !== epoch ||
+            controller.signal.aborted
+          )
+            throw error;
+          found.length = 0;
+          for (const [id, roster] of started)
+            if (hasTag(roster, "t", "group")) ids.add(id);
+          continue;
         }
+        for (const event of found) {
+          const id = tag(event, "d");
+          if (id) ids.add(id);
+        }
+        system.push(...found);
       }
       // Bound scanned bytes as well as retained evidence, including repeated versions.
       for (;;) {
@@ -4147,24 +4167,63 @@ export function createChannelStore(
       })
       .sort(compareChannelAge);
   }
-  /** The community's groups, oldest first, up to one page. The relay leaves
-   * groups out of every read that does not ask for them by type, so this is
-   * their only listing. Matches become readable through `get`; they never
-   * enter `list()`. */
+  /** Settles once discovery has made the list ready, starting it if needed;
+   * rejects with the list's error. Exact reads commit the list as ready, so
+   * they may only extend a list that already is. */
+  function listReady(signal?: AbortSignal) {
+    if (list.status === "ready") return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const stop = () => {
+        unsubscribe();
+        signal?.removeEventListener("abort", aborted);
+      };
+      const aborted = () => {
+        stop();
+        reject(signal?.reason);
+      };
+      const unsubscribe = subscribe(listListeners, () => {
+        if (list.status === "ready") {
+          stop();
+          resolve();
+        } else if (list.status === "error") {
+          stop();
+          reject(new Error(list.error ?? "Channels couldn't load."));
+        }
+      });
+      signal?.addEventListener("abort", aborted, { once: true });
+      if (signal?.aborted) return aborted();
+      if (!persistence?.readStartup) void discover();
+      else void restore().then(() => discover());
+    });
+  }
+  /** The community's groups, oldest first, up to one page, or the groups
+   * `ids` names. The relay leaves groups out of every read that does not ask
+   * for them by type, so this is their only listing. Matches become readable
+   * through `get`; they never enter `list()`. */
   async function findGroups(
-    settings?: ChannelReadOptions,
+    settings?: ChannelReadOptions & { ids?: readonly string[] },
   ): Promise<readonly ChannelSummary[]> {
     if (disposed || !transport || !discovery || options.cachedOnly)
       throw new Error("Relay is unavailable");
+    const { ids: only, ...read } = settings ?? {};
+    if (only && (!only.length || only.length > LABELED_CHANNEL_PAGE))
+      throw new Error("Invalid group lookup");
+    await listReady(read.signal);
+    read.signal?.throwIfAborted();
     const generation = epoch;
-    const consistency = settings?.consistency
-      ? { consistency: settings.consistency }
+    const consistency = read.consistency
+      ? { consistency: read.consistency }
       : {};
     const relaySigned = (event: RelayEvent, kind: number) =>
       event.kind === kind &&
       event.pubkey === transport.relayAuthor &&
       tag(event, "t") === "group" &&
       tag(event, "d");
+    const stale = () => {
+      read.signal?.throwIfAborted();
+      if (disposed || generation !== epoch)
+        throw new DOMException("Stale group lookup", "AbortError");
+    };
     const metadata = await transport.read(
       [
         {
@@ -4172,56 +4231,64 @@ export function createChannelStore(
           ...consistency,
           authors: [transport.relayAuthor],
           "#t": ["group"],
-          limit: LABELED_CHANNEL_PAGE,
+          ...(only ? { "#d": [...only] } : {}),
+          limit: only ? only.length : LABELED_CHANNEL_PAGE,
         },
       ],
-      { ...settings, fresh: true },
+      { ...read, fresh: true },
     );
-    settings?.signal?.throwIfAborted();
-    if (disposed || generation !== epoch)
-      throw new DOMException("Stale group lookup", "AbortError");
+    stale();
+    const wanted = new Set(only);
     const ids = [
       ...new Set(
         metadata.flatMap((event) => {
           const id = relaySigned(event, 39000);
-          return id ? [id] : [];
+          return id && (!only || wanted.has(id)) ? [id] : [];
         }),
       ),
     ];
     if (!ids.length) return [];
     // Anyone in the community may see who is in a group, so the found
-    // groups' rosters are read too; discovery keeps only the viewer's own.
-    const rosterEvents = await transport.read(
-      [
-        {
-          kinds: [39002],
-          ...consistency,
-          authors: [transport.relayAuthor],
-          "#t": ["group"],
-          "#d": ids,
-          limit: ids.length,
-        },
-      ],
-      { ...settings, fresh: true },
-    );
-    settings?.signal?.throwIfAborted();
-    if (disposed || generation !== epoch)
-      throw new DOMException("Stale group lookup", "AbortError");
-    const wanted = new Set(ids);
+    // groups' rosters are read too; discovery keeps only the viewer's own. A
+    // roster can run to hundreds of KB, so the reads stay small, as member
+    // counts' do.
+    const chunks: string[][] = [];
+    for (let start = 0; start < ids.length; start += MEMBER_COUNT_CHUNK)
+      chunks.push(ids.slice(start, start + MEMBER_COUNT_CHUNK));
+    const rosterEvents = (
+      await Promise.all(
+        chunks.map((chunk) =>
+          transport.read(
+            [
+              {
+                kinds: [39002],
+                ...consistency,
+                authors: [transport.relayAuthor],
+                "#t": ["group"],
+                "#d": chunk,
+                limit: chunk.length,
+              },
+            ],
+            { ...read, fresh: true },
+          ),
+        ),
+      )
+    ).flat();
+    stale();
+    const found = new Set(ids);
     const rosters = new Map<string, RelayEvent>();
     for (const event of rosterEvents) {
       const id = relaySigned(event, 39002);
       const known = id && rosters.get(id);
       if (
         id &&
-        wanted.has(id) &&
+        found.has(id) &&
         (!known || event.created_at > known.created_at)
       )
         rosters.set(id, event);
     }
-    await resolve(ids, { ...settings, viewerLookup: true }, true);
-    if (disposed || generation !== epoch)
-      throw new DOMException("Stale group lookup", "AbortError");
+    await resolve(ids, { ...read, viewerLookup: true }, true);
+    stale();
     return ids
       .flatMap((id) => {
         const channel = discovery.get(id);

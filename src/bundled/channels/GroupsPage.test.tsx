@@ -22,6 +22,8 @@ const release = "22222222-2222-4222-8222-222222222222";
 const design = "33333333-3333-4333-8333-333333333333";
 const ops = "44444444-4444-4444-8444-444444444444";
 const stops: (() => void)[] = [];
+// Events a test adds to the relay after the page first reads.
+const later: RelayEvent[] = [];
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -44,6 +46,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   for (const stop of stops.splice(0)) stop();
+  later.length = 0;
 });
 
 // The relay's own group events: open, admin_adds, typed `group` first.
@@ -111,6 +114,7 @@ const events = [
 ];
 
 function setup(route?: string, { groups = true } = {}) {
+  const reads: Record<string, unknown>[] = [];
   const owner = createRelaySession(
     {
       viewer: avery.pubkey,
@@ -118,7 +122,8 @@ function setup(route?: string, { groups = true } = {}) {
       ...(groups ? { groups: true as const } : {}),
       media: () => undefined,
       async query(filters) {
-        return events.filter((event) =>
+        reads.push(...filters);
+        return [...events, ...later].filter((event) =>
           filters.some(({ search, ...filter }) =>
             // The people picker's directory search: profiles by name.
             search
@@ -169,7 +174,7 @@ function setup(route?: string, { groups = true } = {}) {
       />
     </ToastProvider>,
   );
-  return { navigator };
+  return { navigator, reads };
 }
 
 it("lists the viewer's groups apart from the community's other groups", async () => {
@@ -267,6 +272,95 @@ it("shows a group route as unavailable on a relay without groups", async () => {
     screen.getByText("Groups aren't available in this community."),
   ).toBeVisible();
   expect(screen.queryByText(/^Members/)).toBeNull();
+  // Nothing to retry, and nowhere to add a group.
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  cleanup();
+  setup(undefined, { groups: false });
+  expect(
+    await screen.findByRole("heading", { name: "Groups couldn't load" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /New group/ })).toBeNull();
+});
+
+it("opens a direct link to a group the viewer isn't in by its exact id", async () => {
+  const { reads } = setup(ops);
+  expect(await screen.findByRole("heading", { name: "Ops" })).toBeVisible();
+  // Members load once the group is known.
+  expect(await screen.findByText("Priya Raman")).toBeVisible();
+  expect(screen.getByText("Jordan Park")).toBeVisible();
+  const lookups = reads.filter(
+    (filter) =>
+      (filter.kinds as number[] | undefined)?.includes(39000) &&
+      (filter["#t"] as string[] | undefined)?.includes("group"),
+  );
+  expect(lookups.length).toBeGreaterThan(0);
+  for (const lookup of lookups) expect(lookup["#d"]).toEqual([ops]);
+});
+
+it("keeps the members shown and clears added people when an add is unconfirmed", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  await user.click(await screen.findByRole("button", { name: /Add people/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Add people" });
+  const picker = within(dialog).getByRole("combobox");
+  await user.type(picker, "Jordan");
+  await user.click(await chooseable("Jordan Park"));
+  // The relay accepts the add, but the readback never shows it.
+  await user.click(within(dialog).getByRole("button", { name: "Add" }));
+  expect(
+    await within(dialog).findByText(/Some additions are unconfirmed/),
+  ).toBeVisible();
+  // Jordan went out already: trying again must not send them twice.
+  expect(within(dialog).getByRole("button", { name: "Add" })).toBeDisabled();
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.getByText("Priya Raman")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent(/may have taken effect/);
+});
+
+it("fails a role change someone else made first instead of reporting it done", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  await user.click(
+    await screen.findByRole("button", { name: "Options for Priya Raman" }),
+  );
+  // Meanwhile another admin made Priya an admin.
+  const promoted = Math.floor(Date.now() / 1000) + 60;
+  const tags = [
+    ["d", design],
+    ["t", "group"],
+    ["P", avery.pubkey],
+  ];
+  later.push(
+    signed(relay, {
+      kind: 39001,
+      content: "",
+      created_at: promoted,
+      tags: [
+        ...tags,
+        ["p", avery.pubkey, "owner"],
+        ["p", priya.pubkey, "admin"],
+      ],
+    }),
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      created_at: promoted,
+      tags: [
+        ...tags,
+        ["p", avery.pubkey, "", "owner"],
+        ["p", priya.pubkey, "", "admin"],
+      ],
+    }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Remove from group" }),
+  );
+  // The member list stays, with the error beside it.
+  expect(
+    await screen.findByRole("alert", {}, { timeout: 4000 }),
+  ).toHaveTextContent(/Membership or permissions changed/);
+  expect(screen.getByText("Priya Raman")).toBeVisible();
 });
 
 /** A person the open people picker offers. */

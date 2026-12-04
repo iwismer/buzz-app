@@ -366,9 +366,13 @@ export interface ChannelQueries {
   /** Whether the connected relay advertises NIP-CL, so it can hold labeled
    * and system channels; undefined while there is no connection. */
   channelIdentity?(): boolean | undefined;
-  /** The community's groups (`group` channel type), oldest first, one page.
-   * Matches become readable through `get`; they never enter list(). */
-  findGroups?(options?: ChannelReadOptions): Promise<readonly ChannelSummary[]>;
+  /** The community's groups (`group` channel type), oldest first, one page;
+   * or with `ids`, just those groups, by an exact read. Waits for a ready
+   * channel list. Matches become readable through `get`; they never enter
+   * list(). */
+  findGroups?(
+    options?: ChannelReadOptions & { ids?: readonly string[] },
+  ): Promise<readonly ChannelSummary[]>;
   /** Synchronous: the last `searchPublic` answer's channels, or its latest
    * `progress` rows while its read goes on, that still match `query` and are
    * still open previews. Keeps rows while the next search runs, even across

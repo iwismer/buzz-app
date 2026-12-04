@@ -676,6 +676,9 @@ export class DiscoveryState {
     this.cached.clear();
     this.changedSavedChannels.clear();
   }
+  /** The startup roster's rows. Groups stay out: a build from before groups
+   * restores these rows too, types a group as nothing and would list it as
+   * a chat. */
   savedChannels(
     ids: Iterable<string> = this.rosters.keys(),
   ): ReadonlyMap<string, ConfirmedRoster> {
@@ -683,8 +686,13 @@ export class DiscoveryState {
     for (const id of ids) {
       const roster = this.rosters.get(id);
       if (!roster || !this.authorized(id) || this.cached.has(id)) continue;
-      const events = [roster];
       const metadata = this.metadata.get(id);
+      if (
+        hasTag(roster, "t", "group") ||
+        (metadata && tag(metadata, "t") === "group")
+      )
+        continue;
+      const events = [roster];
       const creation = this.creations.get(id);
       if (metadata) {
         events.push(metadata);

@@ -129,7 +129,11 @@ export function GroupsPage({
       ? `${partition}:${connection.generation}`
       : "";
   const [creating, setCreating] = useState(false);
-  const listing = connection.status === "ready" && !group;
+  // Without a group lookup there's no list to add to, nor any read to retry.
+  const listing =
+    connection.status === "ready" &&
+    !group &&
+    !!connection.session.channels.findGroups;
   return (
     <div className="h-full min-h-0">
       <FullPageSurface aria-label="Groups">
@@ -320,7 +324,11 @@ function GroupList({
               icon={<UsersIcon />}
               title="Groups couldn't load"
               description={error}
-              action={<Button onClick={retry}>Try again</Button>}
+              action={
+                session.channels.findGroups ? (
+                  <Button onClick={retry}>Try again</Button>
+                ) : undefined
+              }
             />
           ) : undefined
         }
@@ -570,7 +578,7 @@ function GroupDetail({
       return;
     }
     const controller = new AbortController();
-    void find({ signal: controller.signal }).then(
+    void find({ signal: controller.signal, ids: [id] }).then(
       (groups) => {
         if (!groups.some((group) => group.id === id))
           setLookup("This group couldn't be found.");
@@ -583,16 +591,19 @@ function GroupDetail({
     return () => controller.abort();
   }, [session, id, name, attempt]);
   // Only while the group is unread: once its name arrives, it was found.
-  const missing = name === undefined ? lookup : "";
+  const known = name !== undefined;
+  const missing = known ? "" : lookup;
   const admin = session.memberAdministration;
   const state = useSyncExternalStore(
     admin.subscribe,
     () => admin.snapshot(id),
     () => admin.snapshot(id),
   );
+  // Members read only once the group is known: before that the read can't
+  // tell it's a group anyone may see, and would fail for good.
   useEffect(() => {
-    void admin.refresh(id).catch(() => {});
-  }, [admin, id]);
+    if (known) void admin.refresh(id).catch(() => {});
+  }, [admin, id, known]);
   const authority = state.authority;
   const members = useMemo(
     () =>
@@ -622,8 +633,13 @@ function GroupDetail({
     current: MemberRole,
   ) => {
     setBusy(pubkey);
+    // Done already only if the stored role is the target. Anything else
+    // goes to the relay against the role this menu showed, so a change made
+    // by someone else first fails as one, not silently.
     const result = await administerMember(admin, id, pubkey, (stored) =>
-      stored === current ? { expectedRole: current, role } : undefined,
+      (role === "remove" ? stored === undefined : stored === role)
+        ? undefined
+        : { expectedRole: current, role },
     );
     setBusy(undefined);
     if (result.status === "failed")
@@ -632,6 +648,7 @@ function GroupDetail({
       notify("That change is unconfirmed. Check the member list.", "info");
   };
   const title = name ?? (missing ? "Group" : "");
+  const shown = state.status === "ready" || members.length > 0;
   return (
     <section aria-labelledby="group-page-title" className={styles.stack}>
       <div className={styles.pageHeader}>
@@ -653,7 +670,7 @@ function GroupDetail({
               "Owners and admins add and remove people. Anyone in the community can see who's in it."
             }
             actions={
-              !missing && authority.canManage ? (
+              known && authority.canManage ? (
                 <Button onClick={() => setAdding(true)}>
                   <UsersPlusIcon size={14} aria-hidden="true" /> Add people
                 </Button>
@@ -668,24 +685,50 @@ function GroupDetail({
           title="Group unavailable"
           description={missing}
           action={
-            <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+            session.channels.findGroups ? (
+              <Button onClick={() => setAttempt((n) => n + 1)}>
+                Try again
+              </Button>
+            ) : undefined
           }
         />
+      ) : !known ? (
+        <LoadingRegion
+          statusVisibility="screen-reader"
+          pending
+          label="Loading group…"
+        >
+          {null}
+        </LoadingRegion>
       ) : (
         <div className={styles.section}>
           <InlineHeader
             title={
-              state.status === "ready"
+              state.status === "ready" || members.length
                 ? `Members · ${members.length}`
                 : "Members"
             }
           />
+          {/* A failed or unconfirmed change keeps the roles last read, with
+              the error beside them. */}
+          {shown && state.error && (
+            <p role="alert" className="text-body-sm text-danger">
+              {state.error}{" "}
+              <Button
+                variant="link"
+                size="inline"
+                onClick={() => void admin.refresh(id).catch(() => {})}
+              >
+                Try again
+              </Button>
+            </p>
+          )}
           <LoadingRegion
             statusVisibility="screen-reader"
-            pending={state.status !== "ready" && state.status !== "error"}
+            pending={!shown && state.status !== "error"}
             label="Loading members…"
             feedback={
-              state.status === "error" ? (
+              !shown && state.status === "error" ? (
                 <EmptyState
                   icon={<UsersIcon />}
                   title="Members couldn't load"
@@ -701,7 +744,7 @@ function GroupDetail({
               ) : undefined
             }
           >
-            {state.status === "ready" && (
+            {shown && (
               <SettingsGroup>
                 {members.map((pubkey) => {
                   const role = authority.roles[pubkey] ?? "unknown";
@@ -842,10 +885,10 @@ function AddPeopleDialog({
     );
     if (failed) {
       // Keep only who still needs adding, so trying again retries them.
-      if (failed.missed.length)
-        setPicked((current) =>
-          current.filter((person) => failed.missed.includes(person.pubkey)),
-        );
+      // With none missed, the rest went out unconfirmed: keep none.
+      setPicked((current) =>
+        current.filter((person) => failed.missed.includes(person.pubkey)),
+      );
       setError(failed.error);
       setPending(false);
     } else onClose();

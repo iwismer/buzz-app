@@ -95,3 +95,45 @@ it("reads an open group by id but never lists it, even for its members", () => {
   });
   expect(state.channels()).toEqual([]);
 });
+
+it("leaves groups out of the startup roster that older builds restore", () => {
+  const viewer = keypair(),
+    relay = keypair();
+  const state = new DiscoveryState(viewer.pubkey, relay.pubkey);
+  const channel = (id: string, type: string) => [
+    signed(relay, {
+      kind: 39000,
+      content: "",
+      tags: [["d", id], ["name", id], ["public"], ["t", type]],
+    }),
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      tags: [
+        ["d", id],
+        ["t", type],
+        ["p", viewer.pubkey],
+      ],
+    }),
+  ];
+  // A group whose roster arrived before its metadata is a group too.
+  const [, earlyRoster] = channel("early", "group");
+  for (const event of [
+    ...channel("design", "group"),
+    ...channel("general", "stream"),
+    earlyRoster,
+  ] as RelayEvent[])
+    state.accept(event);
+  // One row per channel, and none for a group, whether saved in full or
+  // as a change.
+  const saved = state.savedChannels();
+  expect([...saved.keys()]).toEqual(["general"]);
+  expect([...state.savedChannels(["design", "early"]).keys()]).toEqual([]);
+  // A build from before groups lists every restored channel it can read
+  // except system ones, and types a group as nothing, so what's readable
+  // here would be listed there.
+  const restored = new DiscoveryState(viewer.pubkey, relay.pubkey);
+  for (const row of saved.values())
+    for (const event of row.events) restored.accept(event, true);
+  expect(restored.readable().map((channel) => channel.id)).toEqual(["general"]);
+});
