@@ -2404,7 +2404,7 @@ it("reads one group by its exact id, and reads found rosters ten at a time", asy
   expect(await all).toHaveLength(12);
 });
 
-it("keeps the channel list and its known groups when a group scan fails", async () => {
+it("keeps the channel list and its known groups when a group scan fails, but not a lost one", async () => {
   const h = setup({}, { channelIdentity: true, groups: true });
   const id = "42000000-0000-4000-8000-000000000001";
   const groupRoster = signed(relay, {
@@ -2413,7 +2413,7 @@ it("keeps the channel list and its known groups when a group scan fails", async 
     tags: [
       ["d", id],
       ["t", "group"],
-      ["p", viewer.pubkey],
+      ["p", viewer.pubkey, "", "member"],
     ],
   });
   const groupMetadata = metadata(relay, id, "Design", 1_700_000_000, [
@@ -2421,14 +2421,16 @@ it("keeps the channel list and its known groups when a group scan fails", async 
     ["t", "group"],
   ]);
   let failGroups = false;
+  let removed = false;
   const answer = (request: (typeof h.pending)[number]) => {
     const filter = request.filters[0];
     if (filter?.kinds?.[0] === 39000) return request.respond([groupMetadata]);
     if (filter?.["#t"]?.[0] === "group") {
       if (failGroups) return request.fail(new Error("Relay read failed (500)"));
-      return request.respond([groupRoster]);
+      return request.respond(removed ? [] : [groupRoster]);
     }
-    if (filter?.["#d"]?.includes(id)) return request.respond([groupRoster]);
+    if (filter?.["#d"]?.includes(id))
+      return request.respond(removed ? [] : [groupRoster]);
     request.respond([]);
   };
   const drain = async () => {
@@ -2452,4 +2454,17 @@ it("keeps the channel list and its known groups when a group scan fails", async 
   await drain();
   expect(h.channels.list().status).toBe("ready");
   expect(h.channels.get?.(id)?.channelType).toBe("group");
+  expect(h.channels.get?.(id)?.viewerRole).toBe("member");
+  // A pass that omits the group proves it lost, and a later failed scan
+  // doesn't bring it back as joined.
+  failGroups = false;
+  removed = true;
+  h.channels.refreshList?.();
+  await drain();
+  expect(h.channels.get?.(id)?.viewerRole).toBeUndefined();
+  failGroups = true;
+  h.channels.refreshList?.();
+  await drain();
+  expect(h.channels.list().status).toBe("ready");
+  expect(h.channels.get?.(id)?.viewerRole).toBeUndefined();
 });
