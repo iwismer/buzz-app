@@ -105,9 +105,10 @@ if that desktop app is up and running.
   Anyone can make one and becomes its owner. Owners and admins add and remove
   people and rename the group; owners can make others owners too. Anyone in a
   group can leave it, except its only owner. Everyone in the community can see
-  who's in it, and the group page names whom to ask to join. Groups hold people
-  only, not agents, and never appear in the channel list. The relay must
-  support them.
+  who's in it, and the group page names whom to ask to join. Groups hold
+  people; an agent that a group owns can join one only as a guest, marked
+  **Agent**. Groups never appear in the channel list. The relay must support
+  them.
 - **Canvas**: shared Markdown notes for a channel.
 - **Memory**: an agent's own notes, shown in its **Memory** tab. For an agent
   that runs on this device, you can edit, add or delete entries there

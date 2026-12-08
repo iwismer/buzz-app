@@ -18,6 +18,8 @@ const avery = keypair();
 const taylor = keypair();
 const jordan = keypair();
 const priya = keypair();
+// An agent key a group owns: no owner attestation, only the relay's receipt.
+const helper = keypair();
 const release = "22222222-2222-4222-8222-222222222222";
 const design = "33333333-3333-4333-8333-333333333333";
 const ops = "44444444-4444-4444-8444-444444444444";
@@ -168,6 +170,18 @@ const events = [
   profile(taylor, { name: "Taylor Brooks" }),
   profile(jordan, { name: "Jordan Park" }),
   profile(priya, { name: "Priya Raman" }),
+  profile(helper, { name: "Helper Bot" }),
+  signed(relay, {
+    kind: 39010,
+    content: "",
+    tags: [
+      ["d", helper.pubkey],
+      ["p", helper.pubkey],
+      ["owner", "group"],
+      ["a", `39000:${relay.pubkey}:${ops}`],
+      ["state", "active"],
+    ],
+  }),
 ];
 
 const writer = {
@@ -532,6 +546,55 @@ it("keeps the members shown and clears added people when an add is unconfirmed",
   expect(screen.getByRole("alert")).toHaveTextContent(/may have taken effect/);
 });
 
+it("adds an agent a group owns as a guest and marks it as an agent", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  relayed = (event) =>
+    event.kind === 9000
+      ? roster(
+          design,
+          avery.pubkey,
+          [
+            [avery.pubkey, "owner"],
+            [priya.pubkey, "member"],
+            [helper.pubkey, "guest"],
+          ],
+          1_700_000_100,
+        )
+      : [];
+  await user.click(await screen.findByRole("button", { name: /Add people/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Add people" });
+  await user.type(within(dialog).getByRole("combobox"), "Helper");
+  await user.click(await chooseable("Helper Bot"));
+  await user.click(within(dialog).getByRole("button", { name: "Add" }));
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Add people" })).toBeNull(),
+  );
+  expect(published.map(({ kind, tags }) => ({ kind, tags }))).toEqual([
+    {
+      kind: 9000,
+      tags: [
+        ["h", design],
+        ["p", helper.pubkey],
+        ["role", "guest"],
+      ],
+    },
+  ]);
+  const row = (await screen.findByText("Helper Bot")).closest(
+    ".buzz-preference-row",
+  ) as HTMLElement;
+  expect(await within(row).findByText("Agent")).toBeVisible();
+  // The relay keeps an agent a guest, so only removing it is offered.
+  await user.click(
+    screen.getByRole("button", { name: "Options for Helper Bot" }),
+  );
+  expect(
+    await screen.findByRole("menuitem", { name: "Remove from group" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Make admin" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Make owner" })).toBeNull();
+});
+
 it("fails a role change someone else made first instead of reporting it done", async () => {
   const user = userEvent.setup();
   setup(design);
@@ -631,6 +694,7 @@ it("keeps the unconfirmed warning when some adds fail and others are unconfirmed
   const failed = jordan.pubkey;
   let operation: unknown;
   const memberAdministration = {
+    boundAgents: async () => new Set(),
     refresh: async () => {},
     snapshot: () => ({
       status: "ready",

@@ -107,6 +107,7 @@ const message = (reason: unknown, fallback: string) =>
 const people = (count: number) =>
   count === 1 ? "1 person" : `${count} people`;
 const noPeople: Recipient[] = [];
+const noAgents: ReadonlySet<string> = new Set();
 const noKeys: readonly string[] = [];
 /** Avatars a group row shows before its "+N". */
 const faces = 3;
@@ -393,7 +394,8 @@ function usePicked(session: RelaySession) {
   return { picked, setPicked, labels };
 }
 
-/** Adds each person as a plain member, one fresh roster read at a time.
+/** Adds each person as a plain member, and each agent a group owns as a
+ * guest, the only role the relay gives one. One fresh roster read at a time.
  * Tries everyone; returns who wasn't added and why, if anyone. */
 export async function addPeople(
   session: RelaySession,
@@ -403,12 +405,17 @@ export async function addPeople(
   const missed: string[] = [];
   let failure: string | undefined;
   let unconfirmed = false;
+  // Unreadable receipts send `member`; the relay refuses a bound agent then.
+  const agents = await session.memberAdministration
+    .boundAgents(keys)
+    .catch(() => noAgents);
   for (const pubkey of keys) {
+    const joins = agents.has(pubkey) ? "guest" : "member";
     const result: MemberResult = await administerMember(
       session.memberAdministration,
       group,
       pubkey,
-      (role) => (role ? undefined : { expectedRole: "absent", role: "member" }),
+      (role) => (role ? undefined : { expectedRole: "absent", role: joins }),
     );
     if (result.status === "failed") {
       missed.push(pubkey);
@@ -642,6 +649,16 @@ function GroupDetail({
     if (members.length)
       void session.profiles.ensure(members, "background").catch(() => {});
   }, [session.profiles, members]);
+  // Agents a group owns, so the list can mark them. A failed read marks none.
+  const [bound, setBound] = useState(noAgents);
+  useEffect(() => {
+    if (!members.length) return;
+    const controller = new AbortController();
+    void admin.boundAgents(members, controller.signal).then(setBound, () => {});
+    return () => controller.abort();
+  }, [admin, members]);
+  const isAgent = (pubkey: string) =>
+    bound.has(pubkey) || !!profileMap.get(pubkey)?.isAgent;
   const label = useIdentityNames(session.names);
   const nameOf = (pubkey: string) =>
     label(
@@ -837,18 +854,15 @@ function GroupDetail({
                       const role = authority.roles[pubkey] ?? "unknown";
                       const profile = profileMap.get(pubkey);
                       const shown = nameOf(pubkey);
+                      // The relay keeps an agent a guest: no other role.
+                      const agent = isAgent(pubkey);
+                      const badge = agent ? "Agent" : roleLabel[role];
                       const next = role === "admin" ? "member" : "admin";
-                      const canPromote = canSetMemberRole(
-                        authority,
-                        viewer,
-                        pubkey,
-                        next,
-                      );
-                      const canOwn = canGrantOwnership(
-                        authority,
-                        viewer,
-                        pubkey,
-                      );
+                      const canPromote =
+                        !agent &&
+                        canSetMemberRole(authority, viewer, pubkey, next);
+                      const canOwn =
+                        !agent && canGrantOwnership(authority, viewer, pubkey);
                       const canRemove = canRemoveMember(
                         authority,
                         viewer,
@@ -870,9 +884,7 @@ function GroupDetail({
                           trailing={
                             canPromote || canOwn || canRemove ? (
                               <span className={styles.trailing}>
-                                {roleLabel[role] && (
-                                  <Badge>{roleLabel[role]}</Badge>
-                                )}
+                                {badge && <Badge>{badge}</Badge>}
                                 <MenuRoot>
                                   <MenuTrigger
                                     render={
@@ -934,8 +946,8 @@ function GroupDetail({
                                   </MenuPopup>
                                 </MenuRoot>
                               </span>
-                            ) : roleLabel[role] ? (
-                              <Badge>{roleLabel[role]}</Badge>
+                            ) : badge ? (
+                              <Badge>{badge}</Badge>
                             ) : undefined
                           }
                         />
