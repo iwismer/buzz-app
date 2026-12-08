@@ -2309,6 +2309,41 @@ it("fails a group lookup with the channel list's error, without reading", async 
   expect(h.pending).toHaveLength(0);
 });
 
+it("keeps the list's error when a group lookup lands after the pass failed", async () => {
+  const h = setup({}, { groups: true });
+  h.channels.ensureList();
+  await h.rosters(1);
+  // The roster is applied, so the list is ready while its names still read.
+  await vi.waitFor(() => expect(h.channels.list().status).toBe("ready"));
+  const gid = "43000000-0000-4000-8000-000000000001";
+  const group = metadata(relay, gid, "group", 1_700_000_000, [
+    ["public"],
+    ["t", "group"],
+    ["created_at", "100"],
+  ]);
+  const done = h.channels.findGroups?.({ ids: [gid] });
+  assert.exists(done);
+  const take = async (match: (filter: Record<string, unknown>) => boolean) => {
+    await vi.waitFor(() =>
+      expect(h.pending.some((r) => match(r.filters[0] ?? {}))).toBe(true),
+    );
+    const at = h.pending.findIndex((r) => match(r.filters[0] ?? {}));
+    return h.pending.splice(at, 1)[0] as (typeof h.pending)[number];
+  };
+  const lookup = await take((f) => !!(f["#t"] as string[] | undefined));
+  (await take((f) => !f["#t"])).fail(new Error("Relay read failed (500)"));
+  await vi.waitFor(() => expect(h.channels.list().status).toBe("error"));
+  lookup.respond([group]);
+  (await take(() => true)).respond([]);
+  (await take(() => true)).respond([group]);
+  expect((await done).map((channel) => channel.id)).toEqual([gid]);
+  // The failed pass keeps its error, and with it the retry.
+  expect(h.channels.list()).toMatchObject({
+    status: "error",
+    error: expect.any(String),
+  });
+});
+
 it("reads one group by its exact id, and reads found rosters ten at a time", async () => {
   const h = setup({}, { groups: true });
   h.channels.ensureList();

@@ -582,7 +582,7 @@ export class DiscoveryState {
         ? tag(event, "t")
         : roster && hasTag(roster, "t", "system")
           ? "system"
-          : roster && hasTag(roster, "t", "group")
+          : roster && tag(roster, "t") === "group"
             ? "group"
             : undefined;
     const channelType =
@@ -688,7 +688,7 @@ export class DiscoveryState {
       if (!roster || !this.authorized(id) || this.cached.has(id)) continue;
       const metadata = this.metadata.get(id);
       if (
-        hasTag(roster, "t", "group") ||
+        tag(roster, "t") === "group" ||
         (metadata && tag(metadata, "t") === "group")
       )
         continue;

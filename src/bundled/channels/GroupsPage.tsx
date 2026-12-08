@@ -11,7 +11,10 @@ import {
   type MemberRole,
 } from "../../features/channel-members/administration-protocol";
 import { ChannelLifecycleUnconfirmed } from "../../features/relay/channel-lifecycle";
-import { RecipientPicker } from "../../features/direct-messages/RecipientPicker";
+import {
+  RecipientPicker,
+  type RecipientWording,
+} from "../../features/direct-messages/RecipientPicker";
 import type { Recipient } from "../../features/direct-messages/usePeople";
 import type { Navigation } from "../../features/navigation/controller";
 import type { PageNavigation } from "../../features/navigation/service";
@@ -108,6 +111,14 @@ const people = (count: number) =>
   count === 1 ? "1 person" : `${count} people`;
 const noPeople: Recipient[] = [];
 const noAgents: ReadonlySet<string> = new Set();
+/** The people picker's words in group dialogs, which label it "People". */
+const groupWording: RecipientWording = {
+  group: "People",
+  label: "",
+  field: "People",
+  invalid: "doesn't match anyone you can add",
+  limit: (max) => `You can add up to ${max} people at once.`,
+};
 const noKeys: readonly string[] = [];
 /** Avatars a group row shows before its "+N". */
 const faces = 3;
@@ -536,6 +547,7 @@ function NewGroupDialog({
             labels={labels}
             disabled={pending}
             peopleOnly
+            wording={groupWording}
             maxRecipients={32}
             appearance="field"
             initiallyOpen={false}
@@ -626,9 +638,13 @@ function GroupDetail({
   );
   // Members read only once the group is known: before that the read can't
   // tell it's a group anyone may see, and would fail for good.
+  // Clearing session access resets roles to idle without changing the group,
+  // so an idle snapshot reads again. Failed reads wait for Try again.
+  const idle = state.status === "idle";
   useEffect(() => {
-    if (known) void admin.refresh(id).catch(() => {});
-  }, [admin, id, known]);
+    if (known && idle && admin.snapshot(id).status === "idle")
+      void admin.refresh(id).catch(() => {});
+  }, [admin, id, known, idle]);
   const authority = state.authority;
   const members = useMemo(
     () =>
@@ -1096,17 +1112,36 @@ function RenameDialog({
   current: string;
   onClose(): void;
 }) {
-  const [name, setName] = useState(current);
+  const details = session.channelDetails;
+  // A rename that published but wasn't read back blocks every later save
+  // until it's checked, even after this dialog closes.
+  const attempt = useSyncExternalStore(details.subscribe, () =>
+    details.snapshot(id),
+  );
+  const unconfirmed = attempt?.status === "unconfirmed";
+  const [name, setName] = useState(attempt?.draft.name ?? current);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const next = name.trim();
+  const check = async () => {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      await details.check(id);
+      onClose();
+    } catch (reason) {
+      setError(message(reason, "The rename couldn't be checked."));
+      setPending(false);
+    }
+  };
   const save = async () => {
+    if (unconfirmed) return check();
     if (pending || !next) return;
     if (next === current) return onClose();
     setPending(true);
     setError("");
     try {
-      const details = session.channelDetails;
       const base = await details.load(id);
       await details.save(base, {
         name: next,
@@ -1140,10 +1175,10 @@ function RenameDialog({
           <Button
             variant="prominent"
             loading={pending}
-            disabled={!next}
+            disabled={!unconfirmed && !next}
             onClick={() => void save()}
           >
-            Save
+            {unconfirmed ? "Check rename" : "Save"}
           </Button>
         </>
       }
@@ -1154,11 +1189,17 @@ function RenameDialog({
           void save();
         }}
       >
+        {unconfirmed && (
+          <p role="status" className="text-body-sm text-subtle">
+            The rename may have been saved. Check it before trying again.
+            Checking never sends it again.
+          </p>
+        )}
         <Field label="Name" error={error || undefined}>
           <Input
             value={name}
             maxLength={120}
-            disabled={pending}
+            disabled={pending || unconfirmed}
             autoFocus
             onChange={(event) => setName(event.target.value)}
           />
@@ -1238,6 +1279,7 @@ function AddPeopleDialog({
           disabled={pending}
           excludedPubkeys={members}
           peopleOnly
+          wording={groupWording}
           maxRecipients={32}
           appearance="field"
           searchOnly

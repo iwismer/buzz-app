@@ -408,11 +408,10 @@ it("has an only owner make someone else owner before leaving", async () => {
   expect(published.at(-1)).toMatchObject({ kind: 9022, tags: [["h", design]] });
 });
 
-it("lets an owner rename a group and keeps its description", async () => {
+it("lets an owner rename a group, keeps its description, and checks an unconfirmed rename", async () => {
   const user = userEvent.setup();
   setup(design);
-  relayed = (event) =>
-    event.kind === 9002 ? [renamed(design, "Design crit")] : [];
+  // The relay takes the rename, but the first readback doesn't show it.
   await screen.findByText("Priya Raman");
   await user.click(screen.getByRole("button", { name: "Group options" }));
   await user.click(
@@ -423,9 +422,20 @@ it("lets an owner rename a group and keeps its description", async () => {
   await user.clear(field);
   await user.type(field, "Design crit");
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  // Checking reads it back, never sending it again.
+  const check = await within(dialog).findByRole("button", {
+    name: "Check rename",
+  });
+  expect(within(dialog).getByRole("status")).toHaveTextContent(
+    "The rename may have been saved.",
+  );
+  later.push(renamed(design, "Design crit"));
+  await user.click(check);
   expect(
     await screen.findByRole("heading", { name: "Design crit" }),
   ).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Rename group" })).toBeNull();
+  expect(published.filter(({ kind }) => kind === 9002)).toHaveLength(1);
   expect(published.at(-1)).toMatchObject({
     kind: 9002,
     tags: [
@@ -564,7 +574,12 @@ it("adds an agent a group owns as a guest and marks it as an agent", async () =>
       : [];
   await user.click(await screen.findByRole("button", { name: /Add people/ }));
   const dialog = await screen.findByRole("dialog", { name: "Add people" });
-  await user.type(within(dialog).getByRole("combobox"), "Helper");
+  // The picker names its field as the dialog does, not as a message's.
+  expect(within(dialog).queryByText("To:")).toBeNull();
+  await user.type(
+    within(dialog).getByRole("combobox", { name: "People" }),
+    "Helper",
+  );
   await user.click(await chooseable("Helper Bot"));
   await user.click(within(dialog).getByRole("button", { name: "Add" }));
   await vi.waitFor(() =>

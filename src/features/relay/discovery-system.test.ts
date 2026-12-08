@@ -100,34 +100,38 @@ it("leaves groups out of the startup roster that older builds restore", () => {
   const viewer = keypair(),
     relay = keypair();
   const state = new DiscoveryState(viewer.pubkey, relay.pubkey);
-  const channel = (id: string, type: string) => [
-    signed(relay, {
-      kind: 39000,
-      content: "",
-      tags: [["d", id], ["name", id], ["public"], ["t", type]],
-    }),
-    signed(relay, {
-      kind: 39002,
-      content: "",
-      tags: [
-        ["d", id],
-        ["t", type],
-        ["p", viewer.pubkey],
-      ],
-    }),
-  ];
+  const channel = (id: string, type: string, label?: string) => {
+    // Labels follow the type, so the first `t` is the type.
+    const types = [["t", type], ...(label ? [["t", label]] : [])];
+    return [
+      signed(relay, {
+        kind: 39000,
+        content: "",
+        tags: [["d", id], ["name", id], ["public"], ...types],
+      }),
+      signed(relay, {
+        kind: 39002,
+        content: "",
+        tags: [["d", id], ...types, ["p", viewer.pubkey]],
+      }),
+    ];
+  };
   // A group whose roster arrived before its metadata is a group too.
   const [, earlyRoster] = channel("early", "group");
+  // A stream labeled `group` before the label was reserved stays a stream.
+  const [, labeledRoster] = channel("labeled-early", "stream", "group");
   for (const event of [
     ...channel("design", "group"),
     ...channel("general", "stream"),
     earlyRoster,
+    ...channel("labeled", "stream", "group"),
+    labeledRoster,
   ] as RelayEvent[])
     state.accept(event);
   // One row per channel, and none for a group, whether saved in full or
   // as a change.
   const saved = state.savedChannels();
-  expect([...saved.keys()]).toEqual(["general"]);
+  expect([...saved.keys()]).toEqual(["general", "labeled", "labeled-early"]);
   expect([...state.savedChannels(["design", "early"]).keys()]).toEqual([]);
   // A build from before groups lists every restored channel it can read
   // except system ones, and types a group as nothing, so what's readable
@@ -135,5 +139,9 @@ it("leaves groups out of the startup roster that older builds restore", () => {
   const restored = new DiscoveryState(viewer.pubkey, relay.pubkey);
   for (const row of saved.values())
     for (const event of row.events) restored.accept(event, true);
-  expect(restored.readable().map((channel) => channel.id)).toEqual(["general"]);
+  expect(restored.readable().map((channel) => channel.id)).toEqual([
+    "general",
+    "labeled",
+    "labeled-early",
+  ]);
 });
