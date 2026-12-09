@@ -2,7 +2,7 @@ import { getEventHash } from "nostr-tools";
 import type { RelayReader } from "../relay/reader";
 import { retryRead } from "../relay/read-retry";
 import type { ReadTransport } from "../relay/transport";
-import { newer, tag, type RelayEvent } from "../relay/events";
+import { newer, type RelayEvent } from "../relay/events";
 import { attestedOwner } from "../agents/owner-attestation";
 import { foldProfiles } from "../relay/profiles";
 import { PublishRejected } from "../relay/outbox";
@@ -21,8 +21,6 @@ import {
   type MemberChange,
   type MemberRole,
 } from "./administration-protocol";
-
-const PUBKEY = /^[0-9a-f]{64}$/;
 
 export type MemberAdministrationState = Readonly<{
   status: "idle" | "loading" | "ready" | "error";
@@ -131,43 +129,6 @@ export function createMemberAdministration({
   }
   const capability = Object.freeze({
     available: !!reader && !!writer,
-    /** Which of `pubkeys` a group owns as agents (NIP-OA group ownership),
-     * from the relay-signed kind:39010 receipts. A group takes such an agent
-     * only as a guest. A key without a receipt may still be an agent; the
-     * relay decides each add. */
-    async boundAgents(
-      pubkeys: readonly string[],
-      signal?: AbortSignal,
-    ): Promise<ReadonlySet<string>> {
-      const keys = [...new Set(pubkeys)].filter((key) => PUBKEY.test(key));
-      if (!reader || closed || !keys.length) return new Set();
-      const chunks: string[][] = [];
-      for (let at = 0; at < keys.length; at += 100)
-        chunks.push(keys.slice(at, at + 100));
-      const receipts = await reader.read(
-        chunks.map((chunk) => ({
-          kinds: [39010],
-          authors: [relayAuthor],
-          "#d": chunk,
-          limit: chunk.length,
-        })),
-        { ...(signal ? { signal } : {}), priority: "foreground" },
-      );
-      const asked = new Set(keys);
-      return new Set(
-        receipts.flatMap((event) => {
-          const key = tag(event, "d");
-          return event.kind === 39010 &&
-            event.pubkey === relayAuthor &&
-            key &&
-            asked.has(key) &&
-            tag(event, "p") === key &&
-            tag(event, "owner") === "group"
-            ? [key]
-            : [];
-        }),
-      );
-    },
     snapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
