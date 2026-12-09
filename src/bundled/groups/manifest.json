@@ -1,0 +1,10 @@
+{
+  "id": "buzz.groups",
+  "name": "Groups",
+  "apiVersion": 1,
+  "description": "Named lists of people in a community. Make a group, add people, and choose who can manage it.",
+  "discovery": {
+    "category": "people-and-communities",
+    "tags": ["people"]
+  }
+}

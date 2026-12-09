@@ -100,8 +100,9 @@ if that desktop app is up and running.
   elsewhere and keep working while that computer is off, but can't open its
   files.
 - **Teams**: saved groups of agents that can be mentioned together and carry instructions.
-- **Groups**: named lists of people in a community, on the **Groups** page in
-  the sidebar's **Plugins** card.
+- **Groups**: named lists of people in a community. The Groups plugin is off
+  by default; turn it on in **Settings → Plugins → Manage plugins** to add a
+  **Groups** page to the sidebar's **Plugins** card.
   Anyone can make one and becomes its owner. Owners and admins add and remove
   people and rename the group; owners can make others owners too. Anyone in a
   group can leave it, except its only owner. Everyone in the community can see
@@ -162,9 +163,9 @@ if that desktop app is up and running.
   **Small** (default), **Medium** and **Large**. Interface size scales them with
   the text.
 - **Left Sidebar**: a stack of cards. The **Plugins** card includes your pinned
-  plugin pages, such as **Agents**, **Groups** and **Workflows**. Open **All
-  plugins** to find other pages, pin or unpin a plugin, or reorder your pins.
-  Then come **Solo**,
+  plugin pages, such as **Agents** and **Workflows**. Open **All plugins** to
+  find other pages, pin or unpin a plugin, or reorder your pins. Then come
+  **Solo**,
   **Favorites**, your workspaces (which organize groups of channels/chats/dms),
   **Team** and **Direct messages**, with "new" buttons for creating more of the
   same. Cards that plugins add, including extra Solo sections, start at the
