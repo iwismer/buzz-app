@@ -4302,6 +4302,14 @@ export function createChannelStore(
       )
         rosters.set(id, event);
     }
+    // `resolve` skips groups discovery already holds, so another person's
+    // rename would never reach them: newer metadata replaces what it holds.
+    const newer = metadata.filter((event) => {
+      const id = relaySigned(event, 39000);
+      const held = id && found.has(id) && discovery.metadataVersion(id);
+      return !!held && event.created_at > held.created_at;
+    });
+    if (newer.length) applyDiscovery(newer, { exact: true });
     await resolve(ids, { ...read, viewerLookup: true }, true);
     stale();
     return ids

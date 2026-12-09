@@ -221,25 +221,30 @@ function setup(route?: string, { groups = true } = {}) {
   const navigator = {
     open: vi.fn(async () => ({ status: "opened" }) as never),
   };
-  const navigation = {
-    target: {
-      version: 1,
-      kind: "page",
-      pluginId: "buzz.channels",
-      pageId: "groups",
-      ...(route ? { route: { version: 1, params: { group: route } } } : {}),
-    },
-  } as unknown as PageNavigation;
-  render(
-    <ToastProvider>
-      <GroupsPage
-        relay={relayData}
-        navigator={navigator}
-        navigation={navigation}
-      />
-    </ToastProvider>,
-  );
-  return { navigator, reads };
+  const page = (route?: string) => {
+    const navigation = {
+      target: {
+        version: 1,
+        kind: "page",
+        pluginId: "buzz.channels",
+        pageId: "groups",
+        ...(route ? { route: { version: 1, params: { group: route } } } : {}),
+      },
+    } as unknown as PageNavigation;
+    return (
+      <ToastProvider>
+        <GroupsPage
+          relay={relayData}
+          navigator={navigator}
+          navigation={navigation}
+        />
+      </ToastProvider>
+    );
+  };
+  const { rerender } = render(page(route));
+  /** Moves the page to a group's route, or the list without one. */
+  const show = (to?: string) => rerender(page(to));
+  return { navigator, reads, show };
 }
 
 it("lists the viewer's groups apart from the community's other groups", async () => {
@@ -430,6 +435,25 @@ it("lets an owner rename a group, keeps its description, and checks an unconfirm
       ["about", "About Design reviews"],
     ],
   });
+});
+
+it("shows another person's rename and removal when the group opens again", async () => {
+  const { show } = setup(design);
+  expect(await screen.findByText("Priya Raman")).toBeVisible();
+  // Meanwhile someone else renamed the group and removed Priya.
+  later.push(
+    renamed(design, "Design crit"),
+    ...roster(design, avery.pubkey, [[avery.pubkey, "owner"]], 1_700_000_100),
+  );
+  show();
+  expect(
+    await screen.findByRole("button", { name: /Design crit/ }),
+  ).toHaveTextContent("1 person");
+  show(design);
+  expect(
+    await screen.findByRole("heading", { name: "Design crit" }),
+  ).toBeVisible();
+  await vi.waitFor(() => expect(screen.queryByText("Priya Raman")).toBeNull());
 });
 
 it("shows a member the group's people read-only", async () => {

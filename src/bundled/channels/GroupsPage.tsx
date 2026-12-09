@@ -634,6 +634,11 @@ function GroupDetail({
   // Clearing session access resets roles to idle without changing the group,
   // so an idle snapshot reads again. Failed reads wait for Try again.
   const idle = state.status === "idle";
+  // Each open reads them again, with the group's name and description, so
+  // another person's changes show without a reload. Live updates come later.
+  useEffect(() => {
+    if (known) void admin.refresh(id).catch(() => {});
+  }, [admin, id, known]);
   useEffect(() => {
     if (known && idle && admin.snapshot(id).status === "idle")
       void admin.refresh(id).catch(() => {});
