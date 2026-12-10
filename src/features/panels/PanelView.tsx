@@ -32,6 +32,7 @@ export function PanelView({
   close,
   context,
   channelContext,
+  openRequest,
 }: ViewProps) {
   const channelId = context?.channelId;
   const rootId = context?.rootId;
@@ -116,6 +117,7 @@ export function PanelView({
       close={stableClose}
       context={stableContext}
       channelContext={stableChannel}
+      openRequest={openRequest}
     />
   );
 }

@@ -61,7 +61,7 @@ it.each([
       title: "App",
       keepOpen: true,
       ...(deferUntilShown !== undefined && { deferUntilShown }),
-      component: function Content({ target }: PanelProps) {
+      component: function Content({ target, openRequest }: PanelProps) {
         usePanelTabTitle(target);
         const current = useSyncExternalStore(subscribe, snapshot, snapshot);
         useEffect(() => {
@@ -75,6 +75,7 @@ it.each([
           <input
             aria-label={`Draft ${target}`}
             aria-description={`Background revision ${current}`}
+            data-open-request={openRequest}
           />
         );
       },
@@ -188,6 +189,13 @@ it.each([
       draft,
     );
     expect(draft).toHaveValue("Unfinished reply");
+    // A link opened again keeps its tab and asks it to show the link again.
+    act(() => workspace.open(entries[49], false, undefined, true));
+    expect(screen.getByRole("textbox", { name: "Draft target-49" })).toBe(
+      draft,
+    );
+    expect(draft).toHaveValue("Unfinished reply");
+    expect(draft).toHaveAttribute("data-open-request", "1");
     if (pane === "side") {
       act(() => {
         state.moveEntry("app:target-49", "main");

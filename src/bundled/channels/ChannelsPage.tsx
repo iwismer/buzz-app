@@ -3094,7 +3094,7 @@ function ChannelWorkspace({
         // Only the linked thread's sheet names another conversation
         // (`viewChannel`). A tab its link opens is beside the conversation
         // on screen, and so is its visit; the panel acts in the thread's.
-        open(panelBeside(next, shownId), fromThread);
+        open(panelBeside(next, shownId), fromThread, undefined, true);
         return true;
       }
       return false;

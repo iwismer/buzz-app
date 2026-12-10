@@ -403,7 +403,13 @@ export function useConversationTabs({
     [inMain, tabState.select, tabState.selectMain],
   );
   const open = useCallback(
-    (next: Opening | undefined, append = false, pane?: TabPane) => {
+    (
+      next: Opening | undefined,
+      append = false,
+      pane?: TabPane,
+      /** A link's opening, which asks a tab that shows it to show it again. */
+      fromLink = false,
+    ) => {
       const found = next
         ? entryList.current.find(
             (entry) =>
@@ -420,7 +426,11 @@ export function useConversationTabs({
         existing && wanted && !sameContext(existing, wanted)
           ? wanted
           : undefined;
-      const selected = retarget || existing || wanted;
+      const chosen = retarget || existing || wanted;
+      const selected =
+        fromLink && found && chosen
+          ? { ...chosen, openRequest: (found.openRequest ?? 0) + 1 }
+          : chosen;
       // Timeline actions replace transient details, never retained channel tools.
       const retained = append
         ? entryList.current
@@ -430,11 +440,12 @@ export function useConversationTabs({
               ((entry.channelContext || entry.panel.keepOpen) &&
                 (!selected || panelTabId(entry) !== panelTabId(selected))),
           );
-      const updated = retarget
-        ? retained.map((entry) => (entry === existing ? retarget : entry))
-        : selected && !existing
-          ? [...retained, selected]
-          : retained;
+      const updated =
+        existing && selected && selected !== existing
+          ? retained.map((entry) => (entry === existing ? selected : entry))
+          : selected && !existing
+            ? [...retained, selected]
+            : retained;
       entryList.current = updated;
       if (selected && historyPanel(selected))
         panelHistory.current.onVisitPanel?.(selected);
@@ -1172,6 +1183,7 @@ export function useConversationTabs({
             contentKey={panelContentTarget(entry)}
             opening={entry}
             target={entry.target}
+            openRequest={entry.openRequest}
             context={panelContext(entry)}
             channelContext={entry.channelContext}
             close={() => closeTab(entry)}
