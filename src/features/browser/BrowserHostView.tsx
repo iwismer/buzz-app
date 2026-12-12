@@ -115,7 +115,11 @@ export function BrowserHostView({
   const storage = builderlab?.storage ?? requestedStorage;
   const viewport = useRef<HTMLDivElement>(null);
   const session = useRef<string | undefined>(undefined);
-  const retryAttach = useRef<(() => void) | undefined>(undefined);
+  /** Retries a failed attach; false when none failed. */
+  const retryAttach = useRef<(() => boolean) | undefined>(undefined);
+  // A link opened again while the guest attaches, which may resume an
+  // earlier page; the guest goes to the link once it opens.
+  const pendingLink = useRef(false);
   // Where the guest last was, so a view whose guest was closed to make room
   // reopens there instead of at its starting URL.
   const resumeUrl = useRef(url);
@@ -302,6 +306,13 @@ export function BrowserHostView({
           setPage(null);
           setRetrying(false);
           syncBounds(true);
+          if (pendingLink.current) {
+            pendingLink.current = false;
+            platform.navigate(sessionId, url).catch((error) => {
+              if (!disposed && session.current === sessionId)
+                setLocalError(message(error));
+            });
+          }
           void poll();
         })
         .catch((error) => {
@@ -320,13 +331,14 @@ export function BrowserHostView({
     };
 
     retryAttach.current = () => {
-      if (!attachFailed) return;
+      if (!attachFailed) return false;
       attachFailed = false;
       attachStarted = false;
       setLocalError(null);
       setOpenFailed(false);
       setRetrying(true);
       begin();
+      return true;
     };
 
     const updatePresentation = () => {
@@ -386,6 +398,7 @@ export function BrowserHostView({
     return () => {
       disposed = true;
       retryAttach.current = undefined;
+      pendingLink.current = false;
       if (pollTimer) clearTimeout(pollTimer);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
@@ -437,13 +450,21 @@ export function BrowserHostView({
   }
 
   // A link opened again to this page's tab shows the link, not wherever the
-  // page went from it. A guest closed to make room reopens there too.
+  // page went from it.
   const shownRequest = useRef(openRequest);
   const showLink = useEffectEvent(() => {
     editing.current = false;
     resumeUrl.current = url;
     setDraft(url);
-    void run((sessionId) => platform.navigate(sessionId, url));
+    const sessionId = session.current;
+    if (sessionId && sessions.owns(sessionId)) {
+      void run((id) => platform.navigate(id, url));
+      return;
+    }
+    // A guest closed to make room reopens at `resumeUrl` when shown, and a
+    // failed one retries there.
+    if (sessionId || retryAttach.current?.()) return;
+    pendingLink.current = true;
   });
   useEffect(() => {
     if (openRequest === shownRequest.current) return;
