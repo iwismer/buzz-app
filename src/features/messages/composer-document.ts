@@ -206,6 +206,7 @@ export const composerSchema = new Schema<
         name: {},
         explicit: { default: null },
         agent: { default: null },
+        automatic: { default: null },
       },
       inclusive: false,
       toDOM: () => ["span", { spellcheck: "false" }, 0],

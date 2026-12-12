@@ -393,7 +393,9 @@ indicator. Files and voice notes also wait for the release. Clear it once you co
 confirmed `target` in the same render if it changed. Text typed in the main
 composer while held belongs to the workspace `id`, not to a conversation. On
 release, the host adds it to the confirmed target's draft, after any saved
-text. If you never release, it stays with that `id` only, so give each page
+text. A saved draft keeps its recipients, including a deliberately empty
+audience: automatic suggestions from the held composer do not join them.
+Mentions explicitly inserted while held are retained. If you never release, it stays with that `id` only, so give each page
 or item its own `id`. On an older host, wait to mount the workspace until you
 confirm the target.
 
@@ -1523,6 +1525,39 @@ change.
 - Buzz asks defaults in contribution-key order and uses the first answer it
   can tag. Any other answer, or a throw, passes to the next.
 - Older hosts lack the method, so call it as `registerComposerDefault?.()`.
+
+When `ctx.conversation.composerRecipientSets === true`, `recipient` can also
+answer an array of pubkeys or `{ source: "latest-message" }`. Arrays replace the
+automatic recipients as a set. An empty array, or one with no currently eligible
+members, claims the default and leaves it empty, rather than trying another
+contribution. `undefined` still yields to later contributions and normal history.
+The first contribution in key order wins; throws and unrecognized answers yield.
+
+The latest-message source uses only the eligible agents tagged by the viewer's
+latest message in that conversation, respecting **Remember mentioned agents**.
+It never searches earlier messages or uses a Solo chat's member or main-agent
+fallback. No message, no eligible tags, or history still loading means empty.
+Later history, membership and name evidence may update an untouched prefill,
+including the Solo toolbar. A follow-up left after sending can seed again when
+reopened. Typing, clearing, attachments, manual picks and saved
+drafts keep their own recipients. New chats and message edits are unaffected;
+normal admission and send checks still apply. A set over the 32-recipient limit
+leaves the automatic audience empty. In an agent-only
+Solo chat an empty set requires the viewer to choose an agent before sending.
+
+For example, a contacts integration can answer `[contactKey]`, or `[]` while no
+contact is selected. An unrelated handoff integration can answer
+`{ source: "latest-message" }` to keep the last message's agent audience. Each
+decides when to contribute and owns its wording. Check the marker first: older
+hosts do not implement either form and must receive only their supported strings
+or `undefined`.
+
+The bundled Workspace provider exposes the same forms through its
+`composerDefault` prop when
+`ctx.conversation.workspaceSlots?.composerRecipientSets === true`. They affect
+only that workspace's main conversation or thread; adjacent conversations and
+other views keep their own defaults. A custom Workspace provider advertises this
+marker only if it implements the contract.
 
 ## Attention of hosted agents
 

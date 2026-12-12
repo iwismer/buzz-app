@@ -94,7 +94,10 @@ import {
   seedEvidenceSettled,
   seedMentions,
 } from "./remembered-mentions";
-import { rememberAgentsPreference } from "./mention-preferences";
+import {
+  rememberAgentsPreference,
+  useRememberAgentsPreference,
+} from "./mention-preferences";
 import { useSendWithModEnterPreference } from "./send-key-preference";
 import { useEditWithUpArrowPreference } from "./edit-key-preference";
 import { matches } from "../shortcuts/bindings";
@@ -189,6 +192,7 @@ import {
   mentionBoundary,
   mentionDraft,
   editorMention,
+  emptySentDraft,
   hasHumanMentionSelection,
   hostComposerProvenance,
   stageableGif,
@@ -208,6 +212,7 @@ import { ComposerModels, type DraftPicks } from "./ComposerModels";
 import type { MentionPicks } from "../relay/messages";
 import type {
   ConversationExtensions,
+  ComposerRecipientSet,
   CompletionPending,
   CompletionQuery,
   CompletionResolution,
@@ -619,7 +624,7 @@ type OwnedComposerProps = MessageComposerProps & {
   /** The workspace's held slot, which only this editor may read. */
   heldSlot?: string | undefined;
   /** The workspace's `composerDefault`, when this is its main composer. */
-  workspaceDefault?: string | undefined;
+  workspaceDefault?: string | ComposerRecipientSet | undefined;
 };
 function PersonalComposer(props: OwnedComposerProps) {
   const { session, channelId, submission, agentFilter } = props;
@@ -694,7 +699,7 @@ function PersonalComposer(props: OwnedComposerProps) {
 }
 
 function routedKey(agents: readonly MentionRecipient[]) {
-  return agents.map((agent) => agent.pubkey).join(",");
+  return JSON.stringify(agents.map(({ pubkey, name }) => ({ pubkey, name })));
 }
 
 /** No text, mention, chat card or GIF: nothing the user has put in yet. */
@@ -863,7 +868,7 @@ function Composer({
     !pageDefaultMention &&
     (!!workspaceDefaults || !threadRootId) &&
     !submission;
-  const pluginDefault = usePluginComposerDefault(
+  const defaultSelection = usePluginComposerDefault(
     composerDefaults,
     session,
     channelId,
@@ -871,6 +876,14 @@ function Composer({
     agentChoices,
     mentionRoster,
   );
+  const recipientSet =
+    defaultSelection && defaultSelection.kind !== "single"
+      ? defaultSelection
+      : undefined;
+  const pluginDefault =
+    defaultSelection?.kind === "single"
+      ? defaultSelection.recipients[0]
+      : undefined;
   const defaultMention = pageDefaultMention ?? pluginDefault;
   // Once that default can be tagged, it stands in for the thread's history
   // seed, as it does for the channel window's.
@@ -1042,7 +1055,11 @@ function Composer({
   // thread's message; the other composers read their channel window. The
   // seed is this mount's initial draft, not an editor reset: a StrictMode
   // remount between effects would undo one.
-  const seedsFromWindow = !submission && !threadRootId && !defaultMention;
+  const seedsFromWindow =
+    !submission &&
+    !threadRootId &&
+    !defaultMention &&
+    (!recipientSet || recipientSet.kind === "latest-message");
   const windowSeed = () => {
     const window = session.channels.window?.(channelId);
     return window?.status === "ready" && session.viewer
@@ -1051,6 +1068,18 @@ function Composer({
   };
   const seedKey = (source: Pick<ChannelMessage, "id">) =>
     `${draftKey}\n${source.id}`;
+  const prefilledHistory = (source: Pick<ChannelMessage, "mentions">) => {
+    const seed = seedMentions(session, source);
+    return heldDraftKey
+      ? {
+          ...seed,
+          recipients: seed.recipients.map((person) => ({
+            ...person,
+            automatic: true as const,
+          })),
+        }
+      : seed;
+  };
   const [initial] = useState(() => {
     if (reopenedConflict)
       return { value: reopenedConflict, applied: undefined, automatic: false };
@@ -1070,7 +1099,7 @@ function Composer({
       (seedsFromWindow && !(ownSoloConversation && agentsOnly && !withPeople)
         ? windowSeed()
         : undefined);
-    if (!source || submission || !untouchedDraft(saved))
+    if (!source || submission || recipientSet || !untouchedDraft(saved))
       return { value: saved, applied: undefined, automatic: false };
     // A seed from settled evidence is final; one taken while agent evidence
     // is partial stays provisional, replaced as names resolve (see the seed
@@ -1078,7 +1107,7 @@ function Composer({
     const applied = seedEvidenceSettled(session, source)
       ? seedKey(source)
       : undefined;
-    const seed = seedMentions(session, source);
+    const seed = prefilledHistory(source);
     return seed.recipients.length
       ? { value: seed, applied, automatic: true }
       : { value: saved, applied, automatic: false };
@@ -1656,6 +1685,14 @@ function Composer({
     valueRef.current = next;
     updateDraft(next);
     if (source === "prefill" || editing.target || replacingRef.current) return;
+    // Once edited, an opt-in toolbar's automatic audience belongs to the
+    // saved draft too, including a deliberately empty audience.
+    if (recipientSet && routing && !submission)
+      writeView(
+        scope,
+        `${draftKey}:agents`,
+        routed.map(({ pubkey, name }) => ({ pubkey, name })),
+      );
 
     if (submission) {
       // Submission recovery checks the durable prompt before restoring a
@@ -2326,6 +2363,8 @@ function Composer({
     savedCursor.current = draftRetirementCursor(scope, draftKey);
     dirty.current = false;
     edited.current = false;
+    // A replacement from storage is not this editor's automatic prefill.
+    automaticTag.current = undefined;
     valueRef.current = next;
     updateDraft(next);
     input.current?.reset(next);
@@ -2798,7 +2837,7 @@ function Composer({
       return false;
     }
     completion.invalidate();
-    const selected = recipient && editorMention(recipient);
+    const selected = recipient && draftMention(recipient);
     const inserted = field.insertText(text, selected, range, terminator, focus);
     if (!inserted) {
       setError("Message is too long to insert text");
@@ -3207,11 +3246,17 @@ function Composer({
     const admitted = admits();
     if (unique.length > 32 || unique.some((person) => !admitted(person.pubkey)))
       return false;
-    if (!input.current.replaceRecipients(unique.map(editorMention)))
+    if (!input.current.replaceRecipients(unique.map(draftMention)))
       return false;
     completion.invalidate();
     setError(undefined);
     return true;
+  }
+  function draftMention(recipient: MentionRecipient): MentionRecipient {
+    return {
+      ...editorMention(recipient),
+      ...(heldDraftKey && seeding.current ? { automatic: true } : {}),
+    };
   }
   function replaceRecipientsIfEmpty(recipients: readonly MentionRecipient[]) {
     const current = valueRef.current;
@@ -3315,7 +3360,12 @@ function Composer({
   // Alone with agents, the toolbar holds every agent of the viewer's latest
   // message instead, keys joined so the snapshot keeps its identity.
   const seekingAgents =
-    routing && presented && !submission && !threadRootId && !routed.length;
+    routing &&
+    presented &&
+    !submission &&
+    !threadRootId &&
+    !routed.length &&
+    !recipientSet;
   const subscribeAgents = useCallback(
     (listener: () => void) => {
       if (!seekingAgents) return noSubscription();
@@ -3396,6 +3446,84 @@ function Composer({
     return true;
   };
   const seededRoute = useRef<string | undefined>(undefined);
+  const recipientSetActive = useRef(false);
+  const rememberAgentHistory = useRememberAgentsPreference();
+  useEffect(() => {
+    if (!recipientSet && !recipientSetActive.current) return;
+    if (
+      !presented ||
+      submission ||
+      conflict ||
+      sendPending ||
+      accepted ||
+      completion.composing.current ||
+      editing.target ||
+      viewerEdited.current === draftKey ||
+      seedClosed.current ||
+      attachments.store.snapshot().length
+    )
+      return;
+    const automatic =
+      automaticTag.current !== undefined &&
+      automaticTag.current === JSON.stringify(valueRef.current);
+    const savedRevision = viewRevision(scope, draftKey);
+    if (
+      !automatic &&
+      (!untouchedDraft(valueRef.current) ||
+        (savedRevision !== null &&
+          savedRevision !== JSON.stringify(emptySentDraft())))
+    )
+      return;
+    if (
+      routing &&
+      ((seededRoute.current !== routedKey(routed) && routed.length > 0) ||
+        readView<unknown>(scope, pillKey, null) !== null ||
+        replaced)
+    )
+      return;
+    if (!recipientSet) {
+      recipientSetActive.current = false;
+      seedApplied.current = undefined;
+      autoTagged.current = undefined;
+      pluginTag.current = undefined;
+      if (routing) {
+        seededRoute.current = undefined;
+        setRouted([]);
+      } else if (automatic && prefill(() => replaceRecipients([]))) {
+        automaticTag.current = undefined;
+      }
+      return;
+    }
+    recipientSetActive.current = true;
+    if (routing && automatic && valueRef.current.recipients.length) {
+      const empty = mentionDraft("");
+      valueRef.current = empty;
+      updateDraft(empty);
+      input.current?.reset(empty);
+      automaticTag.current = undefined;
+    }
+    const members = mentionChannel(session, channelId)?.members ?? [];
+    const admitted = admits();
+    const candidates = (
+      recipientSet.kind === "latest-message"
+        ? seedSource && rememberAgentHistory
+          ? seedMentions(session, seedSource).recipients
+          : []
+        : recipientSet.recipients
+    ).filter(({ pubkey }) => members.includes(pubkey) && admitted(pubkey));
+    const recipients = candidates.length <= 32 ? candidates : [];
+    if (routing) {
+      const key = routedKey(recipients);
+      seededRoute.current = key;
+      if (routedKey(routed) !== key) setRouted(recipients);
+    } else if (
+      routedKey(valueRef.current.recipients) !== routedKey(recipients)
+    ) {
+      // Rebuild our own tags through the editor's prefill path: its ordinary
+      // replacement keeps existing keys, including their old names and order.
+      prefill(() => replaceRecipients([]) && replaceRecipients(recipients));
+    }
+  });
   useEffect(() => {
     if (!presented) {
       autoTagged.current = undefined;
@@ -3428,6 +3556,7 @@ function Composer({
       // Reopened, it stays aside while they remain; once they are gone, the
       // main agent stands in.
       if (Array.isArray(chosen) && !chosen.length) {
+        if (recipientSet || recipientSetActive.current) return;
         if (!replaced) {
           setReplacedKey(draftKey);
           return;
@@ -3443,12 +3572,14 @@ function Composer({
         setRouted(kept);
         return;
       }
+      if (recipientSet || recipientSetActive.current) return;
       if (seededAgents.length) {
         setRouted(seededAgents.map(({ pubkey, name }) => ({ pubkey, name })));
         seededRoute.current = routedKey(seededAgents);
       }
       return;
     }
+    if (recipientSet || recipientSetActive.current) return;
     const automatic =
       automaticTag.current !== undefined &&
       automaticTag.current === JSON.stringify(valueRef.current);
@@ -3469,6 +3600,7 @@ function Composer({
       automaticTag.current = undefined;
       pluginTag.current = undefined;
       autoTagged.current = undefined;
+      seedApplied.current = undefined;
       return;
     }
     // A plugin's untouched prefill follows its later answers while shown, and
@@ -3484,6 +3616,7 @@ function Composer({
         automaticTag.current = undefined;
         pluginTag.current = undefined;
         autoTagged.current = undefined;
+        seedApplied.current = undefined;
         return;
       }
       const kept =
@@ -3579,6 +3712,7 @@ function Composer({
       return;
     }
     if (conflict || editing.target || completion.composing.current) return;
+    if (recipientSet || recipientSetActive.current) return;
     // Content the user put in, unlike this effect's own prefill, closes the
     // seed until the composer is shown again, even once it is cleared.
     const automatic =
@@ -3620,7 +3754,7 @@ function Composer({
     // now and is replaced as names resolve, final once the evidence settles.
     // An empty seed waits for settled evidence before ending a prefilled
     // chain; settled, it ends one whether the message tagged people or no one.
-    const seed = seedMentions(session, seedSource);
+    const seed = prefilledHistory(seedSource);
     const settled = seedEvidenceSettled(session, seedSource);
     if (settled) seedApplied.current = key;
     if (!seed.recipients.length && !settled) return;
@@ -4481,7 +4615,7 @@ function Composer({
             : sender.messages.send(channelId, content, recipients, uploaded);
       }
       const pending: AcceptedDraft = {
-        next: mentionDraft(""),
+        next: emptySentDraft(),
         revision: savedRevision,
         retirementCursor,
       };
@@ -4596,7 +4730,7 @@ function Composer({
         id = await publish(uploaded);
       } else if (!replaced && capturedAttachments.length) {
         // The revision acceptance saves; remembered agents are not a draft.
-        const followup = JSON.stringify(mentionDraft(""));
+        const followup = JSON.stringify(emptySentDraft());
         // Name it as the sidebar does; a thread link opens the thread.
         const listed = channels().find((channel) => channel.id === channelId);
         const name = channelText({ ...listed, name: channelName });

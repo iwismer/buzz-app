@@ -5,8 +5,10 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
+import { EditorState } from "prosemirror-state";
 import { clearView, readView, writeView } from "../../shared/view-state";
 import type { RelaySession } from "../relay/session";
+import type { ComposerRecipientSet } from "../conversation/contracts";
 import { followUpQueue } from "./follow-up-queue";
 import {
   composerSchema,
@@ -15,6 +17,8 @@ import {
 } from "./composer-document";
 import {
   MAX_DRAFT_GIFS,
+  emptySentDraft,
+  legacyFollowupDraft,
   mentionDraft,
   type MentionDraft,
 } from "./mention-draft";
@@ -28,7 +32,7 @@ type ReplyHold = {
    * the held text when it mounts, however late its conversation loads. */
   release?: number | undefined;
   /** The workspace's `composerDefault`, for its main composer only. */
-  composerDefault?: string | undefined;
+  composerDefault?: string | ComposerRecipientSet | undefined;
 };
 
 type Draft = Omit<ReplyHold, "held">;
@@ -66,7 +70,7 @@ export function ReplyHold({
   id: string;
   held: boolean;
   /** Who the main composer starts addressed to; see ConversationWorkspaceProps. */
-  composerDefault?: string | undefined;
+  composerDefault?: string | ComposerRecipientSet | undefined;
   /** Identifies the target shown; a release confirms only this one. */
   target: string;
   /** The target's chat, whose queued messages wait while held. */
@@ -201,8 +205,23 @@ export function carryHeldDraft(scope: string, from: string, to: string) {
   if (stored === null) return true;
   const held = mentionDraft(stored);
   if (!untouched(held)) {
-    const saved = mentionDraft(readView<unknown>(scope, to, ""));
-    if (!writeView(scope, to, untouched(saved) ? stored : append(saved, held)))
+    const savedValue = readView<unknown>(scope, to, null);
+    const saved = mentionDraft(savedValue);
+    // Even an empty manual draft owns its recipients. Only a post-send or
+    // legacy follow-up permits the held composer's automatic suggestions.
+    const authored =
+      savedValue !== null &&
+      JSON.stringify(savedValue) !== JSON.stringify(emptySentDraft()) &&
+      !legacyFollowupDraft(saved);
+    const previous = authored ? saved : mentionDraft("");
+    const incoming = authored ? withoutAutomaticRecipients(held) : held;
+    if (
+      !writeView(
+        scope,
+        to,
+        untouched(previous) ? incoming : append(previous, incoming),
+      )
+    )
       return false;
   }
   try {
@@ -211,6 +230,19 @@ export function carryHeldDraft(scope: string, from: string, to: string) {
     // Storage that cannot clear keeps the held text; the draft already has it.
   }
   return true;
+}
+
+function withoutAutomaticRecipients(held: MentionDraft): MentionDraft {
+  const doc = readComposerDocument(held, held.recipients);
+  const source = projectComposerDocument(doc);
+  const tr = EditorState.create({ doc }).tr;
+  for (const person of [...source.draft.recipients].reverse()) {
+    if (!person.automatic) continue;
+    const end = person.end + (held.text[person.end] === " " ? 1 : 0);
+    tr.delete(source.position(person.start), source.position(end, -1));
+  }
+  const { pending: _pending, ...draft } = projectComposerDocument(tr.doc).draft;
+  return { ...held, ...draft };
 }
 
 function append(saved: MentionDraft, held: MentionDraft): MentionDraft {
