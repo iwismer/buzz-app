@@ -987,7 +987,7 @@ export class AcpRuntime {
     // Every session of the agent shares them, so they read the handle as it is
     // when called, and the place and workspace of the serving session.
     const tools: ToolServer = async (
-      _conversation,
+      conversation,
       message,
       signal,
       contextTokens,
@@ -1006,6 +1006,7 @@ export class AcpRuntime {
       const client = () =>
         handle && {
           ...appClient(handle, {
+            attentionSession: conversation,
             // The serving work's lifetime: nothing acts after it ends.
             ...(signal && { signal, callSignal: signal }),
             // Each message it posts carries its session's context size.

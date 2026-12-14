@@ -71,8 +71,6 @@ export type RemovalSource = Readonly<{
   channel?: string;
   root?: string;
   session?: string;
-  /** Identifies the standalone wake if this call has no conversation. */
-  wake?: string;
   reason?: string;
 }>;
 
@@ -89,7 +87,7 @@ type ActivityEvent =
 type StoredActivity = ActivityIdentity & ActivityEvent;
 export type AttentionActivity =
   | Exclude<StoredActivity, { event: "fired" }>
-  | (Extract<StoredActivity, { event: "fired" }> & { started_turn: boolean });
+  | (ActivityIdentity & { event: "fired"; started_turn: boolean });
 
 // Keep lifecycle data in its own day value so an older build appending to
 // the wake counts leaves it intact. High-volume fires never evict removals.
@@ -222,7 +220,8 @@ export function attentionWakes(
         .sort((a, b) => b.at - a.at)
         .map((entry) => {
           if (entry.event !== "fired") return entry;
-          return { ...entry, started_turn: handedOff.has(entry.wake) };
+          const { wake, ...fire } = entry;
+          return { ...fire, started_turn: handedOff.has(wake) };
         });
     },
     /** When wakes began to be recorded, marked now on first use. Wakes

@@ -1,6 +1,7 @@
 // The wakes an agent's watches and timers have running, queued or held, as
 // wake_list and wake_cancel see them.
 import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { appClient } from "../../buzz-mcp/app-client";
 import type { BuzzClient, Context } from "../../buzz-mcp/client";
 import { callSessionTool } from "../../buzz-mcp/session-tools";
 import type { WakeSummary } from "./attention-objects";
@@ -165,20 +166,26 @@ it("keeps a timer wake's id into its turn, and lists or spends no timer while at
   const waiting = ran === "tick" ? "late" : "tick";
   const { attention } = first.agent;
   const cleanup = await attention.show("interest/cleanup");
-  await callSessionTool({ attention } as BuzzClient, {}, "interest_remove", {
+  // A runtime can reuse the handle across turns. Its tool transport names
+  // the calling session even when the handle came from a different one.
+  const session = "timer/cleanup #2";
+  const client = appClient(first.agent, {
+    attentionSession: session,
+    read: async () => new Uint8Array(),
+    memories: async () => ({ entries: [], partial: false }),
+  });
+  await callSessionTool(client, {}, "interest_remove", {
     id: "cleanup",
     expected_state: cleanup.expected_state,
   });
   const history = attention.recentActivity?.() ?? [];
-  const fire = history.find(({ event, id }) => event === "fired" && id === ran);
-  if (fire?.event !== "fired") throw new Error("Expected the standalone fire");
   expect(history).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         id: "cleanup",
         event: "removed",
         actor: "agent",
-        wake: fire.wake,
+        session,
       }),
     ]),
   );
