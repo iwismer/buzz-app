@@ -47,12 +47,14 @@ html[data-keyboard-navigation] .link:focus-visible {
   color: var(--link-text);
 }
 /* Named by a reference only, so the message didn't notify them: the composer's
-   muted chip (chips.css), an outline instead of the fill. */
+   muted chip (chips.css), a dashed outline instead of the fill. The keyboard
+   focus ring above still replaces it. */
 
 [data-mention-kind][data-mention-reference].link {
   --link-text: var(--mention-text, var(--text-metadata));
   --link-fill: transparent;
-  box-shadow: inset 0 0 0 1px var(--border-standard);
+  outline: 1px dashed var(--border-prominent);
+  outline-offset: -1px;
 }
 
 [data-mention-kind][data-mention-self].link {

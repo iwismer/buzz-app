@@ -77,13 +77,16 @@
 
   /**
    * Muted reference: a person or agent named without being reached, such as
-   * someone outside the channel who won't be notified. An outline instead of
-   * the fill, with lesser text, so it reads as named but not addressed.
+   * someone outside the channel who won't be notified. A dashed outline
+   * instead of the fill, with lesser text, so it reads as named but not
+   * addressed. The outline sits where an inset line would, so the chip keeps
+   * its size; the prominent border keeps the dash visible on any surface.
    */
   .inline-chip[data-muted] {
     background: transparent;
     color: var(--text-metadata);
-    box-shadow: inset 0 0 0 1px var(--border-standard);
+    outline: 1px dashed var(--border-prominent);
+    outline-offset: -1px;
   }
 
   /**
@@ -154,6 +157,10 @@
   .inline-chip:has(.inline-chip-avatar) {
     padding-block: var(--space-half);
     padding-inline: var(--space-half) var(--space-1h);
+  }
+
+  /* A muted chip keeps its outline instead of the mention fill. */
+  .inline-chip:has(.inline-chip-avatar):where(:not([data-muted])) {
     background-color: var(--affordance-mention);
   }
 

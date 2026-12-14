@@ -436,9 +436,12 @@ export function RichComposerInput({
               qualifier={qualifier}
               reveal={!!mention && reveal.has(mention)}
               muted={
-                mention && muted?.includes(mention)
-                  ? `not in this ${mutedPlace}, won't be notified`
-                  : undefined
+                // A profile link names someone without notifying them.
+                profile
+                  ? "won't be notified"
+                  : mention && muted?.includes(mention)
+                    ? `not in this ${mutedPlace}, won't be notified`
+                    : undefined
               }
               onRemove={
                 mention && !input.disabled ? onRemoveMention : undefined

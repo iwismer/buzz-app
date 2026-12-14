@@ -12124,6 +12124,14 @@ it("notifies a pasted identity link for a member under their current name, not a
       screen.getByRole("region", { name: "Explicit mentions" }),
     ).getAllByRole("button"),
   ).toHaveLength(1);
+  // The link that stays a link is the only chip that says so.
+  expect(
+    within(h.input()).getAllByRole("img", { name: /won't be notified/ }),
+  ).toEqual([
+    within(h.input()).getByRole("img", {
+      name: "Person Eve, won't be notified",
+    }),
+  ]);
   h.submit();
   expect(h.messages.send).toHaveBeenCalledExactlyOnceWith(
     "channel",

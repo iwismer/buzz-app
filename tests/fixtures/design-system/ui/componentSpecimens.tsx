@@ -1929,6 +1929,35 @@ function InlineChipSpecimen() {
       </SpecimenGroup>
 
       <SpecimenGroup
+        label="Muted mention"
+        code={`<p className="text-body text-primary">
+  Thanks to{" "}
+  <InlineChip
+    address={CHIP_PERSON}
+    muted="won't be notified"
+    interactive={false}
+  />{" "}
+  for the draft.
+</p>`}
+      >
+        <div className="flex flex-col gap-3">
+          <p className="text-body text-primary">
+            Thanks to{" "}
+            <InlineChip
+              address={CHIP_PERSON}
+              muted="won't be notified"
+              interactive={false}
+            />{" "}
+            for the draft.
+          </p>
+          <p className="max-w-md text-body-sm text-tertiary">
+            A person or agent named without being notified. The dashed outline
+            replaces the fill, so the chip keeps its size.
+          </p>
+        </div>
+      </SpecimenGroup>
+
+      <SpecimenGroup
         label="Long label truncates"
         code={`<div className="flex flex-wrap items-center gap-4">
   <InlineChip address={CHIP_LONG} />
