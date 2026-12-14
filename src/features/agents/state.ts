@@ -27,6 +27,7 @@ import {
   STORAGE_KEY,
   TEAMS_KEY,
   UNFINISHED_KEY,
+  WAKES_PREFIX,
 } from "./store";
 
 export { localStore, type AgentStore } from "./store";
@@ -45,6 +46,7 @@ export function isAgentKey(key: string) {
     key === AUTO_RESUME_KEY ||
     key.startsWith(AUTO_RESUMED_PREFIX) ||
     key.startsWith(RECORD_PREFIX) ||
+    key.startsWith(WAKES_PREFIX) ||
     key.startsWith("buzz.agent.execution.v1:") ||
     key.startsWith("buzz.agents.session-admission.v1:") ||
     // The standing instructions plugins gave agents' conversations.

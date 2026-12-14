@@ -195,6 +195,7 @@ export const STORAGE_KEY = "buzz.agents.v1";
 /** Each agent's record has its own key, so programs that run different
  * agents and share this storage never write over each other's records. */
 export const RECORD_PREFIX = "buzz.agent.v1:";
+export const WAKES_PREFIX = "buzz.attention-wakes.v1:";
 export const recordKey = (key: AgentKey) => `${RECORD_PREFIX}${key}`;
 const PUBKEY = /^[0-9a-f]{64}$/;
 /** Whether an older reader cannot apply this Interest: it is paused, or has a

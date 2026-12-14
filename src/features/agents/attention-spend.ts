@@ -31,14 +31,13 @@ import { parseSlug, type AttentionObject } from "./attention";
 import type { AgentKey } from "./membership";
 import type { Agent, RegisteredAgentType } from "./service";
 import { STANDALONE_PREFIX } from "./standalone-sessions";
-import type { AgentStore } from "./store";
+import { WAKES_PREFIX, type AgentStore } from "./store";
 
 /** The days the attention tools report: today and the six before it, from
  * local midnight, as Usage's Last 7 days. */
 export const SPEND_DAYS = 7;
 /** Longer than `SPEND_DAYS` from local midnight, in any time zone. */
 const WAKE_DAYS = SPEND_DAYS + 1;
-export const WAKES_PREFIX = "buzz.attention-wakes.v1:";
 const DAY = 86_400_000;
 /** How long a tool waits for the cost read. A first read of a month of
  * transcripts can take a while; the harness keeps what it read, so a later
@@ -72,6 +71,8 @@ export type RemovalSource = Readonly<{
   channel?: string;
   root?: string;
   session?: string;
+  /** Identifies the standalone wake if this call has no conversation. */
+  wake?: string;
   reason?: string;
 }>;
 
@@ -81,22 +82,14 @@ type ActivityIdentity = Readonly<{
   interest_id: string;
   at: number;
 }>;
-type StoredActivity = ActivityIdentity &
-  (
-    | { event: "fired"; wake: string }
-    | { event: "completed" }
-    | ({ event: "removed"; revision?: string } & RemovalSource)
-  );
-export type AttentionActivity = ActivityIdentity &
-  (
-    | { event: "fired"; started_turn: boolean }
-    | { event: "completed" }
-    | ({ event: "removed"; revision?: string } & RemovalSource)
-  );
 type ActivityEvent =
   | { event: "fired"; wake: string }
   | { event: "completed" }
   | ({ event: "removed"; revision?: string } & RemovalSource);
+type StoredActivity = ActivityIdentity & ActivityEvent;
+export type AttentionActivity =
+  | Exclude<StoredActivity, { event: "fired" }>
+  | (Extract<StoredActivity, { event: "fired" }> & { started_turn: boolean });
 
 // Keep lifecycle data in its own day value so an older build appending to
 // the wake counts leaves it intact. High-volume fires never evict removals.
@@ -229,8 +222,7 @@ export function attentionWakes(
         .sort((a, b) => b.at - a.at)
         .map((entry) => {
           if (entry.event !== "fired") return entry;
-          const { wake, ...fire } = entry;
-          return { ...fire, started_turn: handedOff.has(wake) };
+          return { ...entry, started_turn: handedOff.has(entry.wake) };
         });
     },
     /** When wakes began to be recorded, marked now on first use. Wakes

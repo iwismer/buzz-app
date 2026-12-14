@@ -22933,6 +22933,16 @@ it("removes a relay agent's spent timer as the agent, with prev, after its last 
       ["prev", seeded?.id as string],
     ]),
   );
+  expect(f.run.mock.calls[0]?.[0].agent.attention.recentActivity?.()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: "once",
+        event: "removed",
+        actor: "automatic",
+        revision: f.heads.get(await attentionD(f.home, "watch/once"))?.id,
+      }),
+    ]),
+  );
 });
 
 it("removes a spent timer this device created after its last task, before the live view shows it", async () => {
@@ -23023,6 +23033,11 @@ it("keeps a relay agent's timer that its owner saved again during its last task"
   });
   // The finished task removes nothing it did not run from.
   expect(f.heads.get(d)?.id).toBe(added?.id);
+  expect(f.run.mock.calls[0]?.[0].agent.attention.recentActivity?.()).toEqual(
+    expect.not.arrayContaining([
+      expect.objectContaining({ id: "once", event: "removed" }),
+    ]),
+  );
   expect(
     f
       .agentWrites()

@@ -146,6 +146,10 @@ it("keeps a timer wake's id into its turn, and lists or spends no timer while at
       "watch/channel": null,
       "watch/tick": timer("tick"),
       "watch/late": timer("late"),
+      "interest/cleanup": {
+        type: "interest",
+        instructions: "Retire after setup.",
+      },
     } as never,
   });
   await vi.advanceTimersByTimeAsync(0);
@@ -160,6 +164,24 @@ it("keeps a timer wake's id into its turn, and lists or spends no timer while at
   const ran = first.trigger.slug.replace("watch/", "");
   const waiting = ran === "tick" ? "late" : "tick";
   const { attention } = first.agent;
+  const cleanup = await attention.show("interest/cleanup");
+  await callSessionTool({ attention } as BuzzClient, {}, "interest_remove", {
+    id: "cleanup",
+    expected_state: cleanup.expected_state,
+  });
+  const history = attention.recentActivity?.() ?? [];
+  const fire = history.find(({ event, id }) => event === "fired" && id === ran);
+  if (fire?.event !== "fired") throw new Error("Expected the standalone fire");
+  expect(history).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: "cleanup",
+        event: "removed",
+        actor: "agent",
+        wake: fire.wake,
+      }),
+    ]),
+  );
   // The running one keeps the id it was listed under; the other waits.
   expect(attention.wakes().wakes).toEqual([
     expect.objectContaining({ id: `timer/${ran}@1060`, state: "running" }),

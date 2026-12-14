@@ -420,7 +420,9 @@ async function run(
   const removal = {
     ...(context?.channel ? { channel: context.channel } : {}),
     ...(root ? { root } : {}),
-    ...(context?.session ? { session: context.session.sessionKey } : {}),
+    ...(!context?.channel && context?.session
+      ? { session: context.session.sessionKey }
+      : {}),
     ...(stated ? { reason: stated } : {}),
   };
   const watch = (key: string) => `watch/${required(args, key)}`;

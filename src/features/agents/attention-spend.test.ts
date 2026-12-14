@@ -6,11 +6,10 @@ import {
   attentionWakes,
   pruneAttentionActivity,
   removeAttentionWakes,
-  WAKES_PREFIX,
 } from "./attention-spend";
 import type { Agent, RegisteredAgentType, SessionUsage } from "./service";
 import { standaloneSessions } from "./standalone-sessions";
-import { localStore } from "./store";
+import { localStore, WAKES_PREFIX } from "./store";
 
 const AGENT = "a".repeat(64);
 const OTHER = "b".repeat(64);

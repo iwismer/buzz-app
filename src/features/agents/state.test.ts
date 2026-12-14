@@ -5,7 +5,7 @@ import {
   loadAgentStorage,
   MOVED_KEY,
 } from "./state";
-import { storeMemo } from "./store";
+import { storeMemo, WAKES_PREFIX } from "./store";
 import { memoryStorage } from "./test-fakes";
 import { SyncedTeams, teamSources } from "./team-config";
 import { TeamMoves } from "./team-migration";
@@ -110,6 +110,8 @@ it("keeps the moved state when a later start without agent storage saves", async
   error.mockRestore();
   await fallback.set("buzz.claude-code.sessions.v1", "one new session");
   await fallback.set("buzz.agent.v1:bb", "new agent");
+  const activity = `${WAKES_PREFIX}bb:activity:100`;
+  await fallback.set(activity, '[{"event":"removed","id":"build"}]');
   expect(local.getItem("buzz.agent.v1:bb")).toBe("new agent");
 
   // The next start keeps the full copy, and adds only the new key.
@@ -119,6 +121,7 @@ it("keeps the moved state when a later start without agent storage saves", async
   expect(next.get("buzz.agents.v1")).toBe("all records");
   expect(next.get("buzz.claude-code.sessions.v1")).toBe("all sessions");
   expect(next.get("buzz.agent.v1:bb")).toBe("new agent");
+  expect(next.get(activity)).toBe('[{"event":"removed","id":"build"}]');
   expect(native.saved.get("buzz.claude-code.sessions.v1")).toBe("all sessions");
   expect(local.length).toBe(0);
 });

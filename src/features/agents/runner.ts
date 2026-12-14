@@ -4588,7 +4588,13 @@ export class AgentRunners {
     runner.busy.add(lane);
     if (lane !== "mention") runner.active.set(lane, { job, at: seconds() });
     this.noteWorking();
-    if (job.trigger.type === "source") this.sourceJobs.set(job, agent.key);
+    const trigger = job.trigger;
+    if (trigger.type === "source") this.sourceJobs.set(job, agent.key);
+    if (trigger.type === "timer") {
+      this.recordFire(agent.key, job);
+      if (trigger.spent && job.matched)
+        this.host.attentionCompleted?.(agent.key, job.matched.object);
+    }
     const lifetime = AbortSignal.any([
       runner.controller.signal,
       runner.turns.signal,
@@ -4599,7 +4605,14 @@ export class AgentRunners {
     ]);
     const anchor = conversationWake(job.trigger, "");
     this.showWork(runner, job, anchor);
-    const handle = this.handleFor(runner, agent, true, job.work, lifetime);
+    const handle = this.handleFor(
+      runner,
+      agent,
+      true,
+      job.work,
+      lifetime,
+      job.attentionFire,
+    );
     const destination = !addressed(job.trigger) ? anchor : undefined;
     const working = this.working(
       runner,
@@ -4607,16 +4620,10 @@ export class AgentRunners {
       agent,
       lifetime,
     );
-    const trigger = job.trigger;
     const named =
       trigger.type === "mention"
         ? (title: string) => this.host.named(agent, trigger.event, title)
         : undefined;
-    if (trigger.type === "timer") {
-      this.recordFire(agent.key, job);
-      if (trigger.spent && job.matched)
-        this.host.attentionCompleted?.(agent.key, job.matched.object);
-    }
     let attempted = false;
     let rootRefused = false;
     const woke = () => {
@@ -5143,6 +5150,7 @@ export class AgentRunners {
     run = false,
     work?: ReturnType<LocalAgentActivity["begin"]>,
     lifetime?: AbortSignal,
+    wake?: string,
   ): AgentHandle {
     return createRunnerHandle(
       this.host,
@@ -5155,6 +5163,7 @@ export class AgentRunners {
       run,
       work,
       lifetime,
+      wake,
     );
   }
 
