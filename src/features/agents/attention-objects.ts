@@ -1,4 +1,5 @@
 import { sourceCompleted } from "./attention";
+import type { RemovalSource } from "./attention-spend";
 // One-object reads and writes of an agent's attention, with Janet's scoped
 // object contract: a show returns the object and its expected-state token, and
 // every write must present the token of the object it replaces. A token is a
@@ -290,6 +291,8 @@ export function watchSummaries(
 }
 
 export type WriteOptions = Readonly<{
+  /** Conversation and stated reason, supplied by the host tool dispatcher. */
+  removal?: Omit<RemovalSource, "actor">;
   /** The token from the latest show of this object; ABSENT to create. */
   expected: string;
   /** The Interest the caller works for. A watch of another, or another

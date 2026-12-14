@@ -300,5 +300,5 @@ async function dispatchSessionTool(
     throw new Error(
       `Attention is off for you on this device, so these tools do nothing now.\n(classifier: ${attention.classifier()})`,
     );
-  return callAttentionTool(attention, name, args);
+  return callAttentionTool(attention, name, args, context);
 }

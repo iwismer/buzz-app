@@ -434,6 +434,11 @@ export function watchPulls(
             "The id of the Interest this watch serves. Required unless stop is true.",
         },
         stop: { type: "boolean", description: "Stop watching it" },
+        reason: {
+          type: "string",
+          description: "Optional short reason to keep when stopping the watch.",
+          maxLength: 240,
+        },
       },
       required: ["url"],
       additionalProperties: false,
@@ -448,10 +453,16 @@ export function watchPulls(
       const priorObject = await attention.show(`watch/${id}`);
       if (args.stop === true) {
         if (priorObject.result === "found")
-          await callAttentionTool(attention, "watch_remove", {
-            id,
-            expected_state: priorObject.expected_state,
-          });
+          await callAttentionTool(
+            attention,
+            "watch_remove",
+            {
+              id,
+              expected_state: priorObject.expected_state,
+              reason: args.reason,
+            },
+            context,
+          );
         cursors.delete(key);
         save(cursors);
         return priorObject.result === "found"

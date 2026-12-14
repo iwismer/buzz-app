@@ -287,6 +287,12 @@ export function appClient(
         check();
         return agent.attention.watches(filter);
       },
+      ...(agent.attention.recentActivity && {
+        recentActivity: () => {
+          check();
+          return agent.attention.recentActivity?.() ?? [];
+        },
+      }),
       wakes: (filter) => {
         check();
         return agent.attention.wakes(filter);

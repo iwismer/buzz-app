@@ -4,6 +4,7 @@ import { dayStart } from "../../bundled/usage/stats";
 import {
   attentionSpend,
   attentionWakes,
+  pruneAttentionActivity,
   removeAttentionWakes,
   WAKES_PREFIX,
 } from "./attention-spend";
@@ -89,6 +90,41 @@ it("counts each watch's wakes in the week and forgets older days", async () => {
   await removeAttentionWakes(storage, AGENT);
   expect(wakes.count(0).size).toBe(0);
   expect(attentionWakes(storage, OTHER).count(0).get("watch/asks")).toBe(1);
+});
+
+it("joins fires to persisted handoffs and ages out removal metadata", async () => {
+  const storage = memory();
+  let now = NOW;
+  const wakes = attentionWakes(storage, AGENT, () => now);
+  const watch = {
+    slug: "watch/asks",
+    modifiedAt: 0,
+    value: {
+      type: "event",
+      interest_id: "triage",
+      channels: "all",
+      kinds: [],
+      since: 0,
+      enabled: true,
+    },
+  } as const;
+  await wakes.activity(watch, { event: "fired", wake: "first" });
+  await wakes.add(watch.slug, "first");
+  await wakes.activity(watch, { event: "fired", wake: "second" });
+  await wakes.activity(watch, { event: "removed", actor: "owner" });
+  const reopened = attentionWakes(storage, AGENT, () => now);
+  expect(reopened.recentActivity()).toMatchObject([
+    { event: "removed", actor: "owner", id: "asks", interest_id: "triage" },
+    { event: "fired", started_turn: false },
+    { event: "fired", started_turn: true },
+  ]);
+  now += 7 * DAY + 1;
+  expect(reopened.recentActivity()).toEqual([]);
+  now += DAY;
+  await pruneAttentionActivity(storage, now);
+  expect(storage.keys()).not.toContain(
+    `${WAKES_PREFIX}${AGENT}:activity:${Math.floor(NOW / DAY)}`,
+  );
 });
 
 it("costs the turns each watch ran on its own, under the watch they ran for", async () => {
