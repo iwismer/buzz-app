@@ -70,7 +70,7 @@ export function appClient(
     nativeCall?: () => void;
     /** The calling session's context size, as `BuzzClient.contextTokens`. */
     contextTokens?: () => number | undefined;
-    /** The session that made the tool call, for unaddressed Attention edits. */
+    /** The session that made the tool call, for unaddressed Attention removals. */
     attentionSession?: string | undefined;
   }>,
 ): BuzzClient {
@@ -311,23 +311,17 @@ export function appClient(
       },
       write: async (slug, value, write) => {
         check();
-        const { attentionSession } = options;
         const removal = write.removal;
+        const unaddressed =
+          value === null && !removal?.channel && !removal?.session;
+        const session = unaddressed && options.attentionSession?.slice(0, 256);
+        const attributed = session
+          ? { ...write, removal: { ...removal, session } }
+          : write;
         const result = await agent.attention.write(
           slug,
           value,
-          value === null &&
-            attentionSession &&
-            !removal?.channel &&
-            !removal?.session
-            ? {
-                ...write,
-                removal: {
-                  ...removal,
-                  session: attentionSession.slice(0, 256),
-                },
-              }
-            : write,
+          attributed,
           check,
         );
         check();

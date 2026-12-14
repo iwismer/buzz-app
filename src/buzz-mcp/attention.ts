@@ -415,15 +415,17 @@ async function run(
   /** The last week's spend, when this agent's attention reports it. */
   const spent = () => attention.spend?.();
   const scoped = text(args.interest);
-  const stated = text(args.reason)?.trim().slice(0, reason.maxLength);
-  const root = context?.sourceRoot ?? context?.root;
-  const removal = {
-    ...(context?.channel ? { channel: context.channel } : {}),
-    ...(root ? { root } : {}),
-    ...(!context?.channel && context?.session
-      ? { session: context.session.sessionKey }
-      : {}),
-    ...(stated ? { reason: stated } : {}),
+  const removal = () => {
+    const stated = text(args.reason)?.slice(0, reason.maxLength);
+    const root = context?.sourceRoot ?? context?.root;
+    return {
+      ...(context?.channel ? { channel: context.channel } : {}),
+      ...(root ? { root } : {}),
+      ...(!context?.channel && context?.session
+        ? { session: context.session.sessionKey }
+        : {}),
+      ...(stated ? { reason: stated } : {}),
+    };
   };
   const watch = (key: string) => `watch/${required(args, key)}`;
   const options = () => ({
@@ -496,7 +498,7 @@ async function run(
       return removed(() =>
         attention.write(`interest/${required(args, "id")}`, null, {
           expected: required(args, "expected_state"),
-          removal,
+          removal: removal(),
         }),
       );
     case "watch_add": {
@@ -607,7 +609,10 @@ async function run(
     }
     case "watch_remove":
       return removed(() =>
-        attention.write(watch("id"), null, { ...options(), removal }),
+        attention.write(watch("id"), null, {
+          ...options(),
+          removal: removal(),
+        }),
       );
     case "watch_show": {
       const found = await shown(attention.show(watch("id"), scoped));
@@ -652,7 +657,7 @@ async function run(
             ? { ...summary, classifier: "unavailable" }
             : summary,
         );
-      const removed =
+      const removedSummaries =
         status && status !== "removed"
           ? []
           : removedWatches(attention, scoped, text(args.type), search);
@@ -665,7 +670,7 @@ async function run(
                 last_7_days: spendOf(spend, summary.id),
               }))
             : list),
-          ...removed,
+          ...removedSummaries,
         ],
         ...(spend ? noted(spend) : {}),
       };
