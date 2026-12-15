@@ -219,6 +219,7 @@ export type {
   MessageAction,
   IdentityMark,
   ConversationKind,
+  ThreadBroadcastPolicy,
   ComposerDefault,
   DetailsPolicy,
   DetailsPolicyContext,
