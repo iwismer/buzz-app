@@ -80,7 +80,11 @@ afterEach(() => {
 });
 function setup(
   options: ChannelStoreOptions = {},
-  relayInfo: { channelIdentity?: true; groups?: true } = {},
+  relayInfo: {
+    channelIdentity?: true;
+    groups?: true;
+    mentionableGroups?: true;
+  } = {},
 ) {
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
   let receive!: (events: readonly RelayEvent[]) => void;
@@ -2218,6 +2222,67 @@ it("accepts only a directory page size that divides its budget", () => {
     publicDirectoryPage: 10,
     maxPublicDirectory: 20,
   }).dispose();
+});
+
+it("finds mentionable groups by their marker, keeping only groups with the flag", async () => {
+  const h = setup({}, { groups: true, mentionableGroups: true });
+  h.channels.ensureList();
+  await h.rosters(0);
+  await h.settled();
+  const id = (n: number) =>
+    `50000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const group = (n: number, extra: string[][]) =>
+    metadata(relay, id(n), `group ${n}`, 1_700_000_000, [
+      ["public"],
+      ["t", "group"],
+      ["t", "mentionable"],
+      ...extra,
+    ]);
+  const page = [
+    group(1, [["handle", "design"], ["mentionable"]]),
+    // The marker without the flag, and a stream only labelled "mentionable".
+    group(2, [["handle", "ops"]]),
+    metadata(relay, id(3), "labelled", 1_700_000_000, [
+      ["public"],
+      ["t", "stream"],
+      ["t", "mentionable"],
+      ["mentionable"],
+    ]),
+  ];
+  const done = h.channels.findMentionableGroups?.();
+  assert.exists(done);
+  const request = await h.next(39000);
+  expect(request.filters).toEqual([
+    {
+      kinds: [39000],
+      authors: [relay.pubkey],
+      "#t": ["mentionable"],
+      limit: 100,
+    },
+  ]);
+  request.respond(page);
+  const exact = await h.next(39000);
+  expect(exact.filters[0]?.["#d"]).toEqual([id(1)]);
+  exact.respond([page[0] as RelayEvent]);
+  const rosters = await h.next(39002);
+  rosters.respond([
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      tags: [
+        ["d", id(1)],
+        ["t", "group"],
+        ["p", keypair().pubkey, "", "owner"],
+      ],
+    }),
+  ]);
+  const resolve = await h.next(39000);
+  resolve.respond([page[0] as RelayEvent]);
+  const found = await done;
+  expect(found.map(({ id, handle }) => ({ id, handle }))).toEqual([
+    { id: id(1), handle: "design" },
+  ]);
+  expect(found[0]?.members).toHaveLength(1);
 });
 
 it("takes the viewer's group role from the fresh roster, not discovery", async () => {

@@ -1,3 +1,4 @@
+import { groupMentionable } from "./channel-details-protocol";
 import { retryRead } from "./read-retry";
 import {
   channelRowKind,
@@ -4337,6 +4338,46 @@ export function createChannelStore(
       })
       .sort(compareChannelAge);
   }
+  /** Groups anyone may mention, with their members, one page. The relay tags
+   * a mentionable group's metadata `["t","mentionable"]` so it can be found
+   * without paging every group; a channel only labelled "mentionable" is not
+   * one, so each result must be a group carrying the bare flag. */
+  async function findMentionableGroups(
+    settings?: ChannelReadOptions,
+  ): Promise<readonly ChannelSummary[]> {
+    if (disposed || !transport || !discovery || options.cachedOnly)
+      throw new Error("Relay is unavailable");
+    const metadata = await transport.read(
+      [
+        {
+          kinds: [39000],
+          authors: [transport.relayAuthor],
+          "#t": ["mentionable"],
+          limit: LABELED_CHANNEL_PAGE,
+        },
+      ],
+      { ...settings, fresh: true },
+    );
+    settings?.signal?.throwIfAborted();
+    const ids = [
+      ...new Set(
+        metadata.flatMap((event) => {
+          const id = tag(event, "d");
+          return event.kind === 39000 &&
+            event.pubkey === transport.relayAuthor &&
+            id &&
+            tag(event, "t") === "group" &&
+            groupMentionable(event)
+            ? [id]
+            : [];
+        }),
+      ),
+    ];
+    if (!ids.length) return [];
+    return (await findGroups({ ...settings, ids })).filter(
+      (group) => group.mentionable && !!group.handle,
+    );
+  }
   /** An open channel's current read-only preview, as name search admits it. */
   function previewable(id: string) {
     const channel = discovery?.get(id);
@@ -4812,6 +4853,7 @@ export function createChannelStore(
     // Group mentions reach the viewer through the groups they're in.
     ...(transport?.groups && transport.mentionableGroups
       ? {
+          findMentionableGroups,
           viewerGroups: () =>
             disposed || !discovery
               ? []
