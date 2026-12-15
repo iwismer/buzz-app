@@ -20,7 +20,7 @@ fn common(event: &EventTemplate) -> bool {
     event.content.is_empty() && event.created_at <= i64::MAX as u64
 }
 fn details(event: &EventTemplate) -> bool {
-    if event.kind != 9002 || !common(event) || !(3..=14).contains(&event.tags.len()) {
+    if event.kind != 9002 || !common(event) || !(3..=16).contains(&event.tags.len()) {
         return false;
     }
     let (Some(id), Some(name), Some(about)) = (
@@ -50,6 +50,23 @@ fn details(event: &EventTemplate) -> bool {
     // NIP-CL: trailing `t` tags replace the label set; one `["t", ""]` clears it.
     if let Some(role) = tag(event, index, "join_role") {
         if !matches!(role, "member" | "guest") {
+            return false;
+        }
+        index += 1;
+    }
+    // Group mention settings: a handle of 1-64 `[a-z0-9-]`, then `mentionable`.
+    if let Some(handle) = tag(event, index, "handle") {
+        if !(1..=64).contains(&handle.len())
+            || !handle
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return false;
+        }
+        index += 1;
+    }
+    if let Some(mentionable) = tag(event, index, "mentionable") {
+        if !matches!(mentionable, "true" | "false") {
             return false;
         }
         index += 1;
@@ -799,6 +816,59 @@ mod boundary_tests {
             assert!(validate("channel-details", &event, None).is_err());
             let signed = tauri::async_runtime::block_on(host.sign(template)).unwrap();
             assert!(validate("channel-details", &signed, signed["pubkey"].as_str()).is_err());
+        }
+    }
+
+    #[test]
+    fn details_admit_group_handle_and_mentionable_in_order() {
+        let host = IdentityHost::fixture();
+        let strings = |extra: &[&[&str]]| -> Vec<Vec<String>> {
+            extra
+                .iter()
+                .map(|tag| tag.iter().map(|s| (*s).into()).collect())
+                .collect()
+        };
+        let labels: Vec<String> = (0..8).map(|n| format!("label-{n}")).collect();
+        let mut full = strings(&[
+            &["visibility", "open"],
+            &["ttl", "60"],
+            &["join_role", "member"],
+            &["handle", "design-team"],
+            &["mentionable", "true"],
+        ]);
+        full.extend(labels.iter().map(|label| vec!["t".into(), label.clone()]));
+        for extra in [
+            strings(&[&["handle", "design-team"]]),
+            strings(&[&["mentionable", "false"]]),
+            strings(&[&["handle", "a"], &["mentionable", "true"]]),
+            strings(&[&["join_role", "member"], &["handle", "x-1"], &["t", ""]]),
+            strings(&[&["handle", &"a".repeat(64)]]),
+            full,
+        ] {
+            let event = serde_json::to_value(details_event(extra.clone())).unwrap();
+            let parsed = validate("channel-details", &event, None)
+                .unwrap_or_else(|error| panic!("{extra:?}: {error}"));
+            let signed = tauri::async_runtime::block_on(host.sign(parsed)).unwrap();
+            assert!(validate("channel-details", &signed, signed["pubkey"].as_str()).is_ok());
+        }
+        for extra in [
+            strings(&[&["handle", ""]]),
+            strings(&[&["handle", "Design"]]),
+            strings(&[&["handle", "design team"]]),
+            strings(&[&["handle", "design_team"]]),
+            strings(&[&["handle", &"a".repeat(65)]]),
+            strings(&[&["handle"]]),
+            strings(&[&["mentionable"]]),
+            strings(&[&["mentionable", "yes"]]),
+            strings(&[&["mentionable", "true"], &["handle", "design"]]),
+            strings(&[&["handle", "design"], &["join_role", "member"]]),
+            strings(&[&["handle", "a"], &["handle", "b"]]),
+        ] {
+            let event = serde_json::to_value(details_event(extra.clone())).unwrap();
+            assert!(
+                validate("channel-details", &event, None).is_err(),
+                "{extra:?}"
+            );
         }
     }
 

@@ -1,4 +1,4 @@
-import { afterEach, assert, expect, it, vi } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { finalizeEvent, getPublicKey, type EventTemplate } from "nostr-tools";
 import { createChannelDetails } from "./channel-details";
 import {
@@ -7,6 +7,7 @@ import {
   canonicalDetailsName,
   detailsSettings,
   detailsTemplate,
+  suggestedGroupHandle,
   validateDetailsTemplate,
 } from "./channel-details-protocol";
 import { PublishRejected } from "./outbox";
@@ -36,7 +37,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function harness(role = "owner", labels = false) {
+function harness(role = "owner", labels = false, mentionableGroups = false) {
   let clock = 100;
   const record = (kind: number, tags: string[][]) =>
     finalizeEvent(
@@ -78,6 +79,7 @@ function harness(role = "owner", labels = false) {
     reader: { read },
     writer: { sign, publish },
     labels,
+    mentionableGroups,
     viewer,
     relayAuthor,
     canAccess: () => active,
@@ -1323,4 +1325,144 @@ it("keeps a region label when an editor replaces the label set with empty", asyn
   );
   await h.owner.capability.save(base, { ...base, labels: [] });
   expect((await h.owner.capability.load(id)).labels).toEqual([region]);
+});
+
+describe("group mention settings", () => {
+  const group = (h: ReturnType<typeof harness>, extra: string[][]) =>
+    h.record(39000, [
+      ...h.metadata("Design Team", "", "public", "group").tags.slice(1),
+      ...extra,
+    ]);
+
+  it("reads the handle and the bare mentionable flag", async () => {
+    const h = harness("owner", false, true);
+    h.set([
+      group(h, [["handle", "design-team"], ["mentionable"]]),
+      ...h.events().slice(1),
+    ]);
+    const base = await h.owner.capability.load(id);
+    expect(base.handle).toBe("design-team");
+    expect(base.mentionable).toBe(true);
+    expect(h.owner.capability.mentionableGroups).toBe(true);
+    // A flag with a value, or an invalid handle, is not what the relay publishes.
+    h.set([
+      group(h, [
+        ["handle", "Design Team"],
+        ["mentionable", "true"],
+      ]),
+      ...h.events().slice(1),
+    ]);
+    const odd = await h.owner.capability.load(id);
+    expect(odd.handle).toBeUndefined();
+    expect(odd.mentionable).toBeUndefined();
+  });
+
+  it("sends only changed settings, after join_role and before labels, and verifies readback", async () => {
+    const h = harness("owner", false, true);
+    h.set([group(h, [["handle", "design"]]), ...h.events().slice(1)]);
+    const base = await h.owner.capability.load(id);
+    const next = { ...base, handle: "design-team", mentionable: true };
+    h.publish.mockImplementationOnce(async () => {
+      h.set([group(h, [["handle", "design-team"]]), ...h.events().slice(1)]);
+    });
+    // Readback without the flag cannot confirm turning it on.
+    await expect(h.owner.capability.save(base, next)).rejects.toThrow(
+      "may have been saved",
+    );
+    const tags = h.sign.mock.calls[0]?.[0].tags;
+    expect(tags).toEqual([
+      ["h", id],
+      ["name", "Design Team"],
+      ["about", ""],
+      ["handle", "design-team"],
+      ["mentionable", "true"],
+    ]);
+    h.set([
+      group(h, [["handle", "design-team"], ["mentionable"]]),
+      ...h.events().slice(1),
+    ]);
+    await h.owner.capability.check(id);
+    expect(h.owner.capability.snapshot(id)).toBeUndefined();
+
+    const on = await h.owner.capability.load(id);
+    const off = detailsTemplate(id, { ...on, mentionable: false }, on);
+    expect(off.tags.slice(3)).toEqual([["mentionable", "false"]]);
+    expect(
+      detailsTemplate(id, { ...on, name: "Renamed" }, on).tags.slice(3),
+    ).toEqual([]);
+    const labelled = detailsTemplate(
+      id,
+      { ...on, joinRole: "guest", handle: "x", labels: ["eng"] },
+      on,
+    );
+    expect(labelled.tags.slice(3)).toEqual([
+      ["join_role", "guest"],
+      ["handle", "x"],
+      ["t", "eng"],
+    ]);
+    expect(() => validateDetailsTemplate(labelled)).not.toThrow();
+  });
+
+  it("refuses a mention change where the relay doesn't advertise it", async () => {
+    const h = harness("owner", false, false);
+    h.set([group(h, [["handle", "design"]]), ...h.events().slice(1)]);
+    const base = await h.owner.capability.load(id);
+    expect(h.owner.capability.mentionableGroups).toBe(false);
+    await expect(
+      h.owner.capability.save(base, { ...base, mentionable: true }),
+    ).rejects.toThrow("does not support mentioning groups");
+    await expect(
+      h.owner.capability.save(base, { ...base, handle: "other" }),
+    ).rejects.toThrow("does not support mentioning groups");
+    expect(h.sign).not.toHaveBeenCalled();
+    // A rename that carries the unchanged settings still goes through.
+    h.publish.mockImplementationOnce(async () => {
+      h.set([
+        h.record(39000, [
+          ...h.metadata(draft.name, "", "public", "group").tags.slice(1),
+          ["handle", "design"],
+        ]),
+        ...h.events().slice(1),
+      ]);
+    });
+    await h.owner.capability.save(base, { ...base, name: draft.name });
+    expect(h.sign.mock.calls[0]?.[0].tags.slice(3)).toEqual([]);
+  });
+
+  it("rejects malformed mention settings at the host boundary", () => {
+    const event = detailsTemplate(id, draft, draft);
+    for (const tags of [
+      [["handle", ""]],
+      [["handle", "Design"]],
+      [["handle", "design team"]],
+      [["handle", "a".repeat(65)]],
+      [["handle"]],
+      [["mentionable"]],
+      [["mentionable", "yes"]],
+      [
+        ["mentionable", "true"],
+        ["handle", "design"],
+      ],
+      [
+        ["handle", "design"],
+        ["join_role", "member"],
+      ],
+    ])
+      expect(() =>
+        validateDetailsTemplate({ ...event, tags: [...event.tags, ...tags] }),
+      ).toThrow();
+    expect(() =>
+      detailsTemplate(id, { ...draft, handle: "Not Valid" }, draft),
+    ).toThrow("lowercase");
+  });
+
+  it.each([
+    ["Design Team", "design-team"],
+    ["  #Ops & On-call!! ", "ops-on-call"],
+    ["Équipe", "equipe"],
+    ["!!!", ""],
+    ["a".repeat(70), "a".repeat(64)],
+  ])("suggests a handle for %j", (name, handle) => {
+    expect(suggestedGroupHandle(name)).toBe(handle);
+  });
 });

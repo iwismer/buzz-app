@@ -291,6 +291,20 @@ it.each([
   },
 );
 it.each([
+  [undefined, undefined],
+  [["buzz-groups"], undefined],
+  ["buzz-mentionable-groups", undefined],
+  [["buzz-groups", "buzz-mentionable-groups"], true],
+])(
+  "exposes mentionableGroups only with an explicit buzz-mentionable-groups advertisement: %o",
+  async (supported_extensions, expected) => {
+    discovery = { supported_extensions };
+    expect((await connectNativeTransport(community)).mentionableGroups).toBe(
+      expected,
+    );
+  },
+);
+it.each([
   {},
   { supported_extensions: ["nip-cl"] },
   { supported_extensions: "nip-ar" },

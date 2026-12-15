@@ -137,6 +137,20 @@ function renamed(id: string, name: string) {
   });
 }
 
+/** A group's metadata with extra tags added. */
+function withMetadata(id: string, extra: string[][]) {
+  const metadata = events.find(
+    (event) =>
+      event.kind === 39000 && event.tags.some(([, value]) => value === id),
+  );
+  return signed(relay, {
+    kind: 39000,
+    content: "",
+    created_at: 1_700_000_200,
+    tags: [...(metadata?.tags ?? []), ...extra],
+  });
+}
+
 /** The relay keeps only the newest of each group record. */
 function current(stored: readonly RelayEvent[]) {
   const newest = new Map<string, RelayEvent>();
@@ -179,13 +193,17 @@ const writer = {
   },
 };
 
-function setup(route?: string, { groups = true } = {}) {
+function setup(
+  route?: string,
+  { groups = true, mentionableGroups = false } = {},
+) {
   const reads: Record<string, unknown>[] = [];
   const owner = createRelaySession(
     {
       viewer: avery.pubkey,
       relayAuthor: relay.pubkey,
       ...(groups ? { groups: true as const } : {}),
+      ...(mentionableGroups ? { mentionableGroups: true as const } : {}),
       media: () => undefined,
       async query(filters) {
         reads.push(...filters);
@@ -435,6 +453,91 @@ it("lets an owner rename a group, keeps its description, and checks an unconfirm
       ["about", "About Design reviews"],
     ],
   });
+});
+
+it("offers mention settings only where the relay advertises them", async () => {
+  const user = userEvent.setup();
+  setup(design);
+  await screen.findByText("Priya Raman");
+  await user.click(screen.getByRole("button", { name: "Group options" }));
+  await screen.findByRole("menuitem", { name: "Rename group" });
+  expect(screen.queryByRole("menuitem", { name: "Mentions" })).toBeNull();
+});
+
+it("lets an owner make a group mentionable with a handle, and checks an unconfirmed change", async () => {
+  const user = userEvent.setup();
+  setup(design, { mentionableGroups: true });
+  await screen.findByText("Priya Raman");
+  await user.click(screen.getByRole("button", { name: "Group options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Mentions" }));
+  const dialog = await screen.findByRole("dialog", { name: "Mentions" });
+  const handle = await within(dialog).findByRole("textbox", {
+    name: "Handle",
+  });
+  // A group without a handle starts from one made from its name.
+  expect(handle).toHaveValue("design-reviews");
+  const toggle = within(dialog).getByRole("switch", {
+    name: "Anyone can mention this group",
+  });
+  expect(toggle).not.toBeChecked();
+  await user.clear(handle);
+  await user.type(handle, "Design crit");
+  expect(within(dialog).getByText(/lowercase letters/i)).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.clear(handle);
+  await user.type(handle, "design-crit");
+  expect(
+    within(dialog).getByText("People mention it as @design-crit."),
+  ).toBeVisible();
+  await user.click(toggle);
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  // The relay took it, but the first readback doesn't show it.
+  const check = await within(dialog).findByRole("button", {
+    name: "Check change",
+  });
+  expect(published.filter(({ kind }) => kind === 9002)).toHaveLength(1);
+  expect(published.at(-1)).toMatchObject({
+    kind: 9002,
+    tags: [
+      ["h", design],
+      ["name", "Design reviews"],
+      ["about", "About Design reviews"],
+      ["handle", "design-crit"],
+      ["mentionable", "true"],
+    ],
+  });
+  later.push(
+    withMetadata(design, [["handle", "design-crit"], ["mentionable"]]),
+  );
+  await user.click(check);
+  await vi.waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Mentions" })).toBeNull(),
+  );
+  expect(published.filter(({ kind }) => kind === 9002)).toHaveLength(1);
+  // Opened again, it shows what the relay holds.
+  await user.click(screen.getByRole("button", { name: "Group options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Mentions" }));
+  const again = await screen.findByRole("dialog", { name: "Mentions" });
+  expect(
+    await within(again).findByRole("textbox", { name: "Handle" }),
+  ).toHaveValue("design-crit");
+  expect(
+    within(again).getByRole("switch", {
+      name: "Anyone can mention this group",
+    }),
+  ).toBeChecked();
+});
+
+it("doesn't offer mention settings to a member", async () => {
+  const user = userEvent.setup();
+  setup(release, { mentionableGroups: true });
+  await screen.findByText("Taylor Brooks");
+  const options = screen.queryByRole("button", { name: "Group options" });
+  if (options) {
+    await user.click(options);
+    await screen.findByRole("menuitem", { name: "Leave group" });
+  }
+  expect(screen.queryByRole("menuitem", { name: "Mentions" })).toBeNull();
 });
 
 it("shows another person's rename and removal when the group opens again", async () => {

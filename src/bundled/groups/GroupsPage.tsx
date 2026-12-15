@@ -23,6 +23,11 @@ import {
   withVerifiedNames,
 } from "../../features/profiles/useVerifiedNames";
 import type { ChannelSummary } from "../../features/relay/contracts";
+import {
+  type ChannelDetails,
+  suggestedGroupHandle,
+  validGroupHandle,
+} from "../../features/relay/channel-details-protocol";
 import { useHeaderChannel } from "../../features/relay/listed-channel";
 import { useRelayConnection } from "../../features/relay/react";
 import type { RelayData } from "../../features/relay/service";
@@ -66,6 +71,7 @@ import {
 import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
 import { SearchField } from "../../shared/design-system/ui/SearchField";
 import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
+import { SwitchPreferenceRow } from "../../shared/design-system/ui/SwitchPreferenceRow";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { abbreviatedPublicKey } from "../../shared/identity/public-key";
@@ -574,7 +580,8 @@ type Confirming =
   | { kind: "remove"; pubkey: string; name: string; role: MemberRole }
   | { kind: "leave" }
   | { kind: "last-owner" }
-  | { kind: "rename" };
+  | { kind: "rename" }
+  | { kind: "mentions" };
 
 function GroupDetail({
   session,
@@ -750,6 +757,13 @@ function GroupDetail({
                       >
                         Rename group
                       </MenuItem>
+                      {session.channelDetails.mentionableGroups && (
+                        <MenuItem
+                          onClick={() => setConfirming({ kind: "mentions" })}
+                        >
+                          Mentions
+                        </MenuItem>
+                      )}
                       <MenuSeparator />
                     </>
                   )}
@@ -1035,6 +1049,13 @@ function GroupDetail({
           onClose={() => setConfirming(undefined)}
         />
       )}
+      {confirming?.kind === "mentions" && (
+        <MentionsDialog
+          session={session}
+          id={id}
+          onClose={() => setConfirming(undefined)}
+        />
+      )}
     </section>
   );
 }
@@ -1198,6 +1219,171 @@ function RenameDialog({
           />
         </Field>
       </form>
+    </Dialog>
+  );
+}
+
+/** Sets whether anyone can mention a group, and the handle they use. */
+function MentionsDialog({
+  session,
+  id,
+  onClose,
+}: {
+  session: RelaySession;
+  id: string;
+  onClose(): void;
+}) {
+  const details = session.channelDetails;
+  const attempt = useSyncExternalStore(details.subscribe, () =>
+    details.snapshot(id),
+  );
+  const unconfirmed = attempt?.status === "unconfirmed";
+  const [base, setBase] = useState<ChannelDetails>();
+  const [handle, setHandle] = useState("");
+  const [mentionable, setMentionable] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    details.load(id, controller.signal).then(
+      (loaded) => {
+        // An unchecked change seeds the form, so checking shows what was sent.
+        const draft = details.snapshot(id)?.draft;
+        setBase(loaded);
+        setHandle(
+          draft?.handle ?? loaded.handle ?? suggestedGroupHandle(loaded.name),
+        );
+        setMentionable(draft?.mentionable ?? !!loaded.mentionable);
+      },
+      (reason) => {
+        if (!controller.signal.aborted)
+          setLoadError(message(reason, "The group's settings couldn't load."));
+      },
+    );
+    return () => controller.abort();
+  }, [details, id]);
+  const next = handle.trim();
+  const handleError =
+    next && !validGroupHandle(next)
+      ? "Use up to 64 lowercase letters, numbers or hyphens."
+      : "";
+  const check = async () => {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      await details.check(id);
+      onClose();
+    } catch (reason) {
+      setError(message(reason, "The change couldn't be checked."));
+      setPending(false);
+    }
+  };
+  const save = async () => {
+    if (unconfirmed) return check();
+    if (pending || !base || !next || handleError) return;
+    if (next === base.handle && mentionable === !!base.mentionable)
+      return onClose();
+    setPending(true);
+    setError("");
+    try {
+      const current = await details.load(id);
+      await details.save(current, {
+        name: current.name,
+        description: current.description,
+        visibility: current.visibility,
+        ...(current.joinRole ? { joinRole: current.joinRole } : {}),
+        ...(current.ttlSeconds !== undefined
+          ? { ttlSeconds: current.ttlSeconds }
+          : {}),
+        handle: next,
+        mentionable,
+      });
+      onClose();
+    } catch (reason) {
+      setError(message(reason, "The group's mentions couldn't be saved."));
+      setPending(false);
+    }
+  };
+  return (
+    <Dialog
+      open
+      size="compact"
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      preventClose={pending}
+      title="Mentions"
+      description="When anyone can mention this group, @ its handle in a message to notify everyone in it."
+      actions={
+        <>
+          <Button disabled={pending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="prominent"
+            loading={pending}
+            disabled={!unconfirmed && (!base || !next || !!handleError)}
+            onClick={() => void save()}
+          >
+            {unconfirmed ? "Check change" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      {loadError ? (
+        <p role="alert" className="text-body-sm">
+          {loadError}
+        </p>
+      ) : !base ? (
+        <LoadingRegion
+          statusVisibility="screen-reader"
+          pending
+          label="Loading settings…"
+        >
+          {null}
+        </LoadingRegion>
+      ) : (
+        <form
+          className={styles.stack}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          {unconfirmed && (
+            <p role="status" className="text-body-sm text-subtle">
+              The change may have been saved. Check it before trying again.
+              Checking never sends it again.
+            </p>
+          )}
+          <SettingsGroup>
+            <SwitchPreferenceRow
+              label="Anyone can mention this group"
+              checked={mentionable}
+              disabled={pending || unconfirmed}
+              onCheckedChange={setMentionable}
+            />
+          </SettingsGroup>
+          <Field
+            label="Handle"
+            description={
+              next && !handleError
+                ? `People mention it as @${next}.`
+                : "Lowercase letters, numbers and hyphens."
+            }
+            error={handleError || error || undefined}
+          >
+            <Input
+              value={handle}
+              maxLength={64}
+              disabled={pending || unconfirmed}
+              onChange={(event) => setHandle(event.target.value)}
+            />
+          </Field>
+        </form>
+      )}
     </Dialog>
   );
 }

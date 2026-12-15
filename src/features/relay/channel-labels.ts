@@ -21,6 +21,12 @@ export function channelIdentityUnsupported(): Error {
   );
 }
 
+export function mentionableGroupsUnsupported(): Error {
+  return new Error(
+    "This community's relay does not support mentioning groups yet.",
+  );
+}
+
 export function groupsUnsupported(): Error {
   return new Error("This community's relay does not support groups yet.");
 }

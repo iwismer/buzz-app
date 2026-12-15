@@ -23,6 +23,10 @@ export type ChannelDetailsDraft = Readonly<{
   ttlSeconds?: number | undefined;
   /** NIP-CL labels. Absent leaves the relay's set unchanged; empty clears it. */
   labels?: readonly string[] | undefined;
+  /** A group's mention handle. Absent leaves the relay's unchanged. */
+  handle?: string | undefined;
+  /** Whether anyone may mention the group. Absent leaves it unchanged. */
+  mentionable?: boolean | undefined;
 }>;
 export type ChannelDetails = ChannelDetailsDraft &
   Readonly<{
@@ -62,6 +66,37 @@ export function summaryAccess(
       channel.viewerRole,
     ),
   };
+}
+
+/** A group handle: lowercase letters, digits and hyphens, 1–64. */
+const GROUP_HANDLE = /^[a-z0-9-]{1,64}$/;
+
+export function validGroupHandle(handle: string): boolean {
+  return GROUP_HANDLE.test(handle);
+}
+
+/** A handle the relay would accept, made from a group name: lowercase, with
+ * every run of other characters turned into one hyphen. */
+export function suggestedGroupHandle(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+}
+
+/** The handle a group's metadata publishes, if it is a valid one. */
+export function groupHandle(event: RelayEvent): string | undefined {
+  const handle = exactLifecycleTag(event, "handle");
+  return handle !== undefined && validGroupHandle(handle) ? handle : undefined;
+}
+
+/** A bare `["mentionable"]` flag marks a mentionable group. */
+export function groupMentionable(event: RelayEvent): boolean {
+  return event.tags.some((tag) => tag.length === 1 && tag[0] === "mentionable");
 }
 
 /** Missing or contradictory flags are unknown, never implicitly public. */
@@ -121,6 +156,15 @@ export function detailsDraftErrors(draft: ChannelDetailsDraft) {
       draft.joinRole !== "guest"
         ? "New participant role could not be verified."
         : undefined,
+    handle:
+      draft?.handle !== undefined &&
+      (typeof draft.handle !== "string" || !validGroupHandle(draft.handle))
+        ? "Use 1–64 lowercase letters, numbers or hyphens."
+        : undefined,
+    mentionable:
+      draft?.mentionable !== undefined && typeof draft.mentionable !== "boolean"
+        ? "Group mentions could not be verified."
+        : undefined,
   };
 }
 
@@ -152,7 +196,9 @@ export function validateDetailsDraft(draft: ChannelDetailsDraft): void {
     errors.visibility ??
     errors.lifetime ??
     errors.labels ??
-    errors.joinRole;
+    errors.joinRole ??
+    errors.handle ??
+    errors.mentionable;
   if (error) throw new Error(error);
 }
 
@@ -177,6 +223,8 @@ export function detailsSettings(
   const description = exactLifecycleTag(metadata, "about") ?? "";
   const ttl = exactLifecycleTag(metadata, "ttl");
   const ttlSeconds = parseDetailsTtl(ttl);
+  const handle = groupHandle(metadata);
+  const mentionable = groupMentionable(metadata);
   if (!name || !visibility)
     throw new Error("Current channel details could not be verified.");
   const details: ChannelDetails = Object.freeze({
@@ -188,6 +236,8 @@ export function detailsSettings(
     ...(joinRole ? { joinRole } : {}),
     ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
     labels: channelIdentity(metadata).labels,
+    ...(handle !== undefined ? { handle } : {}),
+    ...(mentionable ? { mentionable } : {}),
     canEdit: editable(
       authority.channelType,
       exactLifecycleTag(metadata, "archived") === "true",
@@ -226,6 +276,14 @@ export function detailsTemplate(
         : []),
       ...(draft.joinRole !== undefined && draft.joinRole !== base.joinRole
         ? [["join_role", draft.joinRole]]
+        : []),
+      // Group mention settings, sent only when they change.
+      ...(draft.handle !== undefined && draft.handle !== base.handle
+        ? [["handle", draft.handle]]
+        : []),
+      ...(draft.mentionable !== undefined &&
+      draft.mentionable !== !!base.mentionable
+        ? [["mentionable", draft.mentionable ? "true" : "false"]]
         : []),
       // NIP-CL: `t` tags replace the set; one empty `t` clears it; none keeps it.
       ...(draft.labels !== undefined &&
@@ -282,6 +340,20 @@ function parseDetailsTtl(value: string | undefined): number | undefined {
   return Number(value);
 }
 
+/** Each optional details tag, in the order a command carries them. */
+const OPTIONAL_DETAILS_KEYS = [
+  "visibility",
+  "ttl",
+  "join_role",
+  "handle",
+  "mentionable",
+] as const;
+/** Every ordered subset of the optional tags. */
+const optionalDetailsKeys: readonly (readonly string[])[] = Array.from(
+  { length: 1 << OPTIONAL_DETAILS_KEYS.length },
+  (_, mask) => OPTIONAL_DETAILS_KEYS.filter((_, bit) => mask & (1 << bit)),
+);
+
 /** Separate from lifecycle and outbox admission. Admits only explicit open/private visibility. */
 export function validateDetailsTemplate(event: EventTemplate): void {
   if (
@@ -300,16 +372,7 @@ export function validateDetailsTemplate(event: EventTemplate): void {
     !["h", "name", "about"].every(
       (key, index) => event.tags[index]?.[0] === key,
     ) ||
-    ![
-      [],
-      ["visibility"],
-      ["ttl"],
-      ["visibility", "ttl"],
-      ["join_role"],
-      ["visibility", "join_role"],
-      ["ttl", "join_role"],
-      ["visibility", "ttl", "join_role"],
-    ].some(
+    !optionalDetailsKeys.some(
       (keys) =>
         keys.every((key, index) => event.tags[index + 3]?.[0] === key) &&
         event.tags.slice(keys.length + 3).every(([key]) => key === "t"),
@@ -323,6 +386,15 @@ export function validateDetailsTemplate(event: EventTemplate): void {
   const ttl = event.tags.find(([key]) => key === "ttl")?.[1];
   const joinRole = event.tags.find(([key]) => key === "join_role")?.[1];
   if (joinRole !== undefined && joinRole !== "member" && joinRole !== "guest")
+    throw new Error("Invalid channel details command.");
+  const handle = event.tags.find(([key]) => key === "handle")?.[1];
+  const mentionable = event.tags.find(([key]) => key === "mentionable")?.[1];
+  if (
+    (handle !== undefined && !validGroupHandle(handle)) ||
+    (mentionable !== undefined &&
+      mentionable !== "true" &&
+      mentionable !== "false")
+  )
     throw new Error("Invalid channel details command.");
   lifecycleChannelId(event.tags[0]?.[1] ?? "");
   validateDetailsDraft({
