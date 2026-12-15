@@ -27,6 +27,8 @@ import type { RelaySession } from "../relay/session";
 import { ShimmerText } from "../../shared/design-system/ui/ShimmerText";
 import { TypingDots } from "../../shared/design-system/ui/TypingDots";
 import type { ActivityPresentation } from "./activity-presentation";
+import { effectiveMessageAuthor } from "./activity-groups";
+import { withoutRelayNotice } from "../relay/relayed-from";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import { avatarMedia } from "../../shared/avatar-source";
 import { messagePreviewText } from "../conversation/message-preview-text";
@@ -96,13 +98,14 @@ export const ActivityGroupPreview = memo(function ActivityGroupPreview({
     group.liveParticipants,
     group.requestId,
   );
+  const rowAuthor = effectiveMessageAuthor(row);
   useActivityTypingReplacement(
     session
       ? {
           session,
           channelId: row.channelId,
           threadRootId: row.threadRootId,
-          pubkey: row.authorId,
+          pubkey: rowAuthor,
           requestId: group.requestId,
         }
       : undefined,
@@ -119,7 +122,7 @@ export const ActivityGroupPreview = memo(function ActivityGroupPreview({
           session,
           channelId: row.channelId,
           threadRootId: row.threadRootId,
-          pubkey: row.authorId,
+          pubkey: rowAuthor,
           requestId: group.requestId,
           presence: true,
         }
@@ -146,15 +149,18 @@ export const ActivityGroupPreview = memo(function ActivityGroupPreview({
     previousTime = time;
     return repeats;
   };
-  const primary = history[0]?.authorId ?? row.authorId;
+  const primary = effectiveMessageAuthor(history[0] ?? row);
   const profile = profiles.get(primary);
   const named = (id: string) =>
     resolveName(id, profiles.get(id)?.name ?? id.slice(0, 10));
   const name = named(primary);
   const previewRow = group.workingUpdate ?? row;
-  const speaker = named(previewRow.authorId);
+  const speaker = named(effectiveMessageAuthor(previewRow));
+  const previewContent = previewRow.relayedFrom?.verified
+    ? withoutRelayNotice(previewRow.content, previewRow.relayedFrom.notice)
+    : previewRow.content;
   const text = Array.from(
-    messagePreviewText(previewRow.content).replace(/\s+/g, " "),
+    messagePreviewText(previewContent).replace(/\s+/g, " "),
   );
   const preview =
     text.length > 280 ? `${text.slice(0, 279).join("")}…` : text.join("");
@@ -213,7 +219,7 @@ export const ActivityGroupPreview = memo(function ActivityGroupPreview({
             <RemoteWorkIcon
               session={session}
               viewer={session?.viewer}
-              pubkey={row.authorId}
+              pubkey={effectiveMessageAuthor(row)}
               active={working || live}
             />
             {working && <TypingDots size="message" />}

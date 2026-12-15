@@ -62,8 +62,14 @@ import {
 } from "../relay/testing";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { ConversationPresentation } from "../conversation/ConversationPresentation";
+import {
+  ActivityIndicatorPresentation,
+  usePresentedRequests,
+  useReplacedTypers,
+} from "../conversation/typing-presentation";
 import { createMediaSeek } from "./collapsed-media";
 import { MessageRow } from "./MessageRow";
+import { TypingIndicator } from "./TypingIndicator";
 import { AgentResponsePreview } from "./AgentResponsePreview";
 import { OpenPinnedMessagesContext } from "./use-pins";
 import { ReportMessageProvider } from "./ReportMessageDialog";
@@ -8195,6 +8201,167 @@ it("reads a relayed line's date when Message timestamps hides its clock", () => 
     setClockPreference({ messageTimestamps: "show" });
   }
 });
+
+it("preserves verified agent identity in quiet activity for notice-free relays and supports openRequest on RelayedMessageRow", async () => {
+  const subscribe = () => () => {};
+  const profiles = new Map<string, Profile>([
+    ["nova", { name: "Nova", isAgent: true }],
+    ["owner", { name: "Avery" }],
+  ]);
+  const list = { status: "ready", channels: [] };
+  const session = {
+    viewer: "owner",
+    channels: { list: () => list, subscribeList: subscribe },
+    messages: {},
+    profiles: { snapshot: () => profiles, subscribe },
+  } as unknown as RelaySession;
+  const baseRow: ChannelMessage = {
+    ...row,
+    authorId: "owner",
+    replyCount: 0,
+    content: "Relayed for Nova\n\nDetailed report body",
+    relayedFrom: {
+      agent: "nova",
+      verified: true,
+      notice: "Relayed for Nova",
+    },
+  };
+  // Notice-free verified relay with audience="agents": stays in quiet activity
+  // attributed to Nova (never Avery) without RelayedMessageRow attribution footer.
+  const quietRelayRow: ChannelMessage = {
+    ...row,
+    authorId: "owner",
+    audience: "agents",
+    replyCount: 0,
+    content: "Quiet progress update",
+    relayedFrom: {
+      agent: "nova",
+      verified: true,
+    },
+  };
+  const view = renderDom(
+    <MessageRow
+      row={quietRelayRow}
+      profile={{ name: "Avery" }}
+      session={session}
+      viewer="owner"
+      media={() => undefined}
+      onOpenLink={() => false}
+      day={false}
+      retry={undefined}
+    />,
+  );
+  try {
+    const quietTrigger = screen.getByRole("button", {
+      name: "Nova: Quiet progress update",
+    });
+    expect(quietTrigger).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Avery:/ })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(quietTrigger);
+    expect(quietTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByText(/Sent as you/)).toBeNull();
+
+    // Controlled openRequest opens RelayedMessageRow inline and still permits manual collapse.
+    const token1 = { id: 1 };
+    view.rerender(
+      <MessageRow
+        row={baseRow}
+        profile={{ name: "Avery" }}
+        session={session}
+        viewer="owner"
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+        openRequest={token1}
+      />,
+    );
+    const trigger = screen.getByRole("button", {
+      name: /^Nova: Detailed report body/,
+    });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Detailed report body")).toBeVisible();
+    expect(screen.getByText(/Sent as you/)).toBeVisible();
+
+    // User can manually collapse it; remounting with the same token keeps it collapsed.
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    view.unmount();
+    const remounted = renderDom(
+      <MessageRow
+        row={baseRow}
+        profile={{ name: "Avery" }}
+        session={session}
+        viewer="owner"
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+        openRequest={token1}
+      />,
+    );
+    const remountedTrigger = screen.getByRole("button", {
+      name: /^Nova: Detailed report body/,
+    });
+    expect(remountedTrigger).toHaveAttribute("aria-expanded", "false");
+
+    // A new openRequest token opens it inline again.
+    remounted.rerender(
+      <MessageRow
+        row={baseRow}
+        profile={{ name: "Avery" }}
+        session={session}
+        viewer="owner"
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+        openRequest={{ id: 2 }}
+      />,
+    );
+    expect(remountedTrigger).toHaveAttribute("aria-expanded", "true");
+
+    // A quiet verified-relay thread title (audience="agents" + threadTitle)
+    // attributes the title row to the verified agent with its notice stripped.
+    remounted.rerender(
+      <MessageRow
+        row={{
+          ...row,
+          authorId: "owner",
+          audience: "agents",
+          threadTitle: true,
+          threadTitleFromEdit: true,
+          replyCount: 0,
+          content: "Relayed for Nova\n\nQuiet title update",
+          relayedFrom: {
+            agent: "nova",
+            verified: true,
+            notice: "Relayed for Nova",
+          },
+        }}
+        profile={{ name: "Avery" }}
+        session={session}
+        viewer="owner"
+        media={() => undefined}
+        onOpenLink={() => false}
+        onOpenThread={() => {}}
+        day={false}
+        retry={undefined}
+      />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: /^Thread by Nova: Quiet title update/,
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^Thread by Avery:/ }),
+    ).toBeNull();
+  } finally {
+    cleanup();
+  }
+});
 it("keeps a media disclosure focused and restores its state when the row returns", async () => {
   const props = {
     row: {
@@ -8662,5 +8829,134 @@ it("keeps focus on a selected message row when its menu closes with Escape", asy
     await waitFor(() => expect(document.activeElement).toBe(selected));
   } finally {
     cleanup();
+  }
+});
+
+it("tracks live typing for the relayed agent, not the human signer, on an expanded audience=agents relay", () => {
+  const owner = "1".repeat(64);
+  const nova = "2".repeat(64);
+  const threadRootId = "3".repeat(64);
+  const relayRow: ChannelMessage = {
+    ...row,
+    id: "4".repeat(64),
+    authorId: owner,
+    threadRootId,
+    replyParentId: threadRootId,
+    audience: "agents",
+    content: "Relayed for Nova\n\nChecking logs now.",
+    relayedFrom: {
+      agent: nova,
+      verified: true,
+      notice: "Relayed for Nova",
+    },
+  };
+  let typingEntries: TypingEntry[] = [];
+  const typingListeners = new Set<() => void>();
+  const subscribeNoop = () => () => {};
+  const profiles = new Map<string, Profile>([
+    [owner, { name: "Owner" }],
+    [nova, { name: "Nova", isAgent: true }],
+  ]);
+  const emptyChoices = { identities: [], status: "ready" };
+  const session = {
+    viewer: "9".repeat(64),
+    channels: { list: () => listed, subscribeList: subscribeNoop },
+    messages: {},
+    media: () => undefined,
+    profiles: { snapshot: () => profiles, subscribe: subscribeNoop },
+    agentChoices: {
+      snapshot: () => emptyChoices,
+      subscribe: subscribeNoop,
+    },
+    typing: {
+      snapshot: () => typingEntries,
+      subscribe: (listener: () => void) => {
+        typingListeners.add(listener);
+        return () => {
+          typingListeners.delete(listener);
+        };
+      },
+    },
+    agentActivity: {
+      snapshot: () => ({ turns: [], local: [], typing: [] }),
+      subscribe: subscribeNoop,
+    },
+  } as unknown as RelaySession;
+  const emitTyping = (next: TypingEntry[]) => {
+    act(() => {
+      typingEntries = next;
+      for (const listener of typingListeners) listener();
+    });
+  };
+  let replaced = new Set<string>();
+  let presented = new Set<string>();
+  function ActivityState() {
+    replaced = new Set(
+      useReplacedTypers(session, relayRow.channelId, threadRootId),
+    );
+    presented = new Set(
+      usePresentedRequests(session, relayRow.channelId, threadRootId),
+    );
+    return null;
+  }
+  const view = renderDom(
+    <ActivityIndicatorPresentation>
+      <MessageRow
+        row={relayRow}
+        profile={profiles.get(owner)}
+        participantProfiles={profiles}
+        agentPubkeys={new Set([nova])}
+        session={session}
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        layout="thread"
+        retry={undefined}
+        recordedActivity={{
+          requestId: threadRootId,
+          active: false,
+          ownsLive: true,
+          container: "history",
+        }}
+      />
+      <TypingIndicator
+        inFlow
+        session={session}
+        channelId={relayRow.channelId}
+        threadRootId={threadRootId}
+      />
+      <ActivityState />
+    </ActivityIndicatorPresentation>,
+  );
+  try {
+    expect(
+      screen.getByRole("button", { name: "Nova: Checking logs now." }),
+    ).toBeVisible();
+    const activityStatus = () =>
+      screen.getByRole("status", { name: "Conversation activity" });
+
+    // 1. Human signer typing pulse is ignored by the expanded agent row and stays in the typing indicator.
+    emitTyping([
+      { channelId: relayRow.channelId, threadRootId, pubkey: owner },
+    ]);
+    expect(activityStatus()).toHaveTextContent("Owner is typing");
+    expect([...replaced]).toEqual([]);
+    expect([...presented]).toEqual([]);
+
+    // 2. Relayed agent typing pulse activates the expanded agent row for the relayed agent.
+    emitTyping([{ channelId: relayRow.channelId, threadRootId, pubkey: nova }]);
+    expect([...replaced]).toEqual([nova]);
+    expect([...presented]).toEqual([`${nova}\n${threadRootId}`]);
+
+    // 3. When both pulse together, the human signer stays in the typing indicator while only the agent is claimed.
+    emitTyping([
+      { channelId: relayRow.channelId, threadRootId, pubkey: owner },
+      { channelId: relayRow.channelId, threadRootId, pubkey: nova },
+    ]);
+    expect(activityStatus()).toHaveTextContent("Owner is typing");
+    expect([...replaced]).toEqual([nova]);
+    expect([...presented]).toEqual([`${nova}\n${threadRootId}`]);
+  } finally {
+    view.unmount();
   }
 });

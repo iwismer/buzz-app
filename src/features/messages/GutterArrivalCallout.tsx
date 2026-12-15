@@ -20,6 +20,7 @@ import {
 } from "../conversation/GutterMark";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import type { RelaySession } from "../relay/session";
+import { effectiveMessageAuthor, isVerifiedRelay } from "./activity-groups";
 import {
   ARRIVAL_VISIBLE_BURST_ITEMS,
   arrivalThumbnailUrl,
@@ -238,46 +239,18 @@ export function GutterArrivalCallout({
   onDismissRef.current = onDismiss;
   const interactiveRef = useRef(interactive);
   interactiveRef.current = interactive;
+  const anchorRefLatest = useRef(anchorRef);
+  anchorRefLatest.current = anchorRef;
 
-  // When an interactive callout is superseded into settling or unmounted while
-  // one of its items owns keyboard focus, transfer focus synchronously to its
-  // persistent gutter mark. Checking in the `!interactive` layout effect body
-  // runs after React's mutation-phase selection restoration when the settling
-  // popover stays mounted, while cleanup handles direct unmount.
-  useLayoutEffect(() => {
-    const restoreToMark = (
-      fallbackCard?: HTMLDivElement | null,
-      fallbackAnchor?: HTMLButtonElement | null,
-    ) => {
-      const currentCard = cardRef.current ?? fallbackCard;
-      const currentAnchor = anchorRef.current ?? fallbackAnchor;
-      if (
-        currentCard &&
-        typeof document !== "undefined" &&
-        currentCard.contains(document.activeElement) &&
-        currentAnchor?.isConnected &&
-        isGutterPaneVisible(currentAnchor)
-      ) {
-        currentAnchor.focus({ preventScroll: true });
-      }
-    };
-    if (!interactive) {
-      restoreToMark();
-      return;
-    }
-    const card = cardRef.current;
-    const anchor = anchorRef.current;
-    return () => {
-      restoreToMark(card, anchor);
-    };
-  }, [interactive, anchorRef]);
-
+  const hasRows = rows.length > 0;
   // Promote to the top layer and dismiss/hide when the owning pane is concealed
   // (e.g. inactive tab under inert/aria-hidden) or covered by an active overlay.
-  // Keep this effect independent of callback identity and interactive state so
-  // timeline rerenders (phase changes, pause toggles, burst appends) never call
-  // hidePopover() on an open popover and steal keyboard focus out of the card.
+  // Keep this effect independent of callback identity, interactive state, and
+  // anchorRef swaps (such as a mixed run merging or splitting seams) so
+  // timeline rerenders never call hidePopover() on an open popover and steal
+  // focus from the card.
   useLayoutEffect(() => {
+    if (!hasRows) return;
     const positioner = positionerRef.current;
     if (!positioner) return;
     const resize =
@@ -285,7 +258,7 @@ export function GutterArrivalCallout({
         ? new ResizeObserver(() => positionRef.current())
         : undefined;
     const update = () => {
-      const anchor = anchorRef.current;
+      const anchor = anchorRefLatest.current.current;
       const sheets: Element[] = [];
       if (
         anchor &&
@@ -332,7 +305,7 @@ export function GutterArrivalCallout({
         /* Already closed or detached. */
       }
     };
-  }, [anchorRef]);
+  }, [hasRows]);
 
   // Track anchor, card size, Virtua item displacement, scroller scroll, and resize.
   useLayoutEffect(() => {
@@ -485,7 +458,7 @@ export function GutterArrivalCallout({
         return;
       const positioner = positionerRef.current;
       const card = cardRef.current;
-      const anchor = anchorRef.current;
+      const anchor = anchorRefLatest.current.current;
       if (!card || !positioner || positioner.hasAttribute("data-anchor-hidden"))
         return;
       const activeEl = document.activeElement;
@@ -500,7 +473,7 @@ export function GutterArrivalCallout({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [interactive, anchorRef]);
+  }, [interactive]);
 
   const visible = rows.slice(-ARRIVAL_VISIBLE_BURST_ITEMS);
   const visibleIdsKey = visible.map((row) => row.id).join("\0");
@@ -535,6 +508,43 @@ export function GutterArrivalCallout({
     onPauseChange("card-focus", stillFocused, version);
   }, [interactive, visibleIdsKey, onPauseChange, version]);
 
+  // When an interactive callout is superseded into settling or unmounted while
+  // one of its items owns keyboard focus, transfer focus synchronously to its
+  // persistent gutter mark. Checking in the `!interactive` layout effect body
+  // runs after React's mutation-phase selection restoration when the settling
+  // popover stays mounted, while cleanup handles direct unmount.
+  useLayoutEffect(() => {
+    const restoreToMark = (
+      fallbackCard?: HTMLDivElement | null,
+      fallbackAnchor?: HTMLButtonElement | null,
+    ) => {
+      const currentCard = cardRef.current ?? fallbackCard;
+      const currentAnchor = anchorRefLatest.current.current ?? fallbackAnchor;
+      const ownedFocus =
+        typeof document !== "undefined" &&
+        ((!!currentCard && currentCard.contains(document.activeElement)) ||
+          (!!focusedItemIdRef.current &&
+            (!document.activeElement ||
+              document.activeElement === document.body)));
+      if (
+        ownedFocus &&
+        currentAnchor?.isConnected &&
+        isGutterPaneVisible(currentAnchor)
+      ) {
+        focusedItemIdRef.current = null;
+        currentAnchor.focus({ preventScroll: true });
+      }
+    };
+    if (!interactive || !hasRows) {
+      restoreToMark();
+      return;
+    }
+    const card = cardRef.current;
+    const anchor = anchorRefLatest.current.current;
+    return () => {
+      restoreToMark(card, anchor);
+    };
+  }, [interactive, hasRows]);
   // Clear card hover/focus pause flags scoped to this version if this callout
   // unmounts or transitions out of interactive state while hovered/focused.
   useEffect(
@@ -551,11 +561,13 @@ export function GutterArrivalCallout({
   if (!rows.length || typeof document === "undefined") return null;
 
   const hiddenCount = Math.max(0, rows.length - visible.length);
-  const name = (row: ChannelMessage) =>
-    resolveName(
-      row.authorId,
-      profiles.get(row.authorId)?.name ?? row.authorId.slice(0, 10),
+  const name = (row: ChannelMessage) => {
+    const authorId = effectiveMessageAuthor(row);
+    return resolveName(
+      authorId,
+      profiles.get(authorId)?.name ?? authorId.slice(0, 10),
     );
+  };
   const firstVisible = visible[0];
   const groupLabel =
     rows.length === 1 && firstVisible
@@ -671,13 +683,16 @@ export function GutterArrivalCallout({
         )}
         {visible.map((row) => {
           const mark = matchingGutterMark(contributions, row);
+          const relayed = isVerifiedRelay(row);
+          const authorId = effectiveMessageAuthor(row);
           const authorName = name(row);
           const info = describeArrivalPreview(row);
           const kindLabel = mark?.title ?? "Thread";
           const thumbUrl = arrivalThumbnailUrl(row, session.media);
           const isAgent =
-            agentPubkeys.has(row.authorId) ||
-            !!profiles.get(row.authorId)?.isAgent;
+            !!row.relayedFrom?.verified ||
+            agentPubkeys.has(authorId) ||
+            !!profiles.get(authorId)?.isAgent;
           const hasSecondLineMeta =
             !info.full && (!!info.excerpt || row.attachments.length > 0);
           return (
@@ -689,11 +704,15 @@ export function GutterArrivalCallout({
               data-arrival-mode={info.full ? "full" : "bounded"}
               tabIndex={-1}
               className={styles.arrivalItem}
-              aria-label={`${mark?.open ? mark.title : "Open thread"}: ${info.title} by ${authorName}`}
+              aria-label={
+                relayed
+                  ? `${mark?.open ? mark.title : "Show message"}: ${authorName}: ${info.title}`
+                  : `${mark?.open ? mark.title : "Open thread"}: ${info.title} by ${authorName}`
+              }
               onClick={() => {
                 if (!interactive) return;
                 // Thread navigation remembers the opener for return focus.
-                anchorRef.current?.focus({ preventScroll: true });
+                if (!relayed) anchorRef.current?.focus({ preventScroll: true });
                 onDismiss();
                 onOpenRow(row);
               }}
@@ -704,18 +723,20 @@ export function GutterArrivalCallout({
                   fallback={authorName}
                   size="tiny"
                   src={avatarMedia(
-                    profiles.get(row.authorId)?.picture,
+                    profiles.get(authorId)?.picture,
                     session.media,
                   )}
                   shape={isAgent ? "squircle" : "circle"}
                 />
                 <span className={styles.arrivalAuthor}>{authorName}</span>
-                <span className={styles.arrivalKind}>
-                  <span className={styles.arrivalKindIcon} aria-hidden="true">
-                    <GutterMarkBadge mark={mark} />
+                {(!relayed || mark) && (
+                  <span className={styles.arrivalKind}>
+                    <span className={styles.arrivalKindIcon} aria-hidden="true">
+                      <GutterMarkBadge mark={mark} />
+                    </span>
+                    <span>{kindLabel}</span>
                   </span>
-                  <span>{kindLabel}</span>
-                </span>
+                )}
                 {hasSecondLineMeta && (
                   <span className={styles.arrivalTitleClamp}>{info.title}</span>
                 )}

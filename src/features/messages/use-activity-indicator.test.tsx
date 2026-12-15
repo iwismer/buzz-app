@@ -240,3 +240,56 @@ it.each(["hide", "suspend", "unmount"] as const)(
     }
   },
 );
+
+it("uses the relayed agent rather than the human signer for verified relayed rows", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(epoch * 1000);
+  const owner = keypair();
+  const typing = createTyping(
+    viewer.pubkey,
+    () => true,
+    (listener) => listener(),
+  );
+  const session = { typing: typing.capability } as unknown as RelaySession;
+  const relayedRow: ChannelMessage = {
+    ...row("relayed-reply", thread),
+    authorId: owner.pubkey,
+    audience: "agents",
+    relayedFrom: { agent: agent.pubkey, verified: true },
+  };
+  const ownerPulse = signed(owner, {
+    kind: 20002,
+    content: "",
+    tags: [
+      ["h", "here"],
+      ["e", thread, "", "reply"],
+    ],
+    created_at: epoch,
+  });
+  function Indicator() {
+    const live = useActivityIndicator(session, relayedRow, true);
+    return live ? <span>Relayed agent live</span> : null;
+  }
+  function Replaced() {
+    const agents = useReplacedTypers(session, "here", thread);
+    return <span>replaced: {[...agents].join(",")}</span>;
+  }
+  try {
+    render(
+      <ActivityIndicatorPresentation>
+        <Indicator />
+        <Replaced />
+      </ActivityIndicatorPresentation>,
+    );
+
+    act(() => typing.accept([ownerPulse], true));
+    expect(screen.queryByText("Relayed agent live")).toBeNull();
+    expect(screen.getByText("replaced:")).toBeVisible();
+
+    act(() => typing.accept([pulse("here", thread)], true));
+    expect(screen.getByText("Relayed agent live")).toBeVisible();
+    expect(screen.getByText(`replaced: ${agent.pubkey}`)).toBeVisible();
+  } finally {
+    typing.dispose();
+  }
+});

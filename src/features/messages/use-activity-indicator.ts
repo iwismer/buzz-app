@@ -15,6 +15,7 @@ import { useChannelActivitySubscription } from "../agents/use-channel-agent-acti
 import { currentActivity, workingRequests } from "../agents/current-activity";
 import { localWorkMatchesThread } from "../agents/local-activity";
 import { useActivityTypingReplacement } from "../conversation/typing-presentation";
+import { effectiveMessageAuthor } from "./activity-groups";
 
 /** A current, rendered activity row owns the live signal for its exact scope. */
 export function useActivityIndicator(
@@ -74,7 +75,7 @@ export function useActivityIndicator(
           session,
           channelId: row.channelId,
           threadRootId: row.threadRootId,
-          pubkey: row.authorId,
+          pubkey: effectiveMessageAuthor(row),
         }
       : undefined,
     live,
@@ -137,7 +138,7 @@ function liveSignal(
   scope: SignalScope,
 ): LiveSignal {
   const { row, participants } = scope;
-  const represented = new Set(participants ?? [row.authorId]);
+  const represented = new Set(participants ?? [effectiveMessageAuthor(row)]);
   const detail = currentActivity(
     activity,
     typing,
@@ -216,11 +217,12 @@ function rowRequests(
   row: ChannelMessage,
   requestId: string,
 ) {
+  const author = effectiveMessageAuthor(row);
   const proven =
     row.request === requestId ||
     (activity?.local ?? []).some(
       (work) =>
-        work.agent === row.authorId &&
+        work.agent === author &&
         work.channelId === row.channelId &&
         work.messageId === requestId &&
         !!work.publishedMessageIds?.includes(row.id),
