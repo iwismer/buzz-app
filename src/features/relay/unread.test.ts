@@ -1940,6 +1940,31 @@ it("counts a g tag naming a group the viewer is in as a mention, and no other gr
   ).toEqual([mine.id]);
 });
 
+it("counts a g mention indexed before the viewer's group roster once it arrives", () => {
+  const h = setup({}, true, undefined, false, {
+    groups: true,
+    mentionableGroups: true,
+  });
+  h.grant("room");
+  const early = message(h.alice, "room", "@team look", 20, [["g", "team"]]);
+  h.emit([early]);
+  const mentions = () =>
+    h.session.unread
+      .activity("room")
+      .mentions?.map(({ messageId }) => messageId) ?? [];
+  expect(mentions()).toEqual([]);
+  // A group is never a listed channel, so only its roster changes here.
+  h.emit([
+    roster(h.relay, "team", [h.viewer.pubkey], 11),
+    metadata(h.relay, "team", "Team", 11, [
+      ["t", "group"],
+      ["handle", "team"],
+      ["mentionable"],
+    ]),
+  ]);
+  expect(mentions()).toEqual([early.id]);
+});
+
 it("counts no g tag as a mention where the relay doesn't advertise group mentions", () => {
   const h = setup();
   h.grant("room");

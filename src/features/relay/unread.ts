@@ -2670,8 +2670,17 @@ export function createUnread({
   let cachedChannels = cachedIds(initialList);
   let channelTypes = types(initialList);
   let accessKey = [...channelTypes.keys()].sort().join(",");
+  // Group rosters often arrive after the messages that mention the groups,
+  // and the viewer joins and leaves groups: a `g` tag's mention follows the
+  // groups the viewer is in now, so a change classifies every message again.
+  const groupsKey = () => [...(channels.viewerGroups?.() ?? [])].sort().join();
+  let viewerGroupsKey = groupsKey();
   const onChannels = () => {
     const list = channels.list();
+    const nextGroups = groupsKey();
+    const regrouped = nextGroups !== viewerGroupsKey;
+    viewerGroupsKey = nextGroups;
+    if (regrouped) indexed = false;
     const nextTypes = types(list);
     const next = [...nextTypes.keys()].sort().join(",");
     const changed = new Set(
@@ -2690,7 +2699,8 @@ export function createUnread({
     const archiveChanged = nextArchived !== archivedKey;
     archivedKey = nextArchived;
     if (next === accessKey) {
-      if (changed.size || archiveChanged) publish(changed);
+      if (regrouped) publish();
+      else if (changed.size || archiveChanged) publish(changed);
     } else {
       accessKey = next;
       // An initial observation made against a display-only roster still owes
