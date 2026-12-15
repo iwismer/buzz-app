@@ -1698,6 +1698,9 @@ export function createRelaySession(
           relayAuthor: transport.relayAuthor,
           archiveAuthority: transport.archiveAuthority,
           channelIdentity: transport.channelIdentity,
+          ...(transport.liveLag !== undefined
+            ? { liveLag: transport.liveLag }
+            : {}),
           groups: transport.groups,
           media: (url, size) => transport.media(url, size),
           statuses: {

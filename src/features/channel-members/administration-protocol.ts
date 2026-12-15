@@ -38,6 +38,12 @@ export type MemberAuthority = Readonly<{
   canRemoveDmAgent: boolean;
   /** A NIP-CL system channel, where administration may also add members. */
   system: boolean;
+  /**
+   * Only an owner or admin grants `writer`, and only a private stream gives it
+   * meaning: an open channel's writer still reads what anyone reads, and a
+   * writer cannot post in a forum.
+   */
+  canGrantWriter: boolean;
   /** A group, where an owner may make another member an owner too. */
   group?: boolean;
 }>;
@@ -144,6 +150,12 @@ export function memberAuthority(
       roles[viewer] !== "unknown" &&
       roles[viewer] !== "bot",
     system: type === "system",
+    canGrantWriter:
+      activeChannel &&
+      !solo &&
+      elevated.has(viewer) &&
+      type === "stream" &&
+      channelVisibility(metadata) === "private",
     group: type === "group",
   });
 }
@@ -211,6 +223,15 @@ export function canTransferOwnership(
     state.roles[key] !== "bot" &&
     state.canManage &&
     isRoleTarget(state, viewer, key)
+  );
+}
+
+/** Adding someone takes manage rights, and writer also takes a channel that gives it meaning. */
+function canAddAs(state: MemberAuthority, role: MemberChange["role"]) {
+  return (
+    isEditableMemberRole(role) &&
+    state.canManage &&
+    (role !== "writer" || state.canGrantWriter)
   );
 }
 
@@ -398,7 +419,8 @@ export function validateMemberAdministrationTemplate(
       (last?.length !== 2 ||
         last[0] !== "role" ||
         !(
-          isEditableMemberRole(last[1]) ||
+          (isEditableMemberRole(last[1]) &&
+            !(soloRoleUpdate && last[1] === "writer")) ||
           // A plain owner grant; the relay lets only owners make one.
           (event.kind === 9000 && last[1] === "owner")
         ))) ||

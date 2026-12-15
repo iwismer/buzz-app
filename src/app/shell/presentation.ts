@@ -11,6 +11,7 @@ import {
   SendIcon,
   StorefrontIcon,
   UsersIcon,
+  WebhooksLogoIcon,
 } from "../../shared/design-system/icons/index";
 import type { RegisteredPage } from "../../features/pages/service";
 

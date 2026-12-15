@@ -2159,10 +2159,9 @@ export function relayBrokerPlugin({
               channelActivity: true,
               sidebarMuteWrites: true,
               channelKit: true,
-              channelIdentity: (await getAuthority(relay)).channelIdentity,
-              directMessageAgents: (await getAuthority(relay))
-                .directMessageAgents,
-              groups: (await getAuthority(relay)).groups,
+              channelIdentity: currentAuthority.channelIdentity,
+              directMessageAgents: currentAuthority.directMessageAgents,
+              groups: currentAuthority.groups,
               readState: true,
               activityApi: currentAuthority.activityApi === true,
               sidebarPreferenceWrites: true,
