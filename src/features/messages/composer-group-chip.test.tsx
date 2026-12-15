@@ -63,7 +63,7 @@ it("makes a closing key after an exact handle the group chip's terminator, and d
   expect(f.draft().groups).toBeUndefined();
 });
 
-it("restores a saved group chip, and a build without group chips reads the same draft as its text", () => {
+it("restores a saved group chip, and a build without group chips keeps it as an inert token of its text", () => {
   const f = mount("Ping @des");
   act(() => {
     f.input.insertGroup(design, { start: 5, end: 9 });
@@ -75,7 +75,8 @@ it("restores a saved group chip, and a build without group chips reads the same 
   expect(screen.getByRole("img", { name: "Group @design" })).toBeVisible();
   // The current Stable schema is this one without the token's `group`
   // attribute. ProseMirror drops an attribute its schema doesn't define, so
-  // that build reads the chip as a token whose text is `@design`.
+  // that build keeps the chip as an inert token, with no semantic, recipient
+  // or resource, that still sends `@design` as text with no tags.
   const token = composerSchema.spec.nodes.get("token");
   if (!token?.attrs) throw new Error("The schema has no token attributes");
   const { group: _new, ...stableAttrs } = token.attrs;
@@ -94,6 +95,11 @@ it("restores a saved group chip, and a build without group chips reads the same 
   });
   expect(tokens).toHaveLength(1);
   expect(tokens[0]).not.toHaveProperty("group");
-  expect(tokens[0]).toMatchObject({ source: "@design", recipient: null });
+  expect(tokens[0]).toMatchObject({
+    source: "@design",
+    recipient: null,
+    resource: null,
+    semantic: null,
+  });
   expect(doc.textContent).toBe("Ping @design ");
 });
