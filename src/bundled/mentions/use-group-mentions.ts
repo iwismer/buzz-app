@@ -13,9 +13,11 @@ export function useGroupMentions(
   query: string,
 ): readonly MentionableGroup[] {
   const directory = session.groupMentions;
+  const snapshot = () => directory?.snapshot().groups ?? none;
   const groups = useSyncExternalStore(
     directory?.subscribe ?? idle,
-    () => directory?.snapshot().groups ?? none,
+    snapshot,
+    snapshot,
   );
   useEffect(() => {
     void directory?.ensure();

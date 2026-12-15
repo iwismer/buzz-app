@@ -13,9 +13,11 @@ export function useGroupHandles(
   ids: readonly string[] | undefined,
 ): ReadonlyMap<string, string> | undefined {
   const directory = ids?.length ? session?.groupMentions : undefined;
+  const snapshot = directory ? () => directory.snapshot().groups : none;
   const groups = useSyncExternalStore(
     directory?.subscribe ?? idle,
-    directory ? () => directory.snapshot().groups : none,
+    snapshot,
+    snapshot,
   );
   return useMemo(() => {
     if (!ids?.length) return undefined;
