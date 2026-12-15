@@ -61,8 +61,18 @@ describe("heldBySendGate", () => {
       rewrite: { text: "Hi Ann and @Bob", references: [bob] },
     });
     const keep = vi.fn<SendGate["hold"]>(() => true);
-    expect(heldBySendGate(gates(rewrite, keep), message, session)).toBe(true);
-    expect(keep.mock.calls[0]?.[0].text).toBe("Hi Ann and @Bob");
+    const picked = {
+      ...message,
+      picks: { [ann]: { effort: "high" }, [bob]: { effort: "low" } },
+    };
+    expect(heldBySendGate(gates(rewrite, keep), picked, session)).toBe(true);
+    // The kept copy stays publishable: no pick for the agent it quieted.
+    expect(keep.mock.calls[0]?.[0]).toMatchObject({
+      text: "Hi Ann and @Bob",
+      recipients: [ann],
+      picks: { [ann]: { effort: "high" } },
+    });
+    expect(keep.mock.calls[0]?.[0].picks).not.toHaveProperty(bob);
     expect(
       heldBySendGate(
         gates(rewrite, () => ({ refuse: "No." })),

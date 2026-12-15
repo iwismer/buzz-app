@@ -677,6 +677,51 @@ test("owner send proof stays in the invocation when the composer targets an inne
   }
 });
 
+test("a send gate's rewrite publishes as the owner's send, for only the people it still notifies", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("buzz-remember-mentioned-agents.v1", "off");
+  });
+  await page.goto(`${fixture}?send-gate-rewrite`);
+  const { first, second } = await page.evaluate(() => {
+    const { first, second } = window.mentionFixture;
+    return { first, second };
+  });
+  for (const key of [first, second]) {
+    await page
+      .getByRole("button", { name: "Mention a member", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "Mention a member or agent" })
+      .locator(`[data-mention-choice="${key}"]`)
+      .click();
+  }
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.mentionFixture.publications.length))
+    .toBe(1);
+  const { id, content, tags } = await page.evaluate(
+    () => window.mentionFixture.publications[0],
+  );
+  expect(content).toMatch(/ \(quiet\)$/);
+  expect(tags.filter(([name]) => name === "p")).toEqual([["p", second]]);
+  expect(tags.filter(([name]) => name === "mention")).toEqual([
+    ["mention", first],
+  ]);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (id) => window.mentionFixture.confirmedOwnerSends(null, [id]),
+        id,
+      ),
+    )
+    .toEqual([id]);
+  expect(
+    await page.evaluate(() => window.mentionFixture.ownerMention(null)),
+  ).toMatchObject({ eventId: id, recipientIds: [second] });
+});
+
 test("selected mentions inside code remain visible through draft restore and channel/reply publication", async ({
   page,
 }) => {

@@ -85,8 +85,6 @@ import type {
   ScheduledSends,
   ScheduledSendsState,
 } from "../relay/scheduled-sends";
-import { sendWithOwnerMentions } from "../relay/owner-mentions";
-import { hostComposerProvenance } from "./mention-draft";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import type { Outbox, OutgoingEvent } from "../relay/outbox";
 import { createMessages } from "../relay/messages";
@@ -176,16 +174,6 @@ vi.mock("../../shared/design-system/ui/InlineChip", async (importOriginal) => {
       typeof import("../../shared/design-system/ui/InlineChip")
     >();
   return { ...actual, InlineChip: vi.fn(actual.InlineChip) };
-});
-
-// Pass-through spy: tests check a send records owner provenance.
-vi.mock("../relay/owner-mentions", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../relay/owner-mentions")>();
-  return {
-    ...actual,
-    sendWithOwnerMentions: vi.fn(actual.sendWithOwnerMentions),
-  };
 });
 
 vi.mock(
@@ -22533,10 +22521,7 @@ type GateAnswer = (message: OutgoingMessage) => ReturnType<SendGate["hold"]>;
 
 /** A composer whose gates answer with `answers`, asked in that order, plus a
  * stand-in for the scheduler and the host's event templates. */
-function mountRewriteGate(
-  answers: GateAnswer | readonly GateAnswer[],
-  options: Partial<MessageComposerProps> = {},
-) {
+function mountRewriteGate(answers: GateAnswer | readonly GateAnswer[]) {
   let commands: ComposerToolProps | undefined;
   const tools: readonly Contribution<ComposerTool>[] = [
     {
@@ -22565,7 +22550,6 @@ function mountRewriteGate(
   const empty: [] = [];
   const none = { snapshot: () => empty, subscribe: () => () => {} };
   const h = mount({
-    ...options,
     extensions: {
       tools: { snapshot: () => tools, subscribe: () => () => {} },
       inline: none,
@@ -22641,8 +22625,6 @@ it("sends a send gate's rewrite down the composer's own path, notifying only who
   h.submit();
   await waitFor(() => expect(h.messages.send).toHaveBeenCalledOnce());
   expect(offered[0]?.recipients).toEqual([first.pubkey, second.pubkey]);
-  // The provenance wrapper Smart routing reads ran around the send.
-  expect(vi.mocked(sendWithOwnerMentions)).toHaveBeenCalled();
   // A reference is no longer notified; the gate can't notify anyone new.
   expect(h.messages.send).toHaveBeenCalledWith(
     "channel",
@@ -22707,11 +22689,15 @@ it("chains send gates' rewrites, so a later gate rewrites the earlier result and
   );
 });
 
-it("schedules a send gate's rewrite instead of sending it now, with owner provenance for who it still notifies", async () => {
-  vi.mocked(sendWithOwnerMentions).mockClear();
-  const h = mountRewriteGate(
-    () => ({ rewrite: { text: "Later @Honey", references: [first.pubkey] } }),
-    { evidenceOwner: hostComposerProvenance } as Partial<MessageComposerProps>,
+it("schedules a send gate's rewrite instead of sending it now, remembering only the agents it still notifies", async () => {
+  const h = mountRewriteGate(() => ({
+    rewrite: { text: "Later @Honey", references: [first.pubkey] },
+  }));
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [second.pubkey, { name: "Honey", isAgent: true }],
+    ]),
   );
   h.pickPerson(first);
   h.pickPerson(second);
@@ -22729,11 +22715,19 @@ it("schedules a send gate's rewrite instead of sending it now, with owner proven
   );
   expect(h.scheduledSends.schedule.mock.calls[0]?.[0]).toBe(h.template);
   expect(h.messages.send).not.toHaveBeenCalled();
-  // Only the people the rewrite still notifies count as the owner's own.
-  expect(vi.mocked(sendWithOwnerMentions).mock.calls.at(-1)?.[1]).toEqual([
-    second.pubkey,
-  ]);
-  await waitFor(() => expect(h.input()).toHaveValue(""));
+  // The next draft keeps the agent the rewrite still notifies, not the one it
+  // quieted.
+  await waitFor(() => expect(h.input()).toHaveValue("@Honey "));
+  expect(
+    screen.getByRole("button", {
+      name: `Remove mention Honey ${second.pubkey}`,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", {
+      name: `Remove mention Honey ${first.pubkey}`,
+    }),
+  ).toBeNull();
 });
 
 it("keeps a scheduled message being edited scheduled when a send gate rewrites it", async () => {

@@ -104,6 +104,8 @@ const delayed = new URLSearchParams(location.search).has("delayed-profiles");
 const testControls = new URLSearchParams(location.search).has("test-controls");
 const supplement = new URLSearchParams(location.search).get("supplement");
 const channels = new URLSearchParams(location.search).has("channels");
+// A send gate that names the first Honey quietly and marks the text.
+const rewriting = new URLSearchParams(location.search).has("send-gate-rewrite");
 const stream = new URLSearchParams(location.search).has("stream");
 // Opt-in roster scale for local typing diagnostics; ordinary journeys keep two channels.
 const channelCount = Math.min(
@@ -421,6 +423,31 @@ const plugins = createPluginManager(context, {
                     }, [publish]);
                     return null;
                   },
+                });
+              },
+            },
+          },
+        ]
+      : []),
+    ...(rewriting
+      ? [
+          {
+            manifest: {
+              id: "test.rewrite-gate",
+              name: "Rewrite gate",
+              apiVersion: 1,
+            },
+            module: {
+              inject: ["conversation"],
+              apply(ctx) {
+                ctx.conversation.registerSendGate({
+                  id: "rewrite",
+                  hold: ({ text, references }) => ({
+                    rewrite: {
+                      text: `${text} (quiet)`,
+                      references: [...references, first.pubkey],
+                    },
+                  }),
                 });
               },
             },

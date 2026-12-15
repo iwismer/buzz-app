@@ -62,6 +62,28 @@ const validReferences = (references: unknown): references is string[] =>
   references.length <= 32 &&
   references.every((key) => typeof key === "string" && HEX_KEY.test(key));
 
+/** `message` with a gate's rewrite in place. Its references are no longer
+ * recipients, so their model or effort picks go too: a held copy published
+ * later must not pick for an agent it doesn't address. */
+function applyRewrite(
+  message: OutgoingMessage,
+  {
+    text,
+    references,
+  }: Readonly<{ text: string; references: readonly string[] }>,
+): OutgoingMessage {
+  const quieted = message.recipients.filter((key) => references.includes(key));
+  return {
+    ...message,
+    text,
+    references,
+    recipients: message.recipients.filter((key) => !quieted.includes(key)),
+    picks: Object.fromEntries(
+      Object.entries(message.picks).filter(([key]) => !quieted.includes(key)),
+    ),
+  };
+}
+
 /** What the send gates decide, asked in contribution-key order: true when
  * a gate keeps the message, `{ refuse }` when one refuses it, false when none
  * decides. A gate that rewrites hands the next gate the rewritten message
@@ -92,14 +114,7 @@ export function heldBySendGate(
         const rewrite = validRewrite(answer.rewrite, current);
         if (!rewrite)
           return { refuse: `${gate.key}: returned an invalid rewrite.` };
-        current = freeze({
-          ...current,
-          text: rewrite.text,
-          references: rewrite.references,
-          recipients: current.recipients.filter(
-            (key) => !rewrite.references.includes(key),
-          ),
-        });
+        current = freeze(applyRewrite(current, rewrite));
         rewritten = true;
         continue;
       }
