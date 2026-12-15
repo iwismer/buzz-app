@@ -578,12 +578,12 @@ function skippedValue(
 /** Saves one record, when it changed. */
 export async function writeRecord(storage: AgentStore, record: AgentRecord) {
   const key = recordKey(record.pubkey);
-  const { saved, generation } = await attentionGeneration(
-    storage,
-    record.pubkey,
-  );
-  const text = recordText(record, generation ?? crypto.randomUUID());
-  if (saved !== text || storage.get(key) !== text) await storage.set(key, text);
+  const cached = storage.get(key);
+  // Compare using this copy's marker. A no-op must leave another copy's
+  // newer settings or deletion alone, even if its marker has changed.
+  if (cached === recordText(record, savedActivityGeneration(cached))) return;
+  const generation = await readAttentionGeneration(storage, record.pubkey);
+  await storage.set(key, recordText(record, generation ?? crypto.randomUUID()));
 }
 
 function savedActivityGeneration(text: string | null): string | undefined {
@@ -600,19 +600,13 @@ export async function readAttentionGeneration(
   storage: AgentStore,
   agent: AgentKey,
 ) {
-  return (await attentionGeneration(storage, agent)).generation;
-}
-
-async function attentionGeneration(storage: AgentStore, agent: AgentKey) {
   const key = recordKey(agent);
   const entry = storage.readEntry ? await storage.readEntry(key) : undefined;
   const saved =
     entry === undefined ? await storage.read(key) : (entry?.value ?? null);
   // Before Beta's next settings save, label new entries by the file that
   // Stable left. Beta's save carries that generation through its replacement.
-  const generation =
-    savedActivityGeneration(saved) ?? entry?.version ?? undefined;
-  return { saved, generation };
+  return savedActivityGeneration(saved) ?? entry?.version ?? undefined;
 }
 
 /** Replaces or deletes (`value: null`) one attention object, after validating it

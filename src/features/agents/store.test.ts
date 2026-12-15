@@ -1,10 +1,11 @@
-import { expect, it, vi } from "vitest";
+import { assert, expect, it, vi } from "vitest";
 import {
   OBJECT_LIMIT,
   sourceCompleted,
   sourceSignature,
   validateObject,
 } from "./attention";
+import { checkedWrite, objectAt, token } from "./attention-objects";
 import { fileStore } from "./state";
 import {
   STORAGE_KEY,
@@ -413,6 +414,57 @@ it("keeps a record saved since, when a late move from the old shared value lands
   await late;
   expect(readRecords(open())[pubkey]?.config).toEqual({ word: "newer" });
   expect(readRecords(second)[pubkey]?.config).toEqual({ word: "newer" });
+});
+
+it("keeps a pause or deletion saved by another copy when retrying a removal", async () => {
+  const { open } = sharedFiles();
+  const first = open();
+  const interest = setAttention(
+    record,
+    "interest/releases",
+    { type: "interest", instructions: "Check releases." },
+    1,
+  );
+  const watch = {
+    type: "event" as const,
+    interest_id: "releases",
+    enabled: true,
+    since: 1,
+    channels: "all" as const,
+    kinds: [9],
+  };
+  const starting = setAttention(
+    setAttention(interest, "watch/old", watch, 1),
+    "watch/keep",
+    watch,
+    1,
+  );
+  await writeRecord(first, starting);
+  const expected = await token(objectAt(starting, "watch/old", 2));
+  const removeWatch = async () => {
+    const local = readRecords(first)[pubkey];
+    assert(local, "Missing the first copy's settings");
+    const next = await checkedWrite(local, "watch/old", null, { expected }, 2);
+    await writeRecord(first, next);
+  };
+  await removeWatch();
+
+  const second = open();
+  const local = readRecords(second)[pubkey];
+  assert(local, "Missing the second copy's settings");
+  await writeRecord(
+    second,
+    setAttention(local, "watch/keep", { ...watch, enabled: false }, 3),
+  );
+  await removeWatch();
+  expect(readRecords(open())[pubkey]?.attention["watch/keep"]?.value).toEqual({
+    ...watch,
+    enabled: false,
+  });
+
+  await removeRecord(second, pubkey);
+  await removeWatch();
+  expect(await open().read(recordKey(pubkey))).toBeNull();
 });
 
 it("keeps source completion across reload and clears it when a source is edited", async () => {
