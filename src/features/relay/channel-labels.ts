@@ -71,7 +71,15 @@ export function channelIdentity(event: RelayEvent): Readonly<{
       : undefined;
   return Object.freeze({
     ...(type ? { type } : {}),
-    labels: freezeArray(labels.filter(validChannelLabel)),
+    // A mentionable group carries `["t","mentionable"]` so the relay can
+    // list it; that marker is not a label.
+    labels: freezeArray(
+      labels.filter(
+        (label) =>
+          validChannelLabel(label) &&
+          !(type === "group" && label === "mentionable"),
+      ),
+    ),
     ...(creator && /^[0-9a-f]{64}$/.test(creator) ? { creator } : {}),
     ...(createdAt !== undefined && Number.isSafeInteger(createdAt)
       ? { createdAt }
