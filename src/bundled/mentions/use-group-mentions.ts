@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { GroupMentionsContext } from "../../features/messages/selected-mention-context";
 import type { ComposerSession } from "../../features/messages/composer-session";
 import type { MentionableGroup } from "../../features/relay/group-mentions";
 
@@ -7,7 +8,8 @@ const idle = () => () => {};
 
 /** Mentionable groups whose handle or name starts with the `@` query.
  * Choosing one inserts its chip, whose group send tags. Without the relay's
- * support there are none. */
+ * support, or in a composer that can't send a group chip
+ * (`GroupMentionsContext`), there are none. */
 export function useGroupMentions(
   session: ComposerSession,
   query: string,
@@ -22,7 +24,9 @@ export function useGroupMentions(
   useEffect(() => {
     void directory?.ensure();
   }, [directory]);
+  const allowed = useContext(GroupMentionsContext);
   return useMemo(() => {
+    if (!allowed) return none;
     const prefix = query.trim().toLowerCase();
     if (prefix.includes(" ")) return none;
     return groups.filter(
@@ -30,7 +34,7 @@ export function useGroupMentions(
         group.handle.toLowerCase().startsWith(prefix) ||
         group.name.toLowerCase().startsWith(prefix),
     );
-  }, [groups, query]);
+  }, [allowed, groups, query]);
 }
 
 /**

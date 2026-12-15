@@ -576,17 +576,21 @@ groups share. Space selects a group only when the typed name is exactly its
 handle, no other group's handle continues it, and no known person, agent or
 team has or continues that name. Typed `@handle` text that wasn't chosen stays
 text, as an unchosen name does (§3, §5). Editing a chip's text turns it back
-into text.
+into text. An edit, of a sent or a scheduled message, keeps the message's `g`
+tags as it keeps its `p` tags, so it offers and selects no group.
 
 A writer:
 
 - MUST add one `["g", <group channel id>]` per group chip, with `@<handle>`
   in the content, and MUST NOT add `p` tags for the group's members;
 - MUST take `g` tags only from chips, never from `@handle` text;
-- MUST, just before sending, read each chosen group's current metadata and
-  members, and refuse the message, keeping the draft, when that read fails,
-  when the group is no longer mentionable or has another handle, or when
-  another mentionable group shares its handle;
+- MUST, just before sending, read each chosen group's current relay-signed
+  metadata and members with a strong read, and refuse the message, keeping
+  the draft, when that read fails or finds either missing, when the group is
+  no longer mentionable or has another handle, or when another mentionable
+  group the read finds shares its handle;
+- MUST check a message's groups again the same way when it publishes later
+  (queued, retried or restored), and fail it as a failed `p` check does;
 - MUST count the union of its `p` recipients and the current members of every
   mentioned group, without duplicates, toward the 32-recipient limit, and
   reject the message instead of dropping a group; and

@@ -49,6 +49,7 @@ import {
 import { writeClipboardText } from "../../shared/clipboard";
 import {
   AddressedAgentsContext,
+  GroupMentionsContext,
   SelectedMentionContext,
 } from "./selected-mention-context";
 import { DraftMentionRoster } from "./draft-mention-roster";
@@ -1793,6 +1794,9 @@ function Composer({
   }>();
   const replacingRef = useRef(replacing);
   replacingRef.current = replacing;
+  // An edit, of a message or a scheduled one, keeps its original tags, and a
+  // submission's send refuses group chips: neither offers groups.
+  const groupsAllowed = !editing.target && !replacing && !submission;
   /** The banner's send time, which opens the picker to change it. */
   const [replacingTime, setReplacingTime] = useState<HTMLElement | null>(null);
   const [retiming, setRetiming] = useState(false);
@@ -3301,8 +3305,7 @@ function Composer({
       return input.current?.insertToken(edit.token, query) ?? false;
     }
     if ("groupMention" in edit && edit.groupMention) {
-      // An edit keeps its message's tags, so it can't mention a group.
-      if (editing.target) return false;
+      if (editing.target || replacingRef.current || submission) return false;
       completion.invalidate();
       return (
         input.current?.insertGroup(edit.groupMention, query, typed) ?? false
@@ -5097,7 +5100,7 @@ function Composer({
         </ComposerDockSlot>
       </>
     );
-  return (
+  const tree = (
     <SelectedMentionContext.Provider value={selectedRecipients}>
       {context}
       {active && bringing.dialog}
@@ -6100,6 +6103,11 @@ function Composer({
         />
       )}
     </SelectedMentionContext.Provider>
+  );
+  return (
+    <GroupMentionsContext.Provider value={groupsAllowed}>
+      {tree}
+    </GroupMentionsContext.Provider>
   );
 }
 

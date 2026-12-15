@@ -19252,6 +19252,38 @@ it("adds a group-only message's missing people when switched on, before it publi
   expect(g.h.messages.send.mock.calls[0]?.[2]).toEqual([]);
 });
 
+it("picks no group while editing a scheduled message, which keeps its original tags", () => {
+  const g = groupChips(async () => [designGroup([first.pubkey])]);
+  const at = Math.floor(Date.now() / 1000) + 3600;
+  act(() =>
+    requestScheduledEdit({
+      id: "a".repeat(32),
+      eventId: "e",
+      createdAt: at - 3600,
+      generation: 1,
+      state: "pending",
+      sendAt: at,
+      channelId: "channel",
+      message: {
+        id: "m",
+        pubkey: "p",
+        created_at: at,
+        kind: 9,
+        tags: [
+          ["h", "channel"],
+          ["g", g.id],
+        ],
+        content: "@design ",
+      },
+    }),
+  );
+  expect(screen.getByText(/Editing message scheduled for/)).toBeInTheDocument();
+  g.pick("@design and @des");
+  expect(
+    within(g.h.input()).queryByRole("img", { name: "Group @design" }),
+  ).toBeNull();
+});
+
 /** A mention provider the test publishes for, over the real `@` syntax. */
 function mountPendingMention(
   options: Partial<MessageComposerProps> = {},

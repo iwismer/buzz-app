@@ -44,7 +44,10 @@ import type {
 import type { CompletionEditor } from "../../features/conversation/useCompletionEditor";
 import type { ComposerInputElement } from "../../features/messages/composer-dom";
 import type { MentionRecipient } from "../../features/messages/mention-draft";
-import { SelectedMentionContext } from "../../features/messages/selected-mention-context";
+import {
+  GroupMentionsContext,
+  SelectedMentionContext,
+} from "../../features/messages/selected-mention-context";
 import type { RelaySession } from "../../features/relay/session";
 import type { Contribution } from "../../plugins/contributions";
 import { bundledContribution } from "../../plugins/provenance";
@@ -1663,6 +1666,20 @@ it("lets Space select a group only by its exact, unique handle", async () => {
   typed("des", 3);
   await waitFor(() =>
     expect(view.result()?.items.some((item) => item.id === id)).toBe(true),
+  );
+  expect(view.result()?.spaceId).toBeUndefined();
+  // A composer that can't send a group chip offers and selects none.
+  view.view.rerender(
+    <GroupMentionsContext.Provider value={false}>
+      <MentionCompletion
+        {...view.props}
+        observation={{ revision: 4, text: "@design", start: 7, end: 7 }}
+        query={{ start: 0, end: 7, query: "design" }}
+      />
+    </GroupMentionsContext.Provider>,
+  );
+  await waitFor(() =>
+    expect(view.result()?.items.some((item) => item.id === id)).toBe(false),
   );
   expect(view.result()?.spaceId).toBeUndefined();
   // A name that is or continues the handle keeps Space from choosing.
