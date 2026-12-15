@@ -55,6 +55,7 @@ import { DraftMentionRoster } from "./draft-mention-roster";
 import {
   allowsOutsideMentions,
   directMessageAddsAgents,
+  directMessageAgent,
   FixedDirectMessage,
   outsideMentionReferences,
   pickedAgents,
@@ -4586,7 +4587,19 @@ function Composer({
             );
           if (gate === true) return undefined;
           if (gate && "refuse" in gate) throw new Error(gate.refuse);
-          if (gate) rewrite(gate.rewrite);
+          if (gate) {
+            const partner = directMessageAgent(
+              session,
+              session.channels
+                .list()
+                .channels.find((item) => item.id === channelId),
+            );
+            if (partner && gate.rewrite.references.includes(partner))
+              throw new Error(
+                "A send gate can't quiet the agent in a one-to-one DM.",
+              );
+            rewrite(gate.rewrite);
+          }
           return publishNow(uploaded, session);
         }
         const message = {

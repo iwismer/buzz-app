@@ -22519,6 +22519,18 @@ it("lets a send gate keep or refuse a message the composer would publish, and pu
 
 type GateAnswer = (message: OutgoingMessage) => ReturnType<SendGate["hold"]>;
 
+/** Send gates that answer with `answers`, asked in that order. */
+const gateContributions = (answers: GateAnswer | readonly GateAnswer[]) =>
+  (Array.isArray(answers) ? answers : [answers]).map(
+    (hold: GateAnswer, index) => ({
+      id: `gate${index}`,
+      key: index ? `test/gate${index + 1}` : "test/gate",
+      pluginId: "test",
+      revision: "1",
+      hold,
+    }),
+  );
+
 /** A composer whose gates answer with `answers`, asked in that order, plus a
  * stand-in for the scheduler and the host's event templates. */
 function mountRewriteGate(answers: GateAnswer | readonly GateAnswer[]) {
@@ -22538,15 +22550,7 @@ function mountRewriteGate(answers: GateAnswer | readonly GateAnswer[]) {
       },
     },
   ];
-  const gates = (Array.isArray(answers) ? answers : [answers]).map(
-    (hold: GateAnswer, index) => ({
-      id: `gate${index}`,
-      key: index ? `test/gate${index + 1}` : "test/gate",
-      pluginId: "test",
-      revision: "1",
-      hold,
-    }),
-  );
+  const gates = gateContributions(answers);
   const empty: [] = [];
   const none = { snapshot: () => empty, subscribe: () => () => {} };
   const h = mount({
@@ -22611,62 +22615,21 @@ function mountRewriteGate(answers: GateAnswer | readonly GateAnswer[]) {
   return { ...h, scheduledSends, pickPerson };
 }
 
-it("sends a send gate's rewrite down the composer's own path, notifying only who it still addresses", async () => {
-  const quiet = "c".repeat(64);
-  let answer: (message: OutgoingMessage) => ReturnType<SendGate["hold"]> =
-    () => ({
-      rewrite: {
-        text: "Hi @Honey and @Quiet",
-        references: [first.pubkey, quiet],
-      },
-    });
-  const offered: OutgoingMessage[] = [];
-  const h = mountRewriteGate((message) => {
-    offered.push(message);
-    return answer(message);
-  });
-  h.pickPerson(first);
-  h.pickPerson(second);
-  await waitFor(() => expect(h.input().value).toMatch(/@Honey @Honey/));
-  h.submit();
-  await waitFor(() => expect(h.messages.send).toHaveBeenCalledOnce());
-  expect(offered[0]?.recipients).toEqual([first.pubkey, second.pubkey]);
-  // A reference is no longer notified; the gate can't notify anyone new.
-  expect(h.messages.send).toHaveBeenCalledWith(
-    "channel",
-    "Hi @Honey and @Quiet",
-    [second.pubkey],
-    [],
-    undefined,
-    [first.pubkey, quiet],
-  );
-  await waitFor(() => expect(h.input()).toHaveValue(""));
-
-  // A malformed rewrite refuses the send and keeps the draft.
-  answer = () => ({ rewrite: { text: "Hi", references: ["not-a-key"] } });
-  h.fill("Keep me");
-  h.submit();
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "test/gate: returned an invalid rewrite.",
-  );
-  expect(h.input()).toHaveValue("Keep me");
-  answer = () => ({ rewrite: { text: "  ", references: [] } });
-  h.submit();
-  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
-  expect(h.input()).toHaveValue("Keep me");
-  expect(h.messages.send).toHaveBeenCalledOnce();
-});
-
-/** A real composer with agents Ada and Bea, a file attached and both picked,
- * whose send gate rewrites the text with `text` and quiets Ada. */
-async function mountQuietingUpload(text: (written: string) => string) {
+/** A real composer with agents Ada and Bea, whose send gates answer with
+ * `answers`. In a one-to-one DM, Ada is the only other member. `tag()`
+ * mentions every agent in the conversation; `sent()` is what reached the
+ * relay. */
+async function mountGatedComposer(
+  answers: GateAnswer | readonly GateAnswer[],
+  options: { dm?: boolean } = {},
+) {
   const [ada, bea] = [keypair(), keypair()];
-  const agent = (key: ReturnType<typeof keypair>, name: string) =>
-    signed(key, {
-      kind: 0,
-      content: JSON.stringify({ name, is_agent: true }),
-      tags: [],
-    });
+  const agents = options.dm
+    ? [{ key: ada, name: "Ada" }]
+    : [
+        { key: ada, name: "Ada" },
+        { key: bea, name: "Bea" },
+      ];
   const none = { snapshot: () => [], subscribe: () => () => {} };
   const tools: readonly Contribution<ComposerTool>[] = [
     {
@@ -22679,36 +22642,52 @@ async function mountQuietingUpload(text: (written: string) => string) {
         <button
           type="button"
           onClick={() => {
-            props.insertMention({ pubkey: ada.pubkey, name: "Ada" });
-            props.insertMention({ pubkey: bea.pubkey, name: "Bea" });
+            for (const { key, name } of agents)
+              props.insertMention({ pubkey: key.pubkey, name });
           }}
         >
-          Ada and Bea
+          Tag agents
         </button>
       ),
     },
   ];
-  const gate = {
-    id: "gate",
-    key: "test/gate",
-    pluginId: "test",
-    revision: "1",
-    hold: (message: OutgoingMessage) => ({
-      rewrite: { text: text(message.text), references: [ada.pubkey] },
-    }),
-  };
   const h = await mountUploadComposer({
-    members: [ada.pubkey, bea.pubkey],
-    profiles: [agent(ada, "Ada"), agent(bea, "Bea")],
+    members: agents.map(({ key }) => key.pubkey),
+    profiles: agents.map(({ key, name }) =>
+      signed(key, {
+        kind: 0,
+        content: JSON.stringify({ name, is_agent: true }),
+        tags: [],
+      }),
+    ),
+    ...(options.dm ? { sourcePrivacy: "dm" as const } : {}),
     extensions: {
       tools: { snapshot: () => tools, subscribe: () => () => {} },
       inline: none,
-      sendGates: { ...none, snapshot: () => [gate] },
+      sendGates: { ...none, snapshot: () => gateContributions(answers) },
     },
   });
-  await act(() => h.owner.session.profiles.ensure([ada.pubkey, bea.pubkey]));
+  await act(() =>
+    h.owner.session.profiles.ensure(agents.map(({ key }) => key.pubkey)),
+  );
+  const tag = () =>
+    userEvent.click(screen.getByRole("button", { name: "Tag agents" }));
+  const sent = () => h.publish.mock.calls.map(([event]) => event);
+  const tagged = (event: RelayEvent | undefined, name: "p" | "mention") =>
+    event?.tags.filter(([tagName]) => tagName === name).map(([, key]) => key);
+  return { ...h, ada, bea, tag, sent, tagged };
+}
+
+/** `mountGatedComposer` with a file attached and both agents picked, whose
+ * send gate rewrites the text with `text` and quiets Ada. */
+async function mountQuietingUpload(text: (written: string) => string) {
+  let ada = "";
+  const h = await mountGatedComposer((message) => ({
+    rewrite: { text: text(message.text), references: [ada] },
+  }));
+  ada = h.ada.pubkey;
   attachByPaste(h.input(), attachmentFile());
-  await userEvent.click(screen.getByRole("button", { name: "Ada and Bea" }));
+  await h.tag();
   await userEvent.type(h.input(), "caption");
   fireEvent.click(h.send());
   await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
@@ -22716,7 +22695,7 @@ async function mountQuietingUpload(text: (written: string) => string) {
   await act(async () => {
     h.uploadCalls[0]?.result.resolve(uploadDescriptor());
   });
-  return { ...h, ada, bea };
+  return h;
 }
 
 it("drops an agent a send gate quieted from the follow-up of a send with a file", async () => {
@@ -22738,15 +22717,71 @@ it("restores a file send whose rewritten message fails to publish, after the gat
   expect(h.publish).not.toHaveBeenCalled();
 });
 
+it("sends a send gate's rewrite down the composer's own path, notifying only who it still addresses", async () => {
+  const quiet = "c".repeat(64);
+  let ada = "";
+  let answer: GateAnswer = () => ({
+    rewrite: { text: "Hi @Ada and @Quiet", references: [ada, quiet] },
+  });
+  const offered: OutgoingMessage[] = [];
+  const h = await mountGatedComposer((message) => {
+    offered.push(message);
+    return answer(message);
+  });
+  ada = h.ada.pubkey;
+  await h.tag();
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.sent()).toHaveLength(1));
+  expect(offered[0]?.recipients).toEqual([h.ada.pubkey, h.bea.pubkey]);
+  // A reference is no longer notified; the gate can't notify anyone new.
+  const [event] = h.sent();
+  expect(event?.content).toBe("Hi @Ada and @Quiet");
+  expect(h.tagged(event, "p")).toEqual([h.bea.pubkey]);
+  expect(h.tagged(event, "mention")).toEqual([h.ada.pubkey, quiet]);
+  await waitFor(() => expect(h.input().value).toBe("@Bea "));
+
+  // A malformed rewrite refuses the send and keeps the draft.
+  answer = () => ({ rewrite: { text: "Hi", references: ["not-a-key"] } });
+  fireEvent.input(h.input(), { target: { value: "Keep me" } });
+  await waitFor(() => expect(h.input()).toHaveValue("Keep me"));
+  fireEvent.click(h.send());
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "test/gate: returned an invalid rewrite.",
+  );
+  expect(h.input()).toHaveValue("Keep me");
+  answer = () => ({ rewrite: { text: "  ", references: [] } });
+  fireEvent.click(h.send());
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(h.input()).toHaveValue("Keep me");
+  expect(h.sent()).toHaveLength(1);
+});
+
+it("refuses a send gate's rewrite that would quiet the agent in a one-to-one DM, keeping the draft", async () => {
+  let ada = "";
+  const h = await mountGatedComposer(
+    (message) => ({ rewrite: { text: message.text, references: [ada] } }),
+    { dm: true },
+  );
+  ada = h.ada.pubkey;
+  await h.tag();
+  await userEvent.type(h.input(), "hello");
+  fireEvent.click(h.send());
+  // Every message in the DM notifies Ada, so naming them quietly would lie.
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "A send gate can't quiet the agent in a one-to-one DM.",
+  );
+  expect(h.input().value).toContain("hello");
+  expect(h.input().value).toContain("@Ada");
+  expect(h.sent()).toEqual([]);
+});
+
 it("chains send gates' rewrites, so a later gate rewrites the earlier result and never re-notifies anyone", async () => {
   const quiet = "c".repeat(64);
+  let ada = "";
   const offered: OutgoingMessage[] = [];
-  const h = mountRewriteGate([
+  const h = await mountGatedComposer([
     () => ({
-      rewrite: {
-        text: "Hi @Honey and @Quiet",
-        references: [first.pubkey, quiet],
-      },
+      rewrite: { text: "Hi @Ada and @Quiet", references: [ada, quiet] },
     }),
     (message) => {
       offered.push(message);
@@ -22754,26 +22789,21 @@ it("chains send gates' rewrites, so a later gate rewrites the earlier result and
       return { rewrite: { text: `${message.text}!`, references: [quiet] } };
     },
   ]);
-  h.pickPerson(first);
-  h.pickPerson(second);
-  await waitFor(() => expect(h.input().value).toMatch(/@Honey @Honey/));
-  h.submit();
-  await waitFor(() => expect(h.messages.send).toHaveBeenCalledOnce());
+  ada = h.ada.pubkey;
+  await h.tag();
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.sent()).toHaveLength(1));
   expect(offered[0]).toMatchObject({
-    text: "Hi @Honey and @Quiet",
-    recipients: [second.pubkey],
-    references: [first.pubkey, quiet],
+    text: "Hi @Ada and @Quiet",
+    recipients: [h.bea.pubkey],
+    references: [h.ada.pubkey, quiet],
   });
-  // The first gate dropped Honey from the recipients; the second gate leaving
+  // The first gate dropped Ada from the recipients; the second gate leaving
   // them out of its references doesn't notify them again.
-  expect(h.messages.send).toHaveBeenCalledWith(
-    "channel",
-    "Hi @Honey and @Quiet!",
-    [second.pubkey],
-    [],
-    undefined,
-    [quiet],
-  );
+  const [event] = h.sent();
+  expect(event?.content).toBe("Hi @Ada and @Quiet!");
+  expect(h.tagged(event, "p")).toEqual([h.bea.pubkey]);
+  expect(h.tagged(event, "mention")).toEqual([quiet]);
 });
 
 it("schedules a send gate's rewrite instead of sending it now, remembering only the agents it still notifies", async () => {

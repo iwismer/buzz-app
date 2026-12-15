@@ -41,6 +41,27 @@ export function allowsOutsideMentions(
  * itself. */
 export const FixedDirectMessage = createContext<string | undefined>(undefined);
 
+/** The agent every message in a one-to-one DM wakes: the host `p`-tags a
+ * DM's agent partner, and local agents hear each message there, so no
+ * reference can keep it from being notified. */
+export function directMessageAgent(
+  session: ComposerSession,
+  channel: ChannelSummary | undefined,
+) {
+  const viewer = session.viewer;
+  if (
+    channel?.channelType !== "dm" ||
+    channel.members?.length !== 2 ||
+    !viewer ||
+    !channel.members.includes(viewer)
+  )
+    return undefined;
+  const partner = channel.members.find((key) => key !== viewer);
+  return partner && session.profiles.snapshot().get(partner)?.isAgent
+    ? partner
+    : undefined;
+}
+
 /** Whether tagging an agent in this DM adds it, as the DM's Access dialog
  * does. A tagged person stays a reference: who joins a DM, and with which
  * history, is chosen there. `fixed` is the page's {@link FixedDirectMessage}. */
