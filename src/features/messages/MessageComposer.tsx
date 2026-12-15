@@ -157,6 +157,7 @@ import {
   type RefObject,
 } from "react";
 import { fullSession, type ComposerSession } from "./composer-session";
+import { useOutsideGroupMembers } from "./useOutsideGroupMembers";
 import { sendWithOwnerMentions } from "../relay/owner-mentions";
 import {
   draftTokens,
@@ -1571,6 +1572,11 @@ function Composer({
     focusComposer: () => {
       if (permitted.current) input.current?.focus();
     },
+  });
+  const outsideGroups = useOutsideGroupMembers({
+    session,
+    channelId,
+    text: value.text,
   });
   const oldAgents = useOldAgentMentions(agents, () => {
     if (permitted.current) input.current?.focus();
@@ -5058,6 +5064,7 @@ function Composer({
         )}
       <ComposerDockSlot dockRef={composerView ? dockRef : undefined}>
         {active && !editing.target && !submission ? outside.strip : null}
+        {active && !editing.target && !submission ? outsideGroups : null}
         {active && outsidePlace !== "channel" ? (
           <OutsideReferenceNotice people={namedOnly} place={outsidePlace} />
         ) : null}
