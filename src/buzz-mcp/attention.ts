@@ -319,7 +319,7 @@ ${WRITES}`,
   ),
   tool(
     "watch_list",
-    `Watch summaries, each with its last_7_days. status spent finds spent timers. Recently removed watches have status removed and report who removed them and when. Use watch_show for their history. ${SPEND}`,
+    `Watch summaries, each with its last_7_days. status spent finds spent timers. By default, a recently removed watch appears when its delivery address at removal matches this conversation. Use status removed to list removed watches across conversations and independent Interests, or watch_show to look one up by ID. A removed watch reports who removed it and when. ${SPEND}`,
     {
       interest: str,
       type: { type: "string", enum: ["event", "timer", "source"] },
@@ -664,10 +664,25 @@ async function run(
             ? { ...summary, classifier: "unavailable" }
             : summary,
         );
+      // Delivery uses the calling address even when a harness shares a
+      // session across several threads.
+      const conversation =
+        !status && context?.channel
+          ? {
+              channel: context.channel,
+              root: context.topLevel ? undefined : context.root,
+            }
+          : undefined;
       const removedSummaries =
-        status && status !== "removed"
-          ? []
-          : await removedWatches(attention, scoped, text(args.type), search);
+        status === "removed" || conversation
+          ? await removedWatches(
+              attention,
+              scoped,
+              text(args.type),
+              search,
+              conversation,
+            )
+          : [];
       const spend = list.length ? await spent() : undefined;
       return {
         watches: [
@@ -701,6 +716,11 @@ const recent = (attention: AgentAttention) =>
 type Removal = Extract<AttentionActivity, { event: "removed" }>;
 const isRemoval = (entry: AttentionActivity): entry is Removal =>
   entry.event === "removed";
+const reportedActivity = (entry: AttentionActivity) => {
+  if (!isRemoval(entry)) return entry;
+  const { delivery: _, ...activity } = entry;
+  return activity;
+};
 
 function withHistory<T extends { object: ShownObject | null; result: string }>(
   result: T,
@@ -716,8 +736,10 @@ function withHistory<T extends { object: ShownObject | null; result: string }>(
   return {
     ...result,
     result: removed ? ("removed" as const) : result.result,
-    ...(removed && { removed }),
-    ...(history.length && { history: history.slice(0, 20) }),
+    ...(removed && { removed: reportedActivity(removed) }),
+    ...(history.length && {
+      history: history.slice(0, 20).map(reportedActivity),
+    }),
   };
 }
 
@@ -726,6 +748,7 @@ async function removedWatches(
   interest?: string,
   type?: string,
   search = "",
+  conversation?: { channel: string; root: string | undefined },
 ) {
   const history = await recent(attention);
   if (!history.some(isRemoval)) return [];
@@ -742,9 +765,21 @@ async function removedWatches(
       seen.add(entry.id);
       if ((type && entry.type !== type) || !entry.id.includes(search))
         return [];
+      if (
+        conversation &&
+        (entry.delivery?.channel !== conversation.channel ||
+          entry.delivery.root !== conversation.root)
+      )
+        return [];
       const { id, interest_id, type: watchType } = entry;
       return [
-        { id, interest_id, type: watchType, status: "removed", removed: entry },
+        {
+          id,
+          interest_id,
+          type: watchType,
+          status: "removed",
+          removed: reportedActivity(entry),
+        },
       ];
     })
     .slice(0, 100);

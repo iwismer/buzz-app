@@ -92,7 +92,11 @@ type ActivityEvent =
   | { event: "fired"; wake: string; started_turn?: true }
   | { event: "completed" }
   | ({ event: "removed"; revision?: string } & RemovalSource);
-type StoredActivity = ActivityIdentity & ActivityEvent;
+type StoredActivity = ActivityIdentity &
+  (ActivityEvent & {
+    /** The watch's last delivery address, separate from the remover's. */
+    delivery?: Readonly<{ channel: string; root?: string }>;
+  });
 export type AttentionActivity =
   | Exclude<StoredActivity, { event: "fired" }>
   | (ActivityIdentity & { event: "fired"; started_turn: boolean });
@@ -238,6 +242,16 @@ export function attentionWakes(
       const { value } = object;
       const entry: StoredActivity = {
         ...event,
+        ...(event.event === "removed" &&
+        value.type !== "interest" &&
+        value.channel
+          ? {
+              delivery: {
+                channel: value.channel,
+                ...(value.root ? { root: value.root } : {}),
+              },
+            }
+          : {}),
         id: parsed.id,
         interest_id: value.type === "interest" ? parsed.id : value.interest_id,
         type: value.type,

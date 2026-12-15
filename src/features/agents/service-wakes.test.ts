@@ -337,17 +337,22 @@ it("keeps the watch and Interest removals visible from a different session using
     const handle = run.mock.calls[turn - 1]?.[0].agent;
     if (!handle) throw new Error("Expected the agent to run");
     const context: Context = { channel, root, sourceRoot };
-    return async (name: string, args: Record<string, unknown>) =>
+    return async (
+      name: string,
+      args: Record<string, unknown>,
+      scope = context,
+    ) =>
       JSON.parse(
         (await callSessionTool(
           { attention: handle.attention } as BuzzClient,
-          context,
+          scope,
           name,
           args,
         )) as string,
       );
   };
-  const first = await session("a".repeat(64), 1);
+  const deliveryRoot = "a".repeat(64);
+  const first = await session(deliveryRoot, 1);
   const removerRoot = "b".repeat(64);
   const second = await session(removerRoot, 2);
   const otherRemoverRoot = "c".repeat(64);
@@ -358,13 +363,32 @@ it("keeps the watch and Interest removals visible from a different session using
     instructions: "Watch the release.",
     expected_state: absence,
   });
-  const watch = await first("watch_add", {
-    id: "release",
+  const timer = {
     interest: "shared",
     type: "timer",
     prompt: "Check the release.",
     interval_secs: 86_400,
     expected_state: absence,
+  };
+  const watch = await first("watch_add", {
+    ...timer,
+    id: "release",
+    channel,
+    root: removerRoot,
+  });
+  const moved = await first("watch_update", {
+    id: "release",
+    root: deliveryRoot,
+    expected_state: watch.expected_state,
+  });
+  const independent = await first("watch_add", {
+    ...timer,
+    id: "independent",
+  });
+  const channelWatch = await first("watch_add", {
+    ...timer,
+    id: "channel-level",
+    channel,
   });
   await expect(
     second("watch_remove", {
@@ -375,8 +399,16 @@ it("keeps the watch and Interest removals visible from a different session using
   ).rejects.toThrow(/conflict/);
   await second("watch_remove", {
     id: "release",
-    expected_state: watch.expected_state,
+    expected_state: moved.expected_state,
     reason: "Release shipped",
+  });
+  await second("watch_remove", {
+    id: "independent",
+    expected_state: independent.expected_state,
+  });
+  await second("watch_remove", {
+    id: "channel-level",
+    expected_state: channelWatch.expected_state,
   });
   await third("interest_remove", {
     id: "shared",
@@ -398,7 +430,7 @@ it("keeps the watch and Interest removals visible from a different session using
     interest_id: "shared",
     reason: "Release shipped",
   };
-  const shown = await first("watch_show", {
+  const shown = await second("watch_show", {
     id: "release",
     interest: "shared",
   });
@@ -409,6 +441,7 @@ it("keeps the watch and Interest removals visible from a different session using
     removed: watchRemoval,
   });
   expect(shown.history).toHaveLength(1);
+  expect(shown.removed).not.toHaveProperty("delivery");
   expect(await first("interest_show", { id: "shared" })).toMatchObject({
     result: "removed",
     object: null,
@@ -421,9 +454,7 @@ it("keeps the watch and Interest removals visible from a different session using
     },
     history: expect.arrayContaining([expect.objectContaining(watchRemoval)]),
   });
-  expect(
-    await first("watch_list", { interest: "shared", status: "removed" }),
-  ).toMatchObject({
+  expect(await first("watch_list", { interest: "shared" })).toMatchObject({
     watches: [
       {
         id: "release",
@@ -433,6 +464,42 @@ it("keeps the watch and Interest removals visible from a different session using
       },
     ],
   });
+  expect(await second("watch_list", { interest: "shared" })).toMatchObject({
+    watches: [],
+  });
+  expect(
+    await second(
+      "watch_list",
+      { interest: "shared" },
+      {
+        channel,
+        root: removerRoot,
+        sourceRoot,
+        wholeChannel: true,
+      },
+    ),
+  ).toMatchObject({ watches: [] });
+  expect(
+    await first(
+      "watch_list",
+      { interest: "shared" },
+      { channel, topLevel: true },
+    ),
+  ).toMatchObject({
+    watches: [{ id: "channel-level", status: "removed" }],
+  });
+  const explicit = await second("watch_list", {
+    interest: "shared",
+    status: "removed",
+  });
+  expect(explicit.watches).toHaveLength(3);
+  expect(explicit.watches).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "release", status: "removed" }),
+      expect.objectContaining({ id: "independent", status: "removed" }),
+      expect.objectContaining({ id: "channel-level", status: "removed" }),
+    ]),
+  );
   expect(
     await first("watch_show", { id: "release", interest: "other" }),
   ).toMatchObject({ result: "not-found" });

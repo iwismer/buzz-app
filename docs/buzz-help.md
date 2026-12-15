@@ -854,6 +854,10 @@ Ask the agent to check `interest_show`, `watch_show` or `watch_list` for recent
 Attention activity on this device. The tools keep up to seven days of metadata
 about fires, turn handoffs, completions and removals, including who removed an
 item and any reason they gave.
+By default, `watch_list` shows recently removed watches whose last delivery
+address matches the current conversation. Use `status: removed` to list removed
+watches from all conversations and independent Interests, or `watch_show` to
+look up a removed watch by ID.
 An agent can list the wake-ups its watches and timers have running, queued or
 held in this copy of the app with `wake_list`. It can cancel a waiting event or
 timer wake-up with `wake_cancel`. The list lives in memory and is gone when the
