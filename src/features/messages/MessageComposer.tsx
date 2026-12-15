@@ -4164,7 +4164,8 @@ function Composer({
           recipients,
           fromPill,
         ));
-      } else if (recipients.length) {
+      } else if (recipients.length || groups.length) {
+        // A group chip alone still asks whether to add its missing people.
         // An agent only an earlier Buzz runs would not answer; offer it here first.
         const lookup = oldAgents.find(captured.recipients);
         const old = lookup instanceof Promise ? await lookup : lookup;

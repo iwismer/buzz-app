@@ -19027,7 +19027,11 @@ it("inserts a bundled provider's chip as one atom and signs it into the sent mes
 
 /** A bundled `@` provider that offers the mentionable group `@design`, and a
  * session whose relay answers `fresh` for an exact read of it. */
-function groupChips(fresh: () => Promise<readonly ChannelSummary[]>) {
+function groupChips(
+  fresh: () => Promise<readonly ChannelSummary[]>,
+  /** The viewer's channel, which only they are in, and its member adds. */
+  room?: Readonly<{ add: (channel: string, key: string) => Promise<void> }>,
+) {
   const publishes: ComposerCompletionProps["publish"][] = [];
   function Completion({ publish }: ComposerCompletionProps) {
     useLayoutEffect(() => {
@@ -19056,6 +19060,19 @@ function groupChips(fresh: () => Promise<readonly ChannelSummary[]>) {
   const empty: [] = [];
   const none = { snapshot: () => empty, subscribe: () => () => {} };
   const h = mount();
+  const viewer = "e".repeat(64);
+  const roomList = {
+    status: "ready",
+    channels: [
+      {
+        id: "channel",
+        name: "channel",
+        channelType: "stream",
+        members: [viewer],
+        viewerMembership: { pubkey: viewer, joined: true },
+      },
+    ],
+  };
   // The relay's signed metadata and roster for each group `fresh` finds.
   const findGroups = vi.fn(
     async (_ids: readonly string[]): Promise<GroupMentionReads> => {
@@ -19106,7 +19123,9 @@ function groupChips(fresh: () => Promise<readonly ChannelSummary[]>) {
       channels: {
         ...h.session.channels,
         readGroupMentions: findGroups,
+        ...(room ? { list: () => roomList } : {}),
       },
+      ...(room ? { viewer, memberAdditions: { add: room.add } } : {}),
     } as unknown as RelaySession,
   });
   let signed: readonly VerifiedGroupMention[] = [];
@@ -19200,6 +19219,37 @@ it("refuses to send a group chip it can't check, or whose current members pass 3
     "A message can notify at most 32 people, counting everyone in the groups it mentions.",
   );
   expect(over.h.messages.send).not.toHaveBeenCalled();
+});
+
+it("adds a group-only message's missing people when switched on, before it publishes with no p tags", async () => {
+  const calls: string[] = [];
+  const add = vi.fn(async (_channel: string, key: string) => {
+    calls.push(`add ${key}`);
+  });
+  const g = groupChips(
+    async () => [designGroup([first.pubkey, second.pubkey])],
+    { add },
+  );
+  g.h.messages.send.mockImplementation(() => {
+    calls.push("send");
+    expect(signedGroupMentions()).toHaveLength(1);
+    return "channel-id";
+  });
+  g.pick("Look @des");
+  fireEvent.click(
+    await screen.findByRole("switch", {
+      name: "Add the people in @design when I send",
+    }),
+  );
+  g.h.submit();
+  await waitFor(() => expect(g.h.messages.send).toHaveBeenCalledOnce());
+  // The relay's current members join, not the directory's older list.
+  expect(calls).toEqual([
+    `add ${first.pubkey}`,
+    `add ${second.pubkey}`,
+    "send",
+  ]);
+  expect(g.h.messages.send.mock.calls[0]?.[2]).toEqual([]);
 });
 
 /** A mention provider the test publishes for, over the real `@` syntax. */
