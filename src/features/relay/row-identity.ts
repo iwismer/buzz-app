@@ -51,6 +51,7 @@ function sameRow(left: ChannelMessage, right: ChannelMessage) {
     sameArray(left.attachmentSeams, right.attachmentSeams) &&
     sameArray(left.mentions, right.mentions) &&
     sameArray(left.mentionReferences ?? [], right.mentionReferences ?? []) &&
+    sameArray(left.mentionGroups ?? [], right.mentionGroups ?? []) &&
     sameArray(
       left.attachments,
       right.attachments,

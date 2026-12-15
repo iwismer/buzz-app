@@ -37,6 +37,24 @@ import { compareIds, compareMessages, eventMs } from "./message-order";
 import { freezeArray } from "../../shared/freeze-array.ts";
 import { isConvertedAudio } from "./video-preparation";
 const HEX64 = /^[0-9a-f]{64}$/;
+const GROUP_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Signed `["g", <group id>]` tags, present only when there are some. */
+export function mentionGroupsOf(event: {
+  tags: readonly (readonly string[])[];
+}) {
+  const groups = [
+    ...new Set(
+      event.tags.flatMap((tag) =>
+        tag.length === 2 && tag[0] === "g" && GROUP_ID.test(tag[1] ?? "")
+          ? [tag[1] as string]
+          : [],
+      ),
+    ),
+  ];
+  return groups.length ? { mentionGroups: freezeArray(groups) } : {};
+}
 
 function attachmentKind(
   fields: Record<string, string>,
@@ -734,6 +752,7 @@ export function foldMessages(
             ),
           ),
         ]),
+        ...mentionGroupsOf(event),
         ...(attachmentEvent !== event
           ? { attachmentSourceId: attachmentEvent.id }
           : {}),

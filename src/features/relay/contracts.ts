@@ -214,6 +214,9 @@ export type ChannelMessage = Readonly<{
   mentions: readonly string[];
   /** Signed two-field mention tags bind display only; never notification recipients. */
   mentionReferences?: readonly string[];
+  /** Group channel ids named by signed `g` tags (Mentionable groups). The
+   * group's current members are recipients; absent when there are none. */
+  mentionGroups?: readonly string[];
   /** Frozen display labels inside a forwarded copy; never notification intent. */
   mentionLabels?: readonly {
     id: string;

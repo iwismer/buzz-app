@@ -1495,6 +1495,23 @@ it("keeps signed reference identities separate from addressed recipients", () =>
   expect(row?.mentionReferences).toEqual([bob.pubkey]);
 });
 
+it("reads signed group mentions apart from people, and only valid group ids", () => {
+  const group = "33333333-3333-4333-8333-333333333333";
+  const event = message(alice, channel, "@design", 10, [
+    ["g", group],
+    ["g", group],
+    ["g", "not-a-group"],
+    ["g", group, "extra"],
+  ]);
+  const [row] = foldMessages(channel, relay.pubkey, [event]);
+  expect(row?.mentions).toEqual([]);
+  expect(row?.mentionGroups).toEqual([group]);
+  const [plain] = foldMessages(channel, relay.pubkey, [
+    message(alice, channel, "@design", 11),
+  ]);
+  expect(plain && "mentionGroups" in plain).toBe(false);
+});
+
 it.each(mentionConformance.tags.read)(
   "conforms to the portable mention tag reading contract: $name",
   (fixture) => {
