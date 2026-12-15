@@ -1905,6 +1905,7 @@ function ThreadMessages({
     !rows.some(
       (row) =>
         row.authorId !== session.viewer &&
+        !row.workflowOwnerId &&
         !row.relayedFrom &&
         !agentPubkeys.has(row.authorId),
     );
