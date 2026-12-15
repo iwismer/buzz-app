@@ -1309,9 +1309,7 @@ function MentionsDialog({
         setBase(saved);
         setHandle(saved.handle);
         setMentionable(!!saved.mentionable);
-        setNotice(
-          `Saved. Another group uses @${next}, so this one is @${saved.handle}.`,
-        );
+        setNotice(`Saved. This group's handle is now @${saved.handle}.`);
         setPending(false);
         return;
       }
@@ -1324,6 +1322,9 @@ function MentionsDialog({
         ? undefined
         : await details.load(id).catch(() => undefined);
       if (fresh && fresh.version !== base.version) {
+        setError(
+          "Someone else changed this group meanwhile. It now shows what they saved; make your change again.",
+        );
         setBase(fresh);
         setHandle(fresh.handle ?? "");
         setMentionable(!!fresh.mentionable);
