@@ -25,7 +25,6 @@ import {
 import type { ChannelSummary } from "../../features/relay/contracts";
 import {
   type ChannelDetails,
-  suggestedGroupHandle,
   validGroupHandle,
 } from "../../features/relay/channel-details-protocol";
 import { useHeaderChannel } from "../../features/relay/listed-channel";
@@ -1251,9 +1250,7 @@ function MentionsDialog({
         // An unchecked change seeds the form, so checking shows what was sent.
         const draft = details.snapshot(id)?.draft;
         setBase(loaded);
-        setHandle(
-          draft?.handle ?? loaded.handle ?? suggestedGroupHandle(loaded.name),
-        );
+        setHandle(draft?.handle ?? loaded.handle ?? "");
         setMentionable(draft?.mentionable ?? !!loaded.mentionable);
       },
       (reason) => {

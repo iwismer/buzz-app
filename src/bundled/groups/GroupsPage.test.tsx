@@ -138,7 +138,7 @@ function renamed(id: string, name: string) {
 }
 
 /** A group's metadata with extra tags added. */
-function withMetadata(id: string, extra: string[][]) {
+function withMetadata(id: string, extra: string[][], at = 1_700_000_200) {
   const metadata = events.find(
     (event) =>
       event.kind === 39000 && event.tags.some(([, value]) => value === id),
@@ -146,7 +146,7 @@ function withMetadata(id: string, extra: string[][]) {
   return signed(relay, {
     kind: 39000,
     content: "",
-    created_at: 1_700_000_200,
+    created_at: at,
     tags: [...(metadata?.tags ?? []), ...extra],
   });
 }
@@ -466,6 +466,10 @@ it("offers mention settings only where the relay advertises them", async () => {
 
 it("lets an owner make a group mentionable with a handle, and checks an unconfirmed change", async () => {
   const user = userEvent.setup();
+  // The relay publishes every group's handle; the page never makes one up.
+  later.push(
+    withMetadata(design, [["handle", "design-reviews"]], 1_700_000_150),
+  );
   setup(design, { mentionableGroups: true });
   await screen.findByText("Priya Raman");
   await user.click(screen.getByRole("button", { name: "Group options" }));
@@ -474,7 +478,6 @@ it("lets an owner make a group mentionable with a handle, and checks an unconfir
   const handle = await within(dialog).findByRole("textbox", {
     name: "Handle",
   });
-  // A group without a handle starts from one made from its name.
   expect(handle).toHaveValue("design-reviews");
   const toggle = within(dialog).getByRole("switch", {
     name: "Anyone can mention this group",

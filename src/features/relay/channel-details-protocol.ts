@@ -75,20 +75,8 @@ export function validGroupHandle(handle: string): boolean {
   return GROUP_HANDLE.test(handle);
 }
 
-/** A handle the relay would accept, made from a group name: lowercase, with
- * every run of other characters turned into one hyphen. */
-export function suggestedGroupHandle(name: string): string {
-  return name
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64)
-    .replace(/-+$/, "");
-}
-
-/** The handle a group's metadata publishes, if it is a valid one. */
+/** The handle a group's metadata publishes, if it is a valid one. The relay
+ * always publishes it; clients never derive one from the name. */
 export function groupHandle(event: RelayEvent): string | undefined {
   const handle = exactLifecycleTag(event, "handle");
   return handle !== undefined && validGroupHandle(handle) ? handle : undefined;

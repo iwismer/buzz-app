@@ -7,7 +7,6 @@ import {
   canonicalDetailsName,
   detailsSettings,
   detailsTemplate,
-  suggestedGroupHandle,
   validateDetailsTemplate,
 } from "./channel-details-protocol";
 import { PublishRejected } from "./outbox";
@@ -1454,15 +1453,5 @@ describe("group mention settings", () => {
     expect(() =>
       detailsTemplate(id, { ...draft, handle: "Not Valid" }, draft),
     ).toThrow("lowercase");
-  });
-
-  it.each([
-    ["Design Team", "design-team"],
-    ["  #Ops & On-call!! ", "ops-on-call"],
-    ["Équipe", "equipe"],
-    ["!!!", ""],
-    ["a".repeat(70), "a".repeat(64)],
-  ])("suggests a handle for %j", (name, handle) => {
-    expect(suggestedGroupHandle(name)).toBe(handle);
   });
 });
