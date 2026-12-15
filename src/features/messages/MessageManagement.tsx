@@ -864,6 +864,11 @@ function DeleteMessageDialog({
         const item = session.outbox
           ?.snapshot()
           .find((item) => item.event.id === row.id);
+        // Another window already removed it from this device.
+        if (session.outbox && !item) {
+          close();
+          return;
+        }
         if (!session.outbox || !discardable(session, row, item))
           throw new Error(
             "This message’s delivery changed. Cancel to see its current status.",

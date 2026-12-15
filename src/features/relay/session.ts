@@ -483,18 +483,31 @@ export function createRelaySession(
           options.outboxStorage ??
             browserOutboxStorage(transportPartition(transport)),
           {
+            queueStorage:
+              options.sendQueueStorage ??
+              browserSendQueueStorage(transportPartition(transport)),
+            readIds: (ids, signal) =>
+              verified.read(
+                [
+                  {
+                    ids: [...ids],
+                    authors: [transport.viewer],
+                    limit: ids.length,
+                  },
+                ],
+                { signal, priority: "background" },
+              ),
             ...(options.deliveryTimeoutMs
               ? { timeoutMs: options.deliveryTimeoutMs }
               : {}),
             profiling,
             clock,
             notifyListener: notify,
-            queueStorage:
-              options.sendQueueStorage ??
-              browserSendQueueStorage(transportPartition(transport)),
-            onAccepted: (event, acknowledged) => {
-              // Product feedback is accepted into a private sidecar, not queryable history.
-              if (event.kind !== PRODUCT_FEEDBACK_KIND) confirm(event);
+            onAccepted: (event, acknowledged, settled) => {
+              // Product feedback is accepted into a private sidecar, not
+              // queryable history; the send queue confirms its own writes.
+              if (!settled && event.kind !== PRODUCT_FEEDBACK_KIND)
+                confirm(event);
               // An `unknown` attempt waits for confirm() to read it back.
               if (acknowledged) {
                 ownerMentionStore?.confirm(event, canConfirmOwnerMentions);
@@ -5126,6 +5139,7 @@ export function createRelaySession(
       if (!continuous) invalidateLegacyWorkspaces();
       sidebarPreferences.reconnect(continuous);
       scheduledSends?.reconnected();
+      writes?.reconnected();
       repairUnread(continuous);
       // Only while this same connection is still up.
       if (generation === liveGeneration && memoryConnected)

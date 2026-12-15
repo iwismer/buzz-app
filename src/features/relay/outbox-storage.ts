@@ -129,6 +129,16 @@ export function browserOutboxStorage(scope: string): OutboxStorage {
       }
       return records;
     },
+    subscribe(listener) {
+      // The channel this window posts on, which never hears its own posts.
+      if (!changes) return () => {};
+      const receive = () => listener();
+      changes.addEventListener("message", receive);
+      return () => changes.removeEventListener("message", receive);
+    },
+    adopt(records) {
+      for (const record of records) persisted.set(record.event.id, record);
+    },
     async has(ids) {
       const db = await open();
       return new Promise<ReadonlySet<string>>((resolve, reject) => {

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { OLD_EVENT_NOT_FOUND } from "../relay/outbox";
 import { READ_STATE_TIMESTAMP_REFUSAL } from "../relay/read-state-host";
+import { EXPIRED_ERROR } from "../relay/send-queue";
 import { deliveryFeedback, tooOldToRetry } from "./delivery";
 
 it("keeps unconfirmed optimistic messages quiet for ten seconds", () => {
@@ -14,7 +15,15 @@ it("keeps unconfirmed optimistic messages quiet for ten seconds", () => {
 it("shows a failed send at once, inside the grace", () => {
   expect(
     deliveryFeedback({ delivery: "failed", createdAt: 100 }, 100_000),
-  ).toBe("Couldn’t send this message.");
+  ).toBe("Not sent.");
+});
+it("says Retry sends a new copy when a send expired before any attempt", () => {
+  expect(
+    deliveryFeedback(
+      { delivery: "failed", deliveryError: EXPIRED_ERROR, createdAt: 100 },
+      100_000,
+    ),
+  ).toBe(EXPIRED_ERROR);
 });
 it("never adds success labels to confirmed or remote messages", () => {
   expect(
@@ -24,7 +33,7 @@ it("never adds success labels to confirmed or remote messages", () => {
 });
 it("distinguishes rejection from delayed confirmation", () => {
   expect(deliveryFeedback({ delivery: "failed", createdAt: 100 }, 110000)).toBe(
-    "Couldn’t send this message.",
+    "Not sent.",
   );
   expect(
     deliveryFeedback({ delivery: "accepted", createdAt: 100 }, 110000),

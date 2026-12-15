@@ -82,7 +82,7 @@ export type ComposerSession = Pick<
   outbox:
     | Pick<
         NonNullable<RelaySession["outbox"]>,
-        "supports" | "snapshot" | "subscribe" | "retry"
+        "supports" | "snapshot" | "subscribe" | "retry" | "unsent"
       >
     | undefined;
   attachments:

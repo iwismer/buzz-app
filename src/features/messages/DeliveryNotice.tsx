@@ -1,5 +1,8 @@
 import { Button } from "../../shared/design-system/ui/Button";
-import { ArrowsClockwiseIcon } from "../../shared/design-system/icons";
+import {
+  ArrowsClockwiseIcon,
+  TrashIcon,
+} from "../../shared/design-system/icons";
 import { useEffect, useState } from "react";
 import type { ChannelMessage } from "../relay/contracts";
 import { DELIVERY_GRACE_MS, deliveryFeedback, tooOldToRetry } from "./delivery";
@@ -8,9 +11,12 @@ import styles from "./Messages.module.css";
 export function DeliveryNotice({
   row,
   retry,
+  discard,
 }: {
   row: ChannelMessage;
   retry?: ((id: string) => void) | undefined;
+  /** Removes an unsent message from this device's outbox. */
+  discard?: ((id: string) => Promise<void> | void) | undefined;
 }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -36,9 +42,19 @@ export function DeliveryNotice({
     !tooOldToRetry(row) &&
     (row.delivery === "failed" || row.delivery === "unknown") &&
     retry;
+  // A message that was not sent says so where it sits, with what to do.
+  const failed = row.delivery === "failed";
+  const fail = (error: unknown) =>
+    setRefusal({
+      delivery: row.delivery,
+      reason: error instanceof Error ? error.message : String(error),
+    });
   return (
     <div className={styles.delivery}>
-      <span role="status" className={canRetry ? "sr-only" : undefined}>
+      <span
+        role="status"
+        className={canRetry && !failed ? "sr-only" : undefined}
+      >
         {feedback}
       </span>
       {canRetry && (
@@ -50,14 +66,25 @@ export function DeliveryNotice({
             try {
               retry(row.id);
             } catch (error) {
-              setRefusal({
-                delivery: row.delivery,
-                reason: error instanceof Error ? error.message : String(error),
-              });
+              fail(error);
             }
           }}
         >
           <ArrowsClockwiseIcon size={12} aria-hidden="true" /> Retry
+        </Button>
+      )}
+      {failed && discard && (
+        <Button
+          size="inline"
+          variant="ghost"
+          title="Removes this message from this device only."
+          onClick={() => {
+            Promise.resolve()
+              .then(() => discard(row.id))
+              .catch(fail);
+          }}
+        >
+          <TrashIcon size={12} aria-hidden="true" /> Discard from this device
         </Button>
       )}
     </div>

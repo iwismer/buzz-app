@@ -24,6 +24,7 @@ import {
 import { ApiPaused } from "./http-admission";
 import { keypair, message, nativeSignatureChecks, signed } from "./testing";
 import { createOutbox, type OutgoingEvent, PublishRejected } from "./outbox";
+import { memorySendQueueStorage } from "./send-queue-storage";
 import { createMessages } from "./messages";
 import { createRelaySession } from "./session";
 import { NeedsHistoryChoice } from "./direct-messages";
@@ -624,20 +625,17 @@ it("cancellation fences a late native response and prevents undispatched work", 
   await expect(request).rejects.toMatchObject({ name: "AbortError" });
 });
 
-it("restores uncertain native delivery and retries the exact signed event without signing it again", async () => {
-  let records: readonly OutgoingEvent[] = [];
-  const storage = {
-    load: () => structuredClone(records),
-    save: (next: readonly OutgoingEvent[]) => {
-      records = structuredClone(next);
-    },
-  };
+it("restores uncertain native delivery and resends the exact signed event without signing it again", async () => {
+  const storage = { load: () => [], save: () => {} };
+  const queueStorage = memorySendQueueStorage();
   const first = await connectNativeTransport(community);
   assert.exists(first.writer);
   respond = () => {
     throw new Error("Receipt lost after dispatch");
   };
-  const one = createOutbox(viewer.pubkey, first.writer, storage);
+  const one = createOutbox(viewer.pubkey, first.writer, storage, {
+    queueStorage,
+  });
   owners.push(one);
   await one.outbox.ready();
   const id = one.outbox.send({
@@ -645,23 +643,25 @@ it("restores uncertain native delivery and retries the exact signed event withou
     content: "recover me",
     tags: [["h", "channel"]],
   });
-  await vi.waitFor(() => expect(records[0]?.delivery).toBe("unknown"));
+  await vi.waitFor(() =>
+    expect(requests.filter((r) => r.path === "/events")).toHaveLength(1),
+  );
   const published = JSON.parse(
     requests.find((r) => r.path === "/events")?.body ?? "null",
   );
+  expect(published.id).toBe(id);
   one.dispose();
   vi.mocked(invoke).mockClear();
   const second = await connectNativeTransport(community);
   assert.exists(second.writer);
   respond = () => ({ body: { accepted: true, event_id: published.id } });
-  const two = createOutbox(viewer.pubkey, second.writer, storage);
+  const two = createOutbox(viewer.pubkey, second.writer, storage, {
+    queueStorage,
+  });
   owners.push(two);
   await two.outbox.ready();
-  expect(two.outbox.snapshot()[0]?.delivery).toBe("unknown");
-  two.outbox.retry(id);
-  await vi.waitFor(() =>
-    expect(two.outbox.snapshot()[0]?.delivery).toBe("accepted"),
-  );
+  // The restored send goes out again on its own and lands.
+  await vi.waitFor(() => expect(two.outbox.snapshot()).toEqual([]));
   expect(
     requests
       .filter((r) => r.path === "/events")
@@ -675,7 +675,16 @@ it("restores uncertain native delivery and retries the exact signed event withou
 it.each(["missing", "offline"])(
   "keeps expired delivery unknown after %s readback",
   async (failure) => {
-    const event = message(viewer, "channel", "expired intent", 1699999000);
+    // Messages expire in the send queue instead; reactions keep this path.
+    const event = signed(viewer, {
+      kind: 7,
+      content: "+",
+      created_at: 1699999000,
+      tags: [
+        ["h", "channel"],
+        ["e", "a".repeat(64)],
+      ],
+    });
     let records: readonly OutgoingEvent[] = [
       { event, signed: event, delivery: "unknown" },
     ];

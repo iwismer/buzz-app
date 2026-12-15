@@ -2292,6 +2292,9 @@ function Composer({
   useLayoutEffect(() => {
     if (!canBroadcast || !presented || emptyDraft) setAlsoSendToChannel(false);
   }, [canBroadcast, presented, emptyDraft]);
+  const unsent = useSyncExternalStore(outbox?.subscribe ?? noUpdates, () =>
+    unsentHere(outbox, channelId),
+  );
   const emojiCatalog = useSyncExternalStore(
     session.emoji.subscribe,
     session.emoji.snapshot,
@@ -5917,6 +5920,11 @@ function Composer({
               Compacting session…
             </p>
           )}
+          {!editing.target && unsent > 0 && (
+            <p className={styles.composerStatus} role="status">
+              {unsent} unsent here
+            </p>
+          )}
           {pasteTooLong && (
             <p id={`${inputId}-paste-error`} role="alert">
               This paste would make your message too long.{" "}
@@ -6077,6 +6085,23 @@ function useEqualList<T>(
     return list;
   }
   return kept;
+}
+
+const noUpdates = () => () => {};
+/** This conversation's unsent count, once one of them needs Retry or
+ * Discard. A send still in progress shows nothing. */
+function unsentHere(outbox: ComposerSession["outbox"], channelId: string) {
+  if (!outbox?.unsent) return 0;
+  const waiting = outbox
+    .snapshot()
+    .some(
+      (item) =>
+        (item.delivery === "failed" || item.delivery === "unknown") &&
+        item.event.tags.some(
+          ([name, value]) => name === "h" && value === channelId,
+        ),
+    );
+  return waiting ? outbox.unsent(channelId) : 0;
 }
 
 /** Retain the last preview for collapse; context semantics clear immediately. */

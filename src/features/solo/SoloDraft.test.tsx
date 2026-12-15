@@ -2572,6 +2572,15 @@ it.each([false, true])(
       viewer.pubkey,
       { kinds: [9, 9007], sign, publish },
       { load: () => [], save() {} },
+      {
+        // As the session does: a starting chat's message waits for its create.
+        holdPublish: (event) =>
+          event.kind === 9
+            ? channelWrites.starting(
+                event.tags.find(([name]) => name === "h")?.[1] ?? "",
+              )
+            : undefined,
+      },
     );
     const lifetime = new AbortController();
     writeView("real-creation", "solo:settings", {

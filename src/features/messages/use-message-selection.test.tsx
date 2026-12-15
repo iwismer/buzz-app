@@ -146,11 +146,11 @@ it("keeps a managed quote through outbox settlement but rejects conversation and
     });
     await waitFor(() => expect(publish).toHaveBeenCalledOnce());
     await act(async () => accept());
+    // The acknowledged send is delivered and leaves the outbox.
     await waitFor(() =>
       expect(
-        first.session.outbox?.snapshot().find((item) => item.event.id === id)
-          ?.delivery,
-      ).toBe("accepted"),
+        first.session.outbox?.snapshot().some((item) => item.event.id === id),
+      ).toBe(false),
     );
     expect(quoteSelection(quote)).toBe(true);
     expect(insertQuote).toHaveBeenCalledExactlyOnceWith(

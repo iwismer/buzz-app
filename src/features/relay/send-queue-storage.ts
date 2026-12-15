@@ -18,6 +18,8 @@ export interface SendQueueStorage {
   /** Takes this write's lock only if no window holds it; resolves to its
    * release, or to undefined. */
   tryLock?(id: string): Promise<(() => void) | undefined>;
+  /** Calls `listener` with the IDs another window's write changed. */
+  subscribe?(listener: (ids: readonly string[]) => void): () => void;
   close?(): void;
 }
 export type SendQueueRow = {
@@ -127,6 +129,12 @@ export function browserSendQueueStorage(scope: string): SendQueueStorage {
   let database: Promise<IDBDatabase> | undefined;
   // Reopens after `close`, so a later write still lands.
   const open = () => (database ??= openDatabase());
+  let changes: BroadcastChannel | undefined;
+  const channel = () => {
+    if (typeof BroadcastChannel === "undefined") return undefined;
+    if (!changes) changes = new BroadcastChannel(`buzz-outbox-v3:${scope}`);
+    return changes;
+  };
   const childKeys = (ops: IDBObjectStore, parent: string) =>
     ops.index("targets").getAllKeys(IDBKeyRange.only([scope, parent]));
   const childIds = (keys: IDBValidKey[]) =>
@@ -217,6 +225,11 @@ export function browserSendQueueStorage(scope: string): SendQueueStorage {
       } catch (error) {
         throw changed ? new RowChanged() : error;
       }
+      channel()?.postMessage([
+        ...(change.insert ?? []).map((op) => op.id),
+        ...(change.update ?? []).map((op) => op.id),
+        ...(change.remove ?? []),
+      ]);
       return missing;
     },
     lock(id, run) {
@@ -238,7 +251,19 @@ export function browserSendQueueStorage(scope: string): SendQueueStorage {
           .catch(reject);
       });
     },
+    subscribe(listener) {
+      const listening = channel();
+      if (!listening) return () => {};
+      const receive = (message: MessageEvent<unknown>) => {
+        if (Array.isArray(message.data))
+          listener(message.data.filter(isEventId));
+      };
+      listening.addEventListener("message", receive);
+      return () => listening.removeEventListener("message", receive);
+    },
     close() {
+      changes?.close();
+      changes = undefined;
       const db = database;
       database = undefined;
       void db?.then(

@@ -4385,7 +4385,7 @@ it("never publishes a background send after its session closes", async () => {
   expect(h.sign).not.toHaveBeenCalled();
 });
 
-it("retries publish-unknown attachment sends with the same signed event and no re-upload", async () => {
+it("retries an uncertain attachment send with the same signed event and no re-upload", async () => {
   let attempts = 0;
   const h = await mountUploadComposer({
     publish: async () => {
@@ -4399,13 +4399,13 @@ it("retries publish-unknown attachment sends with the same signed event and no r
   await act(async () => {
     h.uploadCalls[0]?.result.resolve(uploadDescriptor());
   });
-  await waitFor(() =>
-    expect(h.owner.session.outbox?.snapshot()[0]?.delivery).toBe("unknown"),
-  );
+  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
   const firstEvent = h.publish.mock.calls[0]?.[0];
   if (!firstEvent) throw new Error("Missing first publish");
-  h.owner.session.messages.retry(firstEvent.id);
-  await waitFor(() => expect(h.publish).toHaveBeenCalledTimes(2));
+  // An uncertain outcome sends again after a backoff.
+  await waitFor(() => expect(h.publish).toHaveBeenCalledTimes(2), {
+    timeout: 3000,
+  });
   expect(h.publish.mock.calls[1]?.[0]).toEqual(firstEvent);
   expect(h.sign).toHaveBeenCalledTimes(1);
   expect(h.uploadCalls).toHaveLength(1);

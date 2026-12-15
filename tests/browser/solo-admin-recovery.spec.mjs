@@ -150,6 +150,6 @@ test("an expired setup no longer blocks the chat's next message", async ({
     await expect.poll(() => published(app, 9).length).toBe(index + 1);
     expect(published(app, 9)[index].event.content).toBe(text);
   }
-  await expect(page.getByText("Couldn’t send this message.")).toHaveCount(1);
+  await expect(page.getByText("Not sent.")).toHaveCount(1);
   expect(published(app, 9000)).toEqual([]);
 });

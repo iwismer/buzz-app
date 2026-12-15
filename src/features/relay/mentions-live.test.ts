@@ -10,7 +10,6 @@ import {
 } from "./testing";
 import { matchesEvent } from "./projection";
 import { createRelayProfiler } from "./profiling";
-import { deliveryFeedback } from "../messages/delivery";
 import type { EventTemplate } from "nostr-tools";
 import type { ReadFilter, RelayEvent } from "./events";
 import type { OutgoingEvent } from "./outbox";
@@ -251,7 +250,7 @@ it("local rejection on retry does not prove an earlier dispatched event was unse
   h.loseAck();
   const id = h.session.messages.send("c", "@Agent", [h.agent.pubkey]);
   await vi.advanceTimersByTimeAsync(0);
-  expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("unknown");
+  expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("sending");
   h.removeAgent();
   h.session.channels.refreshList?.();
   await vi.advanceTimersByTimeAsync(0);
@@ -259,20 +258,12 @@ it("local rejection on retry does not prove an earlier dispatched event was unse
   await vi.advanceTimersByTimeAsync(0);
   expect(h.publish).toHaveBeenCalledTimes(1);
   expect(h.sign).toHaveBeenCalledTimes(1);
-  const operation = h.session.outbox?.snapshot()[0];
-  assert.exists(operation);
-  expect(operation.delivery).toBe("unknown");
-  expect(operation.error).toMatch(/^Retry blocked:/);
-  expect(
-    deliveryFeedback(
-      {
-        delivery: operation.delivery,
-        deliveryError: operation.error,
-        createdAt: operation.event.created_at,
-      },
-      Date.now() + 10001,
-    ),
-  ).toMatch(/not yet confirmed.*Retry blocked/);
+  // The refusal keeps the first signed event, so a read-back can still find
+  // it; the first attempt may have landed.
+  expect(h.session.outbox?.snapshot()[0]).toMatchObject({
+    delivery: "unknown",
+    signed: h.publish.mock.calls[0]?.[0],
+  });
 });
 it("successful fresh roster must not be blocked by optional channel metadata failure", async () => {
   const h = setup();
@@ -460,7 +451,6 @@ it("signed retry re-reads membership rather than reusing the first attempt's pre
   expect(h.session.outbox?.snapshot()[0]).toMatchObject({
     delivery: "unknown",
     signed: event,
-    error: expect.stringMatching(/^Retry blocked:/),
   });
 });
 it("a failed live route still permits a fresh positive finite roster preflight", async () => {
@@ -475,7 +465,7 @@ it("a failed live route still permits a fresh positive finite roster preflight",
 
 // Independent review regression: timeout is owned by the outbox deadline, not
 // by whether the asynchronous preflight has managed to reject yet.
-it("first preflight deadline is unsent and never starts confirmation reads", async () => {
+it("a preflight deadline sends again, never from the stale preflight", async () => {
   const h = setup();
   await established(h);
   h.holdPreflight();
@@ -484,46 +474,41 @@ it("first preflight deadline is unsent and never starts confirmation reads", asy
   expect(h.preflights).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(10001);
   expect(h.publish).not.toHaveBeenCalled();
-  expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("failed");
-  expect(
-    h.query.mock.calls.some(([filters]) =>
-      filters.some((f) => f.ids?.includes(id)),
-    ),
-  ).toBe(false);
+  expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("sending");
   h.preflights[0]?.resolve([
     roster(h.relay, "c", [h.viewer.pubkey, h.agent.pubkey]),
   ]);
-  await vi.advanceTimersByTimeAsync(20000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(h.publish).not.toHaveBeenCalled();
-  expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("failed");
-  expect(
-    h.query.mock.calls.some(([filters]) =>
-      filters.some((f) => f.ids?.includes(id)),
-    ),
-  ).toBe(false);
+  // The next attempt after its backoff reads membership again.
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(h.preflights).toHaveLength(2);
+  h.preflights[1]?.resolve([
+    roster(h.relay, "c", [h.viewer.pubkey, h.agent.pubkey]),
+  ]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(h.publish).toHaveBeenCalledOnce();
+  expect(h.publish.mock.calls[0]?.[0].id).toBe(id);
+  expect(h.session.outbox?.snapshot()).toEqual([]);
 });
-it.each(["unknown", "accepted"] as const)(
-  "preflight deadline preserves earlier %s delivery and exact retry identity",
-  async (prior) => {
-    const h = setup();
-    await established(h);
-    if (prior === "unknown") h.loseAck();
-    const id = h.session.messages.send("c", "@Agent", [h.agent.pubkey]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.session.outbox?.snapshot()[0]?.delivery).toBe(prior);
-    const event = h.publish.mock.calls[0]?.[0];
-    h.holdPreflight();
-    h.session.messages.retry(id);
-    await vi.advanceTimersByTimeAsync(10001);
-    expect(h.session.outbox?.snapshot()[0]).toMatchObject({
-      delivery: prior,
-      signed: event,
-      error: expect.stringMatching(/^Retry failed:/),
-    });
-    expect(h.publish).toHaveBeenCalledTimes(1);
-    expect(h.sign).toHaveBeenCalledTimes(1);
-  },
-);
+it("a preflight deadline on a resend keeps the exact signed event", async () => {
+  const h = setup();
+  await established(h);
+  h.loseAck();
+  const id = h.session.messages.send("c", "@Agent", [h.agent.pubkey]);
+  await vi.advanceTimersByTimeAsync(0);
+  const event = h.publish.mock.calls[0]?.[0];
+  assert.exists(event);
+  h.holdPreflight();
+  h.session.messages.retry(id);
+  await vi.advanceTimersByTimeAsync(10001);
+  expect(h.session.outbox?.snapshot()[0]).toMatchObject({
+    delivery: "sending",
+    signed: event,
+  });
+  expect(h.publish).toHaveBeenCalledTimes(1);
+  expect(h.sign).toHaveBeenCalledTimes(1);
+});
 
 it.each(["reconnect", "clear", "removal"] as const)(
   "final dispatch check fences %s after preparation resolves",
@@ -568,7 +553,9 @@ it("a deadline in the preparation continuation cannot publish or leave sending s
   h.session.messages.send("c", "@Agent", [h.agent.pubkey]);
   await vi.advanceTimersByTimeAsync(10002);
   expect(h.publish).not.toHaveBeenCalled();
-  expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("failed");
+  expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("sending");
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(h.publish).toHaveBeenCalledOnce();
 });
 
 // `outbox.sendWaiting`: a send no one watches, such as a prompt a plugin queues
@@ -631,14 +618,12 @@ it("a waiting send is saved without a relay call, outlasts a stalled membership 
   expect(entry(h, id)).toMatchObject({ delivery: "sending", recovery });
   expect(reads(h, before).membership).toBeGreaterThan(1);
   expect(reads(h, before).foreground).toBe(0);
-  // Waiting takes no delivery slot, so an ordinary message still goes out.
+  // A later message in its conversation waits behind it.
   for (const key of ["prompt:2", "prompt:3", "prompt:4"])
     waitingSend(h, undefined, { key, value: "request" });
   h.session.messages.send("c", "plain");
   await vi.advanceTimersByTimeAsync(0);
-  expect(h.publish.mock.calls.map(([event]) => event.content)).toEqual([
-    "plain",
-  ]);
+  expect(h.publish).not.toHaveBeenCalled();
   h.releasePreflights();
   await vi.advanceTimersByTimeAsync(40_000);
   expect(
@@ -736,33 +721,6 @@ it.each(["recipient", "sender"] as const)(
     expect(entry(h, id)).toMatchObject({ delivery: "failed", refused: true });
   },
 );
-it("a waiting send leaves a free slot to a queued ordinary message", async () => {
-  const h = setup();
-  await established(h);
-  h.holdPublish();
-  for (const text of ["one", "two", "three"])
-    h.session.messages.send("c", text);
-  await vi.advanceTimersByTimeAsync(0);
-  const id = waitingSend(h);
-  h.session.messages.send("c", "four");
-  await vi.advanceTimersByTimeAsync(0);
-  expect(h.publish).toHaveBeenCalledTimes(3);
-  h.publishes.shift()?.();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(h.publish.mock.calls.map(([event]) => event.content)).toEqual([
-    "one",
-    "two",
-    "three",
-    "four",
-  ]);
-  for (const release of h.publishes.splice(0)) release();
-  await vi.advanceTimersByTimeAsync(0);
-  h.publishes.shift()?.();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(
-    h.publish.mock.calls.filter(([event]) => event.id === id),
-  ).toHaveLength(1);
-});
 it("a waiting send fails, unpublished, once the relay would refuse it as too old", async () => {
   const h = setup();
   await established(h);

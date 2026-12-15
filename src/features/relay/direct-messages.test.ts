@@ -166,7 +166,7 @@ it("opens using signed exact membership, then confirms the regular outbox messag
     expect(confirmed).toBe(false);
     release();
     await done;
-    expect(t.dm.delivery(message)).toBe("accepted");
+    expect(t.dm.delivery(message)).toBe("seen");
   } finally {
     t.owner.dispose();
   }

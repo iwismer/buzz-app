@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import { test as appTest } from "./fixture.mjs";
+import { hoverMessage } from "./message-actions.mjs";
 import { open } from "./timeline.mjs";
 
 // Browser boundary: the real journal storage survives a reload, and a send
@@ -16,9 +17,22 @@ appTest.describe("app delivery removal", () => {
         const event = request.postDataJSON();
         if (!["Lost send", "Late send"].includes(event.content))
           return route.continue();
-        lost.set(event.content, { id: event.id, request });
-        // The connection drops mid-send: no answer ever arrives, so the
-        // delivery deadline leaves it unconfirmed.
+        if (!lost.has(event.content)) {
+          // The connection drops mid-send: no answer ever arrives, so the
+          // relay may hold it.
+          lost.set(event.content, { id: event.id, request });
+          return;
+        }
+        // The resend is refused, which cannot undo the first attempt.
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            accepted: false,
+            event_id: event.id,
+            message: "blocked: fixture refusal",
+          }),
+        });
       });
       const editor = page.getByRole("textbox", {
         name: "Message #Alpha",
@@ -28,16 +42,15 @@ appTest.describe("app delivery removal", () => {
         page
           .locator("[data-channel-timeline] [data-message-id]")
           .filter({ hasText: text });
+      // A refused message holds its conversation, so each goes in turn.
       for (const text of ["Lost send", "Late send"]) {
         await editor.fill(text);
         await editor.press("Enter");
         await expect(
           row(text).getByRole("button", { name: "Retry", exact: true }),
         ).toBeVisible({ timeout: 15000 });
-      }
-      await page.unroute("**/api/relay/**/publish");
-      for (const text of ["Lost send", "Late send"]) {
         // Keyboard reaches the action on a send that may never arrive.
+        await hoverMessage(row(text));
         const trigger = row(text).getByRole("button", {
           name: "More message actions",
         });
@@ -56,6 +69,7 @@ appTest.describe("app delivery removal", () => {
         await expect(confirmation).toHaveCount(0);
         await expect(row(text)).toHaveCount(0);
       }
+      await page.unroute("**/api/relay/**/publish");
       // The dropped request still reaches the relay after its removal.
       const late = lost.get("Late send").request;
       const delivered = await page.request.fetch(late.url(), {

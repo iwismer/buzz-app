@@ -1,5 +1,6 @@
 import type { ChannelMessage } from "../relay/contracts";
 import { OLD_EVENT_NOT_FOUND } from "../relay/outbox";
+import { EXPIRED_ERROR } from "../relay/send-queue";
 
 export const DELIVERY_GRACE_MS = 10_000;
 export function deliveryFeedback(
@@ -15,12 +16,15 @@ export function deliveryFeedback(
   )
     return undefined;
   if (tooOldToRetry(row)) return TOO_OLD_TO_RETRY;
-  if (row.delivery === "failed") return "Couldn’t send this message.";
+  // Past its deadline, Retry sends a new copy; say so.
+  if (row.delivery === "failed")
+    return row.deliveryError === EXPIRED_ERROR ? EXPIRED_ERROR : NOT_SENT;
   return row.deliveryError
     ? `Delivery not yet confirmed. ${row.deliveryError}`
     : "Delivery not yet confirmed.";
 }
 
+export const NOT_SENT = "Not sent.";
 export const TOO_OLD_TO_RETRY =
   "This message is too old to retry. If it’s not in the conversation, send it again as a new message.";
 /** This device refused to resend a message the relay would refuse as too

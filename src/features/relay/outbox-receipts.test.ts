@@ -1,5 +1,6 @@
 import { assert, afterEach, expect, it, vi } from "vitest";
 import { createOutbox, PublishRejected, type OutgoingEvent } from "./outbox";
+import { memorySendQueueStorage } from "./send-queue-storage";
 import type { RelayEvent } from "./events";
 import { flush, keypair, signed } from "./testing";
 import { readReceiptText } from "./receipt";
@@ -20,8 +21,14 @@ function setup(timeoutMs = 10000) {
   const sign = vi.fn(async (template) =>
     signed(key, structuredClone(template)),
   );
+  const queueStorage = memorySendQueueStorage();
   const publish = vi.fn((event: RelayEvent, abort: AbortSignal) => {
-    expect(saved.find((row) => row.signed?.id === event.id)).toBeDefined();
+    expect(
+      saved.find((row) => row.signed?.id === event.id) ??
+        (queueStorage.rows() as { signed?: RelayEvent }[]).find(
+          (row) => row.signed?.id === event.id,
+        ),
+    ).toBeDefined();
     published = event;
     signal = abort;
     return new Promise<string>((resolve, fail) => {
@@ -39,6 +46,7 @@ function setup(timeoutMs = 10000) {
     needsReceipt: (event) => [30620, 46020, 5].includes(event.kind),
     onReceipt,
     timeoutMs,
+    queueStorage,
   });
   owners.push(owner);
   return {

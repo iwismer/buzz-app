@@ -959,15 +959,11 @@ test("built Messages gallery renders isolated product states and follows viewer 
     .getByRole("button", { name: "Delivery states", exact: true })
     .click();
   const failed = gallery.getByRole("region", { name: "Failed", exact: true });
-  await expect(failed.getByRole("status")).toHaveText(
-    "Couldn’t send this message.",
-  );
+  await expect(failed.getByRole("status")).toHaveText("Not sent.");
   await failed.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(failed.getByRole("status")).toHaveCount(0);
   await gallery.getByRole("button", { name: "Reset examples" }).click();
-  await expect(failed.getByRole("status")).toHaveText(
-    "Couldn’t send this message.",
-  );
+  await expect(failed.getByRole("status")).toHaveText("Not sent.");
   await gallery
     .getByRole("button", { name: "Conversation context", exact: true })
     .click();

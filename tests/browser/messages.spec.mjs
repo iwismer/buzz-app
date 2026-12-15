@@ -588,9 +588,9 @@ test("shared thread UI auto-loads, follows live replies, retries and isolates re
     await draft.fill("reject second reply");
     await draft.press("Enter");
     await expect(draft).toHaveJSProperty("value", "");
-    await expect(
-      panel.getByText("Couldn’t send this message.", { exact: true }),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(panel.getByText("Not sent.", { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
     await panel.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(
       panel.getByRole("button", { name: "Retry", exact: true }),

@@ -1914,7 +1914,8 @@ test("real outbox creates, invites and sends", async () => {
       expect(
         owner.local.snapshot().find((row) => row.event.id === messageId)
           ?.delivery,
-      ).toBe("accepted"),
+        // The send queue settles a message on the relay's acceptance.
+      ).toBe("seen"),
     );
     expect(h.publications.map((event) => event.kind)).toEqual([
       9007, 9007, 9000, 9,

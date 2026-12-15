@@ -6,6 +6,7 @@ import {
 } from "../agents/local-activity";
 import { finalizeEvent, getPublicKey } from "nostr-tools";
 import { createOutbox } from "../relay/outbox";
+import { memorySendQueueStorage } from "../relay/send-queue-storage";
 import { createAgentActivity } from "../agents/activity";
 import { followUpQueue } from "./follow-up-queue";
 
@@ -375,14 +376,16 @@ it("activates the real observer before deciding and waits for its live snapshot"
 });
 
 it("only releases a failed Outbox wait after durable dismissal", async () => {
-  const save = vi.fn(async () => {});
+  const queueStorage = memorySendQueueStorage();
+  const save = vi.spyOn(queueStorage, "write");
   const sign = vi.fn(async () => {
     throw new Error("Signing failed");
   });
   const owner = createOutbox(
     "a".repeat(64),
     { sign, publish: async () => {} },
-    { load: () => [], save },
+    { load: () => [], save: async () => {} },
+    { queueStorage },
   );
   const h = fixture({ outbox: owner.outbox });
   try {
@@ -408,17 +411,19 @@ it("only releases a failed Outbox wait after durable dismissal", async () => {
   }
 });
 
-it.each(["unknown", "accepted"] as const)(
+it.each(["sending"] as const)(
   "retains waits after dismissing %s delivery",
   async (delivery) => {
     const key = new Uint8Array(32).fill(7);
+    const publish = vi.fn(async () => {
+      throw new Error("Disconnected");
+    });
     const owner = createOutbox(
       getPublicKey(key),
       {
         sign: async (event) => finalizeEvent(structuredClone(event), key),
-        publish: async () => {
-          if (delivery === "unknown") throw new Error("Disconnected");
-        },
+        // An uncertain outcome waits to send again.
+        publish,
       },
       { load: () => [], save: async () => {} },
     );
@@ -435,12 +440,13 @@ it.each(["unknown", "accepted"] as const)(
               tags: [["h", "chat"]],
             }),
         }) ?? "missing";
-      await vi.waitFor(() =>
-        expect(owner.outbox.snapshot()[0]?.delivery).toBe(delivery),
-      );
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(owner.outbox.snapshot()[0]?.delivery).toBe(delivery);
       const next = h.entry("next");
       h.queue.submit(next);
       await owner.outbox.dismiss(id);
+      expect(owner.outbox.snapshot()).toEqual([]);
       expect(next.publish).not.toHaveBeenCalled();
       h.work(id, "done");
       expect(next.publish).toHaveBeenCalledOnce();

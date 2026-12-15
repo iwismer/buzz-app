@@ -4,6 +4,7 @@ import { ReadError } from "./errors";
 import type { RelayEvent } from "./events";
 import { PublishRejected, type OutgoingEvent } from "./outbox";
 import { matchesEvent } from "./projection";
+import { memorySendQueueStorage } from "./send-queue-storage";
 import { createRelaySession } from "./session";
 import { keypair, message, signed } from "./testing";
 
@@ -33,6 +34,7 @@ async function setup(
     gate: Promise<void> | undefined,
     receive!: (events: readonly RelayEvent[]) => void,
     deny!: (channelId: string, reason: string) => void;
+  const queued = memorySendQueueStorage();
   /** The channels of each writer read of exact viewer rosters. */
   const confirmations: string[][] = [];
   const members = new Set([gone, kept]);
@@ -149,6 +151,7 @@ async function setup(
           records = structuredClone(next);
         },
       },
+      sendQueueStorage: queued,
     },
   );
   owners.push(owner);
@@ -176,10 +179,13 @@ async function setup(
       });
       return release;
     },
-    /** The ids pending in the outbox and in its storage, which must agree. */
+    /** The ids pending in the outbox and in its storage, which must agree.
+     * New messages live in the send queue; the journal keeps the rest. */
     pending: () => [
       outbox.snapshot().map((item) => item.event.id),
-      records.map((item) => item.event.id),
+      [...records, ...(queued.rows() as OutgoingEvent[])].map(
+        (item) => item.event.id,
+      ),
     ],
     /** Someone else removes the viewer; `seen` is how this device learns. A
      * live removal is the relay's 44101 hint, which starts a writer-backed
@@ -304,12 +310,12 @@ async function inFlight(h: Awaited<ReturnType<typeof setup>>) {
 }
 
 it("discards a send the relay refuses after removal ends membership", async () => {
-  const stranded = failed(gone, "Never sent");
-  const h = await setup([stranded]);
+  // A failed send in gone would hold the send behind it.
+  const h = await setup();
   const send = await inFlight(h);
   try {
     await h.remove(gone, "live removal");
-    // The sweep that discards `stranded` has seen the running send.
+    // The sweep has seen the running send.
     await vi.waitFor(() => expect(h.pending()).toEqual([[send.id], [send.id]]));
   } finally {
     send.end(new PublishRejected("restricted: not a member"));
@@ -324,16 +330,16 @@ it.each([
     "failed",
     401,
   ],
-  ["it may have reached the relay", "unknown", undefined],
+  ["it may have reached the relay", "sent", undefined],
 ] as const)("keeps an in-flight send when %s", async (_, delivery, status) => {
-  const stranded = failed(gone, "Never sent");
+  // A failed send in gone would hold the send behind it.
   const elsewhere = failed(kept, "Removed later");
-  const h = await setup([stranded, elsewhere]);
+  const h = await setup([elsewhere]);
   const send = await inFlight(h);
   const running = [elsewhere.event.id, send.id];
   try {
     await h.remove(gone, "live removal");
-    // The sweep that discards `stranded` has seen the running send.
+    // The sweep has seen the running send.
     await vi.waitFor(() => expect(h.pending()).toEqual([running, running]));
     if (delivery === "failed") await h.rejoin(gone);
     if (status) {
@@ -353,14 +359,22 @@ it.each([
         : new Error("Connection lost"),
     );
   }
-  await vi.waitFor(() =>
-    expect(
-      h.outbox.snapshot().find((item) => item.event.id === send.id)?.delivery,
-    ).toBe(delivery),
-  );
+  if (delivery === "sent") {
+    // An uncertain outcome sends the same event again.
+    await vi.waitFor(() => expect(h.publish).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    expect(h.publish.mock.calls[1]?.[0].id).toBe(send.id);
+  } else
+    await vi.waitFor(() =>
+      expect(
+        h.outbox.snapshot().find((item) => item.event.id === send.id)?.delivery,
+      ).toBe(delivery),
+    );
   // A later removal's discard is the barrier: outbox writes run in order.
   await h.remove(kept, "live removal");
-  await vi.waitFor(() => expect(h.pending()).toEqual([[send.id], [send.id]]));
+  const remaining = delivery === "sent" ? [] : [send.id];
+  await vi.waitFor(() => expect(h.pending()).toEqual([remaining, remaining]));
 });
 
 it("discards a removed channel's failed contributions once restored sends load", async () => {

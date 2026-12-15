@@ -9,6 +9,9 @@ import type { RelayWriter } from "./transport";
 import { keypair, signed } from "./testing";
 const viewer = keypair();
 const input = { kind: 9, content: "First message", tags: [["h", "dm"]] };
+// Typed content sent without recovery goes to the send queue; adopting a
+// recovery later applies to journal kinds.
+const journal = { ...input, kind: 1 };
 const recovery = { key: "new-dm", value: '{"draft":"First message"}' };
 const owners: ReturnType<typeof createOutbox>[] = [];
 afterEach(() => {
@@ -46,7 +49,7 @@ it.each(["live", "restored"])(
   "keeps a verified echo received during recovery's storage read (%s)",
   async (source) => {
     const store = memory();
-    let event = signed(viewer, input);
+    let event = signed(viewer, journal);
     if (source === "restored")
       store.save([{ event, signed: event, delivery: "unknown" }]);
     const publishing = gate();
@@ -70,7 +73,7 @@ it.each(["live", "restored"])(
     try {
       await h.outbox.ready();
       if (source === "live") {
-        h.outbox.send(input);
+        h.outbox.send(journal);
         await vi.waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
         const published = h.publish.mock.calls[0]?.[0];
         assert.exists(published);
@@ -101,7 +104,7 @@ it.each(["dismiss", "dispose"])(
   "does not adopt a receipt after %s during recovery's storage read",
   async (action) => {
     const store = memory();
-    const event = signed(viewer, input);
+    const event = signed(viewer, journal);
     store.save([{ event, signed: event, delivery: "failed" }]);
     const reading = gate();
     const resume = gate();
@@ -280,7 +283,7 @@ it("adopts a retained legacy echo durably before allowing recovery", async () =>
   const store = memory();
   const h = setup(store);
   await h.outbox.ready();
-  const id = h.outbox.send(input);
+  const id = h.outbox.send(journal);
   await vi.waitFor(() => expect(store.load()[0]?.delivery).toBe("accepted"));
   const operation = h.outbox.snapshot()[0];
   assert.exists(operation);
@@ -314,7 +317,7 @@ it("keeps failed adoption protected and persists again before a later recovery",
   );
   const h = setup({ ...store, save });
   await h.outbox.ready();
-  const id = h.outbox.send(input);
+  const id = h.outbox.send(journal);
   await vi.waitFor(() => expect(store.load()[0]?.delivery).toBe("accepted"));
   save.mockRejectedValue(new Error("Disk full"));
   await expect(h.outbox.recover(id, recovery)).rejects.toThrow("Disk full");
@@ -326,7 +329,7 @@ it("keeps failed adoption protected and persists again before a later recovery",
   await expect(
     h.outbox.recover(id, { ...recovery, value: "other" }),
   ).rejects.toThrow("Recover the earlier");
-  const second = h.outbox.send(input);
+  const second = h.outbox.send(journal);
   await expect(h.outbox.recover(second, recovery)).rejects.toThrow(
     "Recover the earlier",
   );
@@ -493,7 +496,7 @@ it("keeps newly attached recovery ownership after a hydrated operation's save fa
     }),
   );
   await original.outbox.ready();
-  const id = original.outbox.send(input);
+  const id = original.outbox.send(journal);
   await vi.waitFor(() => expect(store.load()[0]?.delivery).toBe("failed"));
   const h = setup({
     ...store,

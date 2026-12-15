@@ -2067,7 +2067,8 @@ test("generic Outbox offers message retry but no workflow replay", async ({
   } finally {
     await page.evaluate(() => window.workflowSessionFixture.settle());
   }
-  await expect(message).toContainText("Sent");
+  // Accepted, it leaves the Outbox.
+  await expect(message).toHaveCount(0);
   await expect(
     outbox.getByRole("button", { name: "Retry", exact: true }),
   ).toHaveCount(0);

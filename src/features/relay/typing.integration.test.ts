@@ -1,6 +1,7 @@
 import { afterEach, assert, expect, it, vi } from "vitest";
 import { createRelaySession } from "./session";
 import type { LiveCallbacks } from "./live";
+import type { RelayEvent } from "./events";
 import { keypair, roster, signed, scriptedTransport } from "./testing";
 
 afterEach(() => vi.useRealTimers());
@@ -10,7 +11,9 @@ function sender(socketPublication = true) {
     relay = keypair();
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
   let live!: LiveCallbacks;
-  const durable = vi.fn(async () => {});
+  const durable = vi.fn(
+    async (_event: RelayEvent, _signal: AbortSignal): Promise<void> => {},
+  );
   const publish = vi.fn(
     async (_event: ReturnType<typeof signed>, _signal: AbortSignal) => "",
   );
@@ -136,9 +139,11 @@ it("settles an own outbox echo without hiding a peer's typing in the same batch"
     const { outbox, typing } = h.owner.session;
     assert.exists(outbox);
     await outbox.ready();
+    // The publish stays unanswered, so the echo is what settles the send.
+    h.durable.mockImplementationOnce(() => new Promise<void>(() => {}));
     outbox.send({ kind: 9, content: "hello", tags: [["h", "dm"]] });
-    await vi.waitFor(() => expect(outbox.snapshot()[0]?.signed).toBeDefined());
-    const echo = outbox.snapshot()[0]?.signed;
+    await vi.waitFor(() => expect(h.durable).toHaveBeenCalledOnce());
+    const echo = h.durable.mock.calls[0]?.[0];
     assert.exists(echo);
 
     const pulse = signed(peer, {

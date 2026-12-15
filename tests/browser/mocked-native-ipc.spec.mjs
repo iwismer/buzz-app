@@ -127,49 +127,18 @@ test("mocked native IPC admission and uncertain delivery survive page reload wit
       page.getByLabel("Selected community", { exact: true }),
     ).toHaveText(community);
     await page.getByRole("button", { name: "Send fixture message" }).click();
-    await expect(page.getByLabel("Delivery", { exact: true })).toHaveText(
-      "unknown",
-    );
-    // The UI update precedes its durable status write; observe the actual commit.
-    await expect
-      .poll(() =>
-        page.evaluate(async () => {
-          const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open("buzz-outbox-v2", 2);
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          try {
-            return await new Promise((resolve) => {
-              const tx = db.transaction("events");
-              const request = tx.objectStore("events").getAll();
-              tx.oncomplete = () =>
-                resolve(
-                  request.result.some(
-                    (entry) => entry.operation.delivery === "unknown",
-                  ),
-                );
-            });
-          } finally {
-            db.close();
-          }
-        }),
-      )
-      .toBe(true);
+    // The lost receipt leaves it uncertain: the send queue sends the same
+    // signed event again, and it settles once the relay accepts it.
+    await expect.poll(() => messages.length).toBe(2);
+    expect(messages[1]).toEqual(messages[0]);
+    await expect(page.getByLabel("Delivery", { exact: true })).toHaveCount(0);
+    // Nothing is left to send after a reload.
     await page.reload();
     await expect(page.getByLabel("Connection", { exact: true })).toHaveText(
       "ready",
     );
-    await expect(page.getByLabel("Delivery", { exact: true })).toHaveText(
-      "unknown",
-    );
-    expect(messages).toHaveLength(1);
-    await page.getByRole("button", { name: "Retry delivery" }).click();
-    await expect(page.getByLabel("Delivery", { exact: true })).toHaveText(
-      "accepted",
-    );
+    await expect(page.getByLabel("Delivery", { exact: true })).toHaveCount(0);
     expect(messages).toHaveLength(2);
-    expect(messages[1]).toEqual(messages[0]);
     expect(calls.filter((path) => path === "/api/invites/claim")).toHaveLength(
       1,
     );
