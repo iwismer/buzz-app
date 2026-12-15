@@ -1029,7 +1029,9 @@ export function createUnread({
    * `p` tag does (Mentionable groups). The relay accepts `g` only for
    * mentionable groups, so the tag itself needs no further gate. */
   function inMentionedGroup(event: RelayEvent): boolean {
-    if (event.pubkey === viewer) return false;
+    // Only where the relay advertises group mentions (the store offers
+    // viewerGroups only then): elsewhere a g tag is just a tag.
+    if (event.pubkey === viewer || !channels.viewerGroups) return false;
     return event.tags.some((tag) => {
       if (tag.length !== 2 || tag[0] !== "g" || !tag[1]) return false;
       const group = channels.get?.(tag[1]);

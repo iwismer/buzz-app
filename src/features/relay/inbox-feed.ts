@@ -7,7 +7,7 @@ import type { RelayReader } from "./reader";
 import { freezeArray } from "../../shared/freeze-array.ts";
 
 const mentionKinds = [9, 40002];
-/** Groups per `#g` read; a viewer in more reads only these. */
+/** Groups per `#g` read; a viewer in more groups reads them in chunks. */
 const MAX_GROUP_FILTER = 100;
 const cursorOf = (event: RelayEvent) => ({
   until: event.created_at,
@@ -181,13 +181,19 @@ export function createInboxFeed({
           ...(await addressedRead(mentionFilter, owned.signal, pending)),
         ];
         // Mentions of the groups the viewer is in, at parity with `#p`.
+        // Like `#p`, it reads only channels the viewer has joined (see
+        // admitted); a viewer in many groups reads them in chunks.
         const groups = channels.viewerGroups?.() ?? [];
-        if (groups.length && !(closed || generation !== epoch))
+        for (
+          let start = 0;
+          start < groups.length && !(closed || generation !== epoch);
+          start += MAX_GROUP_FILTER
+        )
           mentions.push(
             ...(await addressedRead(
               {
                 kinds: mentionKinds,
-                "#g": groups.slice(0, MAX_GROUP_FILTER),
+                "#g": groups.slice(start, start + MAX_GROUP_FILTER),
                 limit: 50,
               },
               owned.signal,

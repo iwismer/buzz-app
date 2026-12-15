@@ -23,15 +23,11 @@ export function useGroupHandles(
     if (!ids?.length) return undefined;
     const handles = new Map<string, string>();
     for (const id of ids) {
-      const listed = groups?.find((group) => group.id === id)?.handle;
-      const held = session?.channels.get?.(id);
-      const handle =
-        listed ??
-        (held?.channelType === "group" && held.mentionable
-          ? held.handle
-          : undefined);
+      // Only the directory: it exists only where the relay advertises group
+      // mentions, and it already leaves out handles two groups share.
+      const handle = groups?.find((group) => group.id === id)?.handle;
       if (handle) handles.set(id, handle);
     }
     return handles.size ? handles : undefined;
-  }, [ids, groups, session]);
+  }, [ids, groups]);
 }
