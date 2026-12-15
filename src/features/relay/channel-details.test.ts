@@ -1428,6 +1428,53 @@ describe("group mention settings", () => {
     expect(h.sign.mock.calls[0]?.[0].tags.slice(3)).toEqual([]);
   });
 
+  it("confirms an unacknowledged change once its fields show, despite a later rename", async () => {
+    const h = harness("owner", false, true);
+    h.set([group(h, [["handle", "design"]]), ...h.events().slice(1)]);
+    const base = await h.owner.capability.load(id);
+    h.publish.mockImplementationOnce(async () => {
+      throw new Error("lost acknowledgement");
+    });
+    await expect(
+      h.owner.capability.save(base, { ...base, mentionable: true }),
+    ).rejects.toThrow("may have been saved");
+    // It applied, then someone renamed the group.
+    h.set([
+      h.record(39000, [
+        ...h.metadata("Renamed", "", "public", "group").tags.slice(1),
+        ["handle", "design"],
+        ["mentionable"],
+      ]),
+      ...h.events().slice(1),
+    ]);
+    await h.owner.capability.check(id);
+    expect(h.owner.capability.snapshot(id)).toBeUndefined();
+    expect(h.publish).toHaveBeenCalledOnce();
+  });
+
+  it("clears an unacknowledged change a later edit replaced, sending nothing again", async () => {
+    const h = harness("owner", false, true);
+    h.set([group(h, [["handle", "design"]]), ...h.events().slice(1)]);
+    const base = await h.owner.capability.load(id);
+    h.publish.mockImplementationOnce(async () => {
+      throw new Error("lost acknowledgement");
+    });
+    await expect(
+      h.owner.capability.save(base, { ...base, handle: "design-crit" }),
+    ).rejects.toThrow("may have been saved");
+    // Unchanged readback: it may still arrive, so it stays locked.
+    await expect(h.owner.capability.check(id)).rejects.toThrow(
+      "may have been saved",
+    );
+    expect(h.owner.capability.snapshot(id)?.status).toBe("unconfirmed");
+    h.set([group(h, [["handle", "other"]]), ...h.events().slice(1)]);
+    await expect(h.owner.capability.check(id)).rejects.toThrow(
+      "changed again since",
+    );
+    expect(h.owner.capability.snapshot(id)).toBeUndefined();
+    expect(h.publish).toHaveBeenCalledOnce();
+  });
+
   it("rejects malformed mention settings at the host boundary", () => {
     const event = detailsTemplate(id, draft, draft);
     for (const tags of [

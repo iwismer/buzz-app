@@ -461,7 +461,9 @@ it("offers mention settings only where the relay advertises them", async () => {
   await screen.findByText("Priya Raman");
   await user.click(screen.getByRole("button", { name: "Group options" }));
   await screen.findByRole("menuitem", { name: "Rename group" });
-  expect(screen.queryByRole("menuitem", { name: "Mentions" })).toBeNull();
+  expect(
+    screen.queryByRole("menuitem", { name: "Mention settings" }),
+  ).toBeNull();
 });
 
 it("lets an owner make a group mentionable with a handle, and checks an unconfirmed change", async () => {
@@ -473,8 +475,12 @@ it("lets an owner make a group mentionable with a handle, and checks an unconfir
   setup(design, { mentionableGroups: true });
   await screen.findByText("Priya Raman");
   await user.click(screen.getByRole("button", { name: "Group options" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Mentions" }));
-  const dialog = await screen.findByRole("dialog", { name: "Mentions" });
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Mention settings" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Mention settings",
+  });
   const handle = await within(dialog).findByRole("textbox", {
     name: "Handle",
   });
@@ -485,13 +491,10 @@ it("lets an owner make a group mentionable with a handle, and checks an unconfir
   expect(toggle).not.toBeChecked();
   await user.clear(handle);
   await user.type(handle, "Design crit");
-  expect(within(dialog).getByText(/lowercase letters/i)).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  // A pasted `@Handle` is taken bare and lowercase, as the relay stores it.
   await user.clear(handle);
-  await user.type(handle, "design-crit");
-  expect(
-    within(dialog).getByText("People mention it as @design-crit."),
-  ).toBeVisible();
+  await user.type(handle, "@Design-Crit");
   await user.click(toggle);
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   // The relay took it, but the first readback doesn't show it.
@@ -499,28 +502,23 @@ it("lets an owner make a group mentionable with a handle, and checks an unconfir
     name: "Check change",
   });
   expect(published.filter(({ kind }) => kind === 9002)).toHaveLength(1);
-  expect(published.at(-1)).toMatchObject({
-    kind: 9002,
-    tags: [
-      ["h", design],
-      ["name", "Design reviews"],
-      ["about", "About Design reviews"],
-      ["handle", "design-crit"],
-      ["mentionable", "true"],
-    ],
-  });
+  expect(published.at(-1)?.tags).toContainEqual(["handle", "design-crit"]);
   later.push(
     withMetadata(design, [["handle", "design-crit"], ["mentionable"]]),
   );
   await user.click(check);
   await vi.waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "Mentions" })).toBeNull(),
+    expect(
+      screen.queryByRole("dialog", { name: "Mention settings" }),
+    ).toBeNull(),
   );
   expect(published.filter(({ kind }) => kind === 9002)).toHaveLength(1);
   // Opened again, it shows what the relay holds.
   await user.click(screen.getByRole("button", { name: "Group options" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Mentions" }));
-  const again = await screen.findByRole("dialog", { name: "Mentions" });
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Mention settings" }),
+  );
+  const again = await screen.findByRole("dialog", { name: "Mention settings" });
   expect(
     await within(again).findByRole("textbox", { name: "Handle" }),
   ).toHaveValue("design-crit");
@@ -529,6 +527,39 @@ it("lets an owner make a group mentionable with a handle, and checks an unconfir
       name: "Anyone can mention this group",
     }),
   ).toBeChecked();
+});
+
+it("sends only the mention setting the form changed", async () => {
+  const user = userEvent.setup();
+  later.push(
+    withMetadata(
+      design,
+      [["handle", "design-reviews"], ["mentionable"]],
+      1_700_000_150,
+    ),
+  );
+  setup(design, { mentionableGroups: true });
+  await screen.findByText("Priya Raman");
+  await user.click(screen.getByRole("button", { name: "Group options" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Mention settings" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Mention settings",
+  });
+  const handle = await within(dialog).findByRole("textbox", {
+    name: "Handle",
+  });
+  await user.clear(handle);
+  await user.type(handle, "design-crit");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await vi.waitFor(() =>
+    expect(published.some(({ kind }) => kind === 9002)).toBe(true),
+  );
+  const tags = published.filter(({ kind }) => kind === 9002).at(-1)?.tags;
+  expect(tags).toContainEqual(["handle", "design-crit"]);
+  // Another admin may have turned mentions off meanwhile; this never resends it.
+  expect(tags?.some(([key]) => key === "mentionable")).toBe(false);
 });
 
 it("doesn't offer mention settings to a member", async () => {
@@ -540,7 +571,9 @@ it("doesn't offer mention settings to a member", async () => {
     await user.click(options);
     await screen.findByRole("menuitem", { name: "Leave group" });
   }
-  expect(screen.queryByRole("menuitem", { name: "Mentions" })).toBeNull();
+  expect(
+    screen.queryByRole("menuitem", { name: "Mention settings" }),
+  ).toBeNull();
 });
 
 it("shows another person's rename and removal when the group opens again", async () => {

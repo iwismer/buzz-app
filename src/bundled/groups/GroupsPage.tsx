@@ -760,7 +760,7 @@ function GroupDetail({
                         <MenuItem
                           onClick={() => setConfirming({ kind: "mentions" })}
                         >
-                          Mentions
+                          Mention settings
                         </MenuItem>
                       )}
                       <MenuSeparator />
@@ -1260,7 +1260,8 @@ function MentionsDialog({
     );
     return () => controller.abort();
   }, [details, id]);
-  const next = handle.trim();
+  // People paste `@Handle`; the relay stores it bare and lowercase.
+  const next = handle.trim().replace(/^@+/, "").toLowerCase();
   const handleError =
     next && !validGroupHandle(next)
       ? "Use up to 64 lowercase letters, numbers or hyphens."
@@ -1285,17 +1286,19 @@ function MentionsDialog({
     setPending(true);
     setError("");
     try {
-      const current = await details.load(id);
-      await details.save(current, {
-        name: current.name,
-        description: current.description,
-        visibility: current.visibility,
-        ...(current.joinRole ? { joinRole: current.joinRole } : {}),
-        ...(current.ttlSeconds !== undefined
-          ? { ttlSeconds: current.ttlSeconds }
+      // Saving against what the form opened with refuses a change someone
+      // else made meanwhile, instead of quietly reverting it.
+      await details.save(base, {
+        name: base.name,
+        description: base.description,
+        visibility: base.visibility,
+        ...(base.joinRole ? { joinRole: base.joinRole } : {}),
+        ...(base.ttlSeconds !== undefined
+          ? { ttlSeconds: base.ttlSeconds }
           : {}),
-        handle: next,
-        mentionable,
+        // Only what this form changed, so it never resends a stale value.
+        ...(next !== base.handle ? { handle: next } : {}),
+        ...(mentionable !== !!base.mentionable ? { mentionable } : {}),
       });
       onClose();
     } catch (reason) {
@@ -1311,8 +1314,8 @@ function MentionsDialog({
         if (!open) onClose();
       }}
       preventClose={pending}
-      title="Mentions"
-      description="When anyone can mention this group, @ its handle in a message to notify everyone in it."
+      title="Mention settings"
+      description="Let anyone in the community mention this group by its handle to notify everyone in it."
       actions={
         <>
           <Button disabled={pending} onClick={onClose}>
@@ -1355,30 +1358,35 @@ function MentionsDialog({
               Checking never sends it again.
             </p>
           )}
-          <SettingsGroup>
+          {error && (
+            <p role="alert" className="text-body-sm">
+              {error}
+            </p>
+          )}
+          <SettingsGroup layout="form">
             <SwitchPreferenceRow
               label="Anyone can mention this group"
               checked={mentionable}
               disabled={pending || unconfirmed}
               onCheckedChange={setMentionable}
             />
+            <Field
+              label="Handle"
+              description={
+                next && !handleError
+                  ? `People mention it as @${next}.`
+                  : "Lowercase letters, numbers and hyphens."
+              }
+              error={handleError || undefined}
+            >
+              <Input
+                value={handle}
+                maxLength={65}
+                disabled={pending || unconfirmed}
+                onChange={(event) => setHandle(event.target.value)}
+              />
+            </Field>
           </SettingsGroup>
-          <Field
-            label="Handle"
-            description={
-              next && !handleError
-                ? `People mention it as @${next}.`
-                : "Lowercase letters, numbers and hyphens."
-            }
-            error={handleError || error || undefined}
-          >
-            <Input
-              value={handle}
-              maxLength={64}
-              disabled={pending || unconfirmed}
-              onChange={(event) => setHandle(event.target.value)}
-            />
-          </Field>
         </form>
       )}
     </Dialog>
