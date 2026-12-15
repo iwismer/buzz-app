@@ -607,6 +607,56 @@ it("says so when turning mentions on gives the group another handle", async () =
   }
 });
 
+it("shows the group as it is now when Check finds another admin replaced a lost save", async () => {
+  const user = userEvent.setup();
+  later.push(
+    withMetadata(design, [["handle", "design-reviews"]], 1_700_000_150),
+  );
+  const publish = writer.publish;
+  // The relay takes the change but the acknowledgement is lost.
+  writer.publish = async (event) => {
+    published.push(event);
+    throw new Error("connection lost");
+  };
+  try {
+    setup(design, { mentionableGroups: true });
+    await screen.findByText("Priya Raman");
+    await user.click(screen.getByRole("button", { name: "Group options" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Mention settings" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mention settings",
+    });
+    await within(dialog).findByRole("textbox", { name: "Handle" });
+    const toggle = within(dialog).getByRole("switch", {
+      name: "Anyone can mention this group",
+    });
+    await user.click(toggle);
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const check = await within(dialog).findByRole("button", {
+      name: "Check change",
+    });
+    // Another admin then changed the handle; mentions stay off.
+    later.push(withMetadata(design, [["handle", "crit"]], 1_700_000_400));
+    await user.click(check);
+    expect(await within(dialog).findByRole("alert")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(
+        within(dialog).getByRole("textbox", { name: "Handle" }),
+      ).toHaveValue("crit"),
+    );
+    expect(
+      within(dialog).getByRole("switch", {
+        name: "Anyone can mention this group",
+      }),
+    ).not.toBeChecked();
+    expect(published.filter(({ kind }) => kind === 9002)).toHaveLength(1);
+  } finally {
+    writer.publish = publish;
+  }
+});
+
 it("doesn't offer mention settings to a member", async () => {
   const user = userEvent.setup();
   setup(release, { mentionableGroups: true });

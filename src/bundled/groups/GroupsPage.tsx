@@ -1271,11 +1271,29 @@ function MentionsDialog({
     if (pending) return;
     setPending(true);
     setError("");
+    const sent = attempt?.draft.handle ?? base?.handle;
+    // Whatever Check settles, the form then shows the group as it is now,
+    // never the values of a change it has let go of.
+    const reseed = (current: ChannelDetails) => {
+      setBase(current);
+      setHandle(current.handle ?? "");
+      setMentionable(!!current.mentionable);
+    };
     try {
-      await details.check(id);
+      const confirmed = await details.check(id);
+      if (confirmed?.handle && confirmed.handle !== sent) {
+        reseed(confirmed);
+        setNotice(`Saved. This group's handle is now @${confirmed.handle}.`);
+        setPending(false);
+        return;
+      }
       onClose();
     } catch (reason) {
       setError(message(reason, "The change couldn't be checked."));
+      if (!details.snapshot(id)) {
+        const current = await details.load(id).catch(() => undefined);
+        if (current) reseed(current);
+      }
       setPending(false);
     }
   };
