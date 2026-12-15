@@ -460,6 +460,7 @@ test.describe("Share access profiles", () => {
     // still returns to Share access.
     const agent = page.getByRole("tab", { name: "Scout", exact: true });
     await share.click();
+    await dialog.getByRole("tab", { name: /^Agents\b/ }).click();
     await dialog
       .getByRole("button", { name: /^Open profile for Scout\b/ })
       .press("Enter");
@@ -485,6 +486,7 @@ test.describe("Share access profiles", () => {
     await expect(share).toBeFocused();
     // So does Back to it from the owner's visit, which stays in history.
     await share.click();
+    await dialog.getByRole("tab", { name: /^Agents\b/ }).click();
     await dialog
       .getByRole("button", { name: /^Open profile for Scout\b/ })
       .press("Enter");
@@ -654,6 +656,7 @@ test.describe("Share access profiles", () => {
         await sam.press("Escape");
         await expect(sam).toHaveCount(0);
         await openSecond();
+        await dialog.getByRole("tab", { name: /^Agents\b/ }).click();
         await dialog
           .getByRole("button", { name: /^Open profile for Scout\b/ })
           .press("Enter");
@@ -798,6 +801,7 @@ test.describe("Share access profiles", () => {
     await author.click();
     await expect(sam).toBeFocused();
     await share.click();
+    await dialog.getByRole("tab", { name: /^Agents\b/ }).click();
     await dialog
       .getByRole("button", { name: /^Open profile for Scout\b/ })
       .press("Enter");
