@@ -205,14 +205,21 @@ export const WAKES_PREFIX = "buzz.attention-wakes.v1:";
 export const recordKey = (key: AgentKey) => `${RECORD_PREFIX}${key}`;
 export const attentionActivityPrefix = (agent: AgentKey) =>
   `${WAKES_PREFIX}${agent}:activity:`;
+export const attentionActivityKey = (
+  agent: AgentKey,
+  day: number,
+  writer: string,
+  generation: string,
+) => `${attentionActivityPrefix(agent)}${day}:${writer}:${generation}`;
 const activityFile =
-  /^[^:]+:activity:(\d{1,9})(?::[0-9a-f-]+)?(?::([0-9a-f-]+))?$/;
+  /^[^:]+:activity:(\d{1,9})(?::([0-9a-f-]+))?(?::([0-9a-f-]+))?$/;
 export function attentionActivityFile(key: string) {
   const match = activityFile.exec(key.slice(WAKES_PREFIX.length));
   if (match)
     return {
       day: Number(match[1]),
-      generation: match[2],
+      writer: match[2],
+      generation: match[3],
     };
 }
 const PUBKEY = /^[0-9a-f]{64}$/;

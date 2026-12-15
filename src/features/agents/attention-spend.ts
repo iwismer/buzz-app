@@ -33,6 +33,7 @@ import type { Agent, RegisteredAgentType } from "./service";
 import { STANDALONE_PREFIX } from "./standalone-sessions";
 import {
   attentionActivityFile,
+  attentionActivityKey,
   attentionActivityPrefix,
   readAttentionGeneration,
   WAKES_PREFIX,
@@ -210,10 +211,9 @@ export function attentionWakes(
         const generation = await readAttentionGeneration(storage, agent);
         if (generation === undefined) return;
         for (const key of storage.keys()) {
-          if (
-            !key.startsWith(lifecycle) ||
-            !key.endsWith(`:${writer.id}:${generation}`)
-          )
+          if (!key.startsWith(lifecycle)) continue;
+          const file = attentionActivityFile(key);
+          if (file?.writer !== writer.id || file.generation !== generation)
             continue;
           const entries = readActivity(await storage.read(key));
           const index = entries.findIndex(
@@ -252,7 +252,12 @@ export function attentionWakes(
         await queueActivity(writer, agent, async () => {
           const generation = await readAttentionGeneration(storage, agent);
           if (generation === undefined) return;
-          const key = `${lifecycle}${Math.floor(at / DAY)}:${writer.id}:${generation}`;
+          const key = attentionActivityKey(
+            agent,
+            Math.floor(at / DAY),
+            writer.id,
+            generation,
+          );
           const entries = readActivity(await storage.read(key));
           const same = entries.filter((prior) => prior.event === entry.event);
           const excess = same.length - ACTIVITY_LIMIT + 1;
