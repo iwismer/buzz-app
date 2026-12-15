@@ -12,6 +12,7 @@ import type { ReadTransport } from "./transport";
 // Record the partition bytes each durable owner receives without opening storage.
 const opened = vi.hoisted(() => ({
   outbox: [] as string[],
+  queue: [] as string[],
   readState: [] as string[],
   setup: [] as string[],
   choices: [] as string[],
@@ -23,6 +24,16 @@ vi.mock("./outbox-storage", async (original) => ({
     return { load: () => [], save: () => {} };
   },
 }));
+vi.mock("./send-queue-storage", async (original) => {
+  const actual = await original<typeof import("./send-queue-storage")>();
+  return {
+    ...actual,
+    browserSendQueueStorage: (scope: string) => {
+      opened.queue.push(scope);
+      return actual.memorySendQueueStorage();
+    },
+  };
+});
 vi.mock("./read-state-storage", async (original) => ({
   ...(await original<typeof import("./read-state-storage")>()),
   browserReadStateStorage: (scope: string) => {
@@ -103,6 +114,7 @@ it("opens every session-owned partition with the exact existing bytes", () => {
     sessions.push(createRelaySession(transport));
     expect(opened).toEqual({
       outbox: [partition],
+      queue: [partition],
       readState: [partition],
       setup: [partition],
       choices: [partition],
@@ -114,6 +126,7 @@ it("opens every session-owned partition with the exact existing bytes", () => {
   sessions.push(createRelaySession(null));
   expect(opened).toEqual({
     outbox: [],
+    queue: [],
     readState: ["offline:"],
     setup: [],
     choices: ["undefined:undefined"],

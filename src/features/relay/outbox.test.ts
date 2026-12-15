@@ -670,13 +670,10 @@ it("edit timestamps include restored and queued intent, isolate targets, and rej
     ],
   });
   let loaded!: (items: readonly OutgoingEvent[]) => void;
-  const storage: OutboxStorage = {
-    load: () =>
-      new Promise((resolve) => {
-        loaded = resolve;
-      }),
-    save: vi.fn(),
-  };
+  const saved = new Promise<readonly OutgoingEvent[]>((resolve) => {
+    loaded = resolve;
+  });
+  const storage: OutboxStorage = { load: () => saved, save: vi.fn() };
   const h = setup(storage);
   const input = {
     kind: 40003,

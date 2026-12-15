@@ -59,6 +59,11 @@ export function browserOutboxStorage(scope: string): OutboxStorage {
   const forgotten = new Map<string, number>();
   const open = () => (database ??= openDatabase());
   const name = (id: string) => `buzz-outbox:${scope}:${id}`;
+  // Tells other windows and builds that this partition's journal changed.
+  const changes =
+    typeof BroadcastChannel === "undefined"
+      ? undefined
+      : new BroadcastChannel(`buzz-outbox:${scope}`);
   // A window publishing a Canvas or recipe save holds that save's lock, so a
   // held lock means the save is in progress. Resolves to its release.
   const reserve = (id: string) =>
@@ -124,6 +129,25 @@ export function browserOutboxStorage(scope: string): OutboxStorage {
       }
       return records;
     },
+    async has(ids) {
+      const db = await open();
+      return new Promise<ReadonlySet<string>>((resolve, reject) => {
+        const tx = db.transaction("events");
+        const events = tx.objectStore("events");
+        const rows = [...new Set(ids)].map((id) => events.getKey([scope, id]));
+        tx.oncomplete = () =>
+          resolve(
+            new Set(
+              rows.flatMap((row) => {
+                const key = row.result as [string, string] | undefined;
+                return key ? [key[1]] : [];
+              }),
+            ),
+          );
+        tx.onabort = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error);
+      });
+    },
     async save(operations, options) {
       const revision = ownershipRevision;
       const db = await open();
@@ -150,6 +174,7 @@ export function browserOutboxStorage(scope: string): OutboxStorage {
         const migration = legacyIds.size ? partitions.get(scope) : undefined;
         // Checked before this transaction deletes them.
         let refusal: string | undefined;
+        let adds = false;
         for (const id of retired) {
           const row = events.get([scope, id]);
           row.onsuccess = () => {
@@ -178,6 +203,12 @@ export function browserOutboxStorage(scope: string): OutboxStorage {
             old.guarded === operation.guarded
           )
             continue;
+          // A new record, or one that becomes unresolved again, counts
+          // against the pending bounds.
+          adds ||=
+            !old ||
+            (old.delivery === "seen" && operation.delivery !== "seen") ||
+            (!old.recovery && !!operation.recovery);
           if (id === options?.force || (!old && !legacyIds.has(id))) {
             events.put({ scope, id, operation });
           } else {
@@ -195,13 +226,40 @@ export function browserOutboxStorage(scope: string): OutboxStorage {
         for (const id of legacyIds)
           if (!next.has(id)) events.delete([scope, id]);
         partitions.put(true, scope);
+        // Every window's saves count: a save that adds records commits only
+        // while the whole journal on disk stays within its bounds, and a
+        // discard reaches records other windows saved.
+        const fits = options?.fits && adds ? options.fits : undefined;
+        const discard = options?.discard;
+        const discarded = new Set<string>();
+        if (fits || discard) {
+          const saved = events.index("scope").getAll(IDBKeyRange.only(scope));
+          saved.onsuccess = () => {
+            let rows = saved.result.map((row: Row) => {
+              const id = row.operation.event.id;
+              return next.get(id) ?? row.operation;
+            });
+            for (const id of discard?.(rows) ?? []) {
+              discarded.add(id);
+              events.delete([scope, id]);
+            }
+            rows = rows.filter((item) => !discarded.has(item.event.id));
+            if (!fits || fits(rows)) return;
+            refusal = "Outbox storage is full";
+            tx.abort();
+          };
+        }
         tx.oncomplete = () => {
           // A read can relinquish an ID while this transaction is pending.
           // Do not let completion reclaim deletion ownership of that ID.
           persisted = new Map(
-            [...next].filter(([id]) => (forgotten.get(id) ?? 0) <= revision),
+            [...next].filter(
+              ([id]) =>
+                (forgotten.get(id) ?? 0) <= revision && !discarded.has(id),
+            ),
           );
           legacyIds.clear();
+          changes?.postMessage("saved");
           resolve();
         };
         tx.onabort = () =>
@@ -216,6 +274,7 @@ export function browserOutboxStorage(scope: string): OutboxStorage {
       }).finally(release);
     },
     close() {
+      changes?.close();
       void database?.then(
         (db) => db.close(),
         () => {},

@@ -167,6 +167,10 @@ import {
   type OutboxStorage,
   type OutgoingEvent,
 } from "./outbox";
+import {
+  browserSendQueueStorage,
+  type SendQueueStorage,
+} from "./send-queue-storage";
 import { relayPartition, transportPartition } from "./partition";
 import { communityGifs } from "./gifs";
 import { createThreadFollowSync } from "./follow-manager";
@@ -295,6 +299,7 @@ export function createRelaySession(
     localAgents?: LocalAgentSource | undefined;
     presenceActivity?: PresenceActivity;
     outboxStorage?: OutboxStorage;
+    sendQueueStorage?: SendQueueStorage;
     ownerMentionStore?: ReturnType<typeof createOwnerMentionStore>;
     readStateStorage?: ReadStateStorage;
     /** The device-local follow choices imported once into sync. */
@@ -484,6 +489,9 @@ export function createRelaySession(
             profiling,
             clock,
             notifyListener: notify,
+            queueStorage:
+              options.sendQueueStorage ??
+              browserSendQueueStorage(transportPartition(transport)),
             onAccepted: (event, acknowledged) => {
               // Product feedback is accepted into a private sidecar, not queryable history.
               if (event.kind !== PRODUCT_FEEDBACK_KIND) confirm(event);

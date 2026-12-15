@@ -1060,7 +1060,7 @@ it("retains an uncertain Canvas after lost ACK and CAS-refused exact retry until
       original,
       original,
     ]);
-    expect(storage.save).toHaveBeenLastCalledWith([
+    expect(storage.save.mock.lastCall?.[0]).toEqual([
       expect.objectContaining({ signed: original, delivery: "unknown" }),
     ]);
     expect(head).toBe(winner);

@@ -26,6 +26,14 @@ import {
   missingFolderFallback,
   type MissingFolderFallback,
 } from "../agents/turn-folder-fallback";
+import {
+  decodeOp,
+  dependencyOf,
+  isContent,
+  TRANSFER_LOCK,
+  type Op,
+} from "./send-queue";
+import type { SendQueueStorage } from "./send-queue-storage";
 
 export type Delivery = "sending" | "accepted" | "unknown" | "failed" | "seen";
 /** Durable, caller-owned recovery state committed with the operation. */
@@ -191,11 +199,22 @@ export interface OutboxStorage {
   load(options?: {
     readOnly?: boolean;
   }): readonly OutgoingEvent[] | Promise<readonly OutgoingEvent[]>;
+  /** Which of `ids` are saved, read by key. */
+  has?(ids: readonly string[]): Promise<ReadonlySet<string>>;
   /** Deletes `retired` rows, or rejects without writing if one is gone, has
-   * recovery attached, or is being published in another window. */
+   * recovery attached, or is being published in another window. A save that
+   * adds records rejects without writing unless `fits` accepts every record
+   * then saved, including other windows' records. */
   save(
     operations: readonly OutgoingEvent[],
-    options?: { force?: string; retired?: readonly string[] },
+    options?: {
+      force?: string;
+      retired?: readonly string[];
+      fits?: (saved: readonly OutgoingEvent[]) => boolean;
+      /** IDs of saved records to delete in the same write, chosen from every
+       * window's records then saved. */
+      discard?: (saved: readonly OutgoingEvent[]) => readonly string[];
+    },
   ): void | Promise<void>;
 }
 export class PublishRejected extends Error {
@@ -380,7 +399,11 @@ export function createOutbox(
     needsReceipt = () => false,
     onReceipt = (_event: EventData, _message: string | undefined) => {},
     clock = new MessageClock(),
+    queueStorage,
   }: {
+    /** The newer send queue's rows. Unsent messages it left are moved into
+     * this journal on load. */
+    queueStorage?: SendQueueStorage;
     /** The session's send clock, shared with its rendered views. */
     clock?: MessageClock;
     timeoutMs?: number;
@@ -699,9 +722,21 @@ export function createOutbox(
           if (attempts.has(old)) throw new Error(EARLIER_SAVE_SENDING);
         // Hydration may have added restored intent while this commit waited.
         // Commit current state so no intermediate transaction erases that intent.
+        // A discard settles the unsent edits and deletes that wait on it.
+        const gone =
+          action === "dismiss" ? new Set([id, ...dependents(id)]) : undefined;
+        // Dependents other windows saved go in the same write.
+        const discarded = new Set<string>();
+        const discard =
+          action === "dismiss"
+            ? (saved: readonly OutgoingEvent[]) => {
+                for (const other of dependents(id, saved)) discarded.add(other);
+                return [...discarded];
+              }
+            : undefined;
         const records = [
-          ...(action === "dismiss"
-            ? visible.filter((item) => item.event.id !== id)
+          ...(gone
+            ? visible.filter((item) => !gone.has(item.event.id))
             : action === "acknowledge"
               ? visible.map((item) =>
                   item.event.id === id
@@ -718,10 +753,14 @@ export function createOutbox(
         return profiling.measureAsync("outbox.persist", id, async () => {
           try {
             if (action === "recover")
-              await storage.save(records, { force: id });
+              await storage.save(records, { force: id, fits });
             else if (retired?.size)
-              await storage.save(records, { retired: [...retired] });
-            else await storage.save(records);
+              await storage.save(records, { retired: [...retired], fits });
+            else
+              await storage.save(records, {
+                fits,
+                ...(discard ? { discard } : {}),
+              });
             saveFailed = false;
           } catch (error) {
             saveFailed = true;
@@ -733,7 +772,7 @@ export function createOutbox(
           if (addition) snapshot = freezeArray([...snapshot, addition]);
           // Commit removal inside the serialized write, before a later save
           // can capture state. Failed storage never exposes a temporary absence.
-          if (action === "dismiss") drop(id);
+          for (const removed of [...(gone ?? []), ...discarded]) drop(removed);
           for (const old of retired ?? []) {
             drop(old);
             admissionGates.delete(old);
@@ -845,6 +884,21 @@ export function createOutbox(
     notify();
     void persist(id).catch(() => {});
   }
+  /** Whether every window's saved records fit the bounds a load accepts. */
+  function fits(saved: readonly OutgoingEvent[]) {
+    if (
+      saved.length > MAX_PENDING + MAX_CONFIRMED ||
+      byteSize(saved) > SAVED_BYTES
+    )
+      return false;
+    const pending = saved.filter(pendingRecord);
+    const charged = pendingSize(pending);
+    return (
+      pending.length <= MAX_PENDING &&
+      charged.messages <= PENDING_MESSAGE_BYTES &&
+      charged.canvases <= PENDING_CANVAS_BYTES
+    );
+  }
   function restore(restored: readonly OutgoingEvent[]) {
     const pending = restored.filter(pendingRecord);
     // Queued behind hydration; the save drops the retired records from disk.
@@ -864,6 +918,221 @@ export function createOutbox(
     for (const item of pending) restoredReceipts.add(item.event.id);
     snapshot = freezeArray([...pending, ...snapshot]);
     notify();
+  }
+  /** Serializes moves out of the queue with dismissals, in every window and
+   * build that shares this partition. */
+  function transferring<T>(run: () => Promise<T>) {
+    return queueStorage?.lock ? queueStorage.lock(TRANSFER_LOCK, run) : run();
+  }
+  /** Takes `id`'s queue lock, waiting for it; resolves to its release. */
+  const holdLock = (queue: SendQueueStorage, id: string) =>
+    new Promise<() => void>((held) => {
+      if (!queue.lock) return held(() => {});
+      void queue.lock(id, () => new Promise<void>((done) => held(done)));
+    });
+  /** Finds `roots()` and their queued edits and deletes under the transfer
+   * lock, then runs `run` holding each one's queue lock, which the queue
+   * holds from an attempt's dispatch through its settlement. A lock another
+   * window holds is waited for with the transfer lock released. */
+  async function holdingFamily<T>(
+    queue: SendQueueStorage,
+    roots: () => Promise<readonly string[]>,
+    run: (closure: Awaited<ReturnType<typeof queuedFamily>>) => Promise<T>,
+  ): Promise<T> {
+    for (;;) {
+      let busy: string | undefined;
+      const result = await transferring(async () => {
+        const closure = await queuedFamily(queue, await roots());
+        const releases: (() => void)[] = [];
+        try {
+          for (const id of [...closure.ids].sort()) {
+            const release = queue.tryLock
+              ? await queue.tryLock(id)
+              : await holdLock(queue, id);
+            if (!release) {
+              busy = id;
+              return undefined;
+            }
+            releases.push(release);
+          }
+          return { value: await run(closure) };
+        } finally {
+          for (const release of releases) release();
+        }
+      });
+      if (result) return result.value;
+      if (busy) await queue.lock?.(busy, async () => {});
+    }
+  }
+  /** Unsent edits and deletes that wait on unsent `id`, and theirs, other
+   * than those being sent right now. */
+  const dependents = (
+    id: string,
+    records: readonly OutgoingEvent[] = visible,
+  ) => {
+    const gone = new Set([id]);
+    const target = records.find((item) => item.event.id === id) ?? find(id);
+    if (target?.delivery === "seen") return new Set<string>();
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const item of records)
+        if (
+          !gone.has(item.event.id) &&
+          item.delivery !== "seen" &&
+          !attempts.has(item.event.id) &&
+          isContent(item.event) &&
+          dependencyOf(item.event, (target) => gone.has(target))
+        ) {
+          gone.add(item.event.id);
+          grew = true;
+        }
+    }
+    gone.delete(id);
+    return gone;
+  };
+  /** Each queued write with the queued edits and deletes that wait on it,
+   * oldest first. */
+  function closures(ops: readonly Op[]) {
+    const ids = new Set(ops.map((op) => op.id));
+    const parent = new Map<string, string>();
+    for (const op of ops) {
+      const to = dependencyOf(op.event, (id) => id !== op.id && ids.has(id));
+      if (to) parent.set(op.id, to);
+    }
+    const rootOf = (id: string) => {
+      const passed = new Set([id]);
+      let root = id;
+      for (let to = parent.get(root); to && !passed.has(to); ) {
+        passed.add(to);
+        root = to;
+        to = parent.get(root);
+      }
+      return root;
+    };
+    const groups = new Map<string, Op[]>();
+    const oldest = [...ops].sort((a, b) =>
+      a.createdAt === b.createdAt
+        ? a.id < b.id
+          ? -1
+          : 1
+        : a.createdAt - b.createdAt,
+    );
+    for (const op of oldest) {
+      const root = rootOf(op.id);
+      groups.set(root, [...(groups.get(root) ?? []), op]);
+    }
+    return [...groups.values()];
+  }
+  const queuedRows = async (queue: SendQueueStorage, ids?: readonly string[]) =>
+    (await (ids ? queue.read(ids) : queue.load())).flatMap((row) => {
+      const op = decodeOp(viewer, row);
+      return op ? [op] : [];
+    });
+  /** `ids` with the queued edits and deletes that name them, and theirs,
+   * read by key, with each one's queued children. */
+  async function queuedFamily(queue: SendQueueStorage, ids: readonly string[]) {
+    const family = new Map<string, readonly string[]>();
+    for (let next = [...new Set(ids)]; next.length; ) {
+      const level = await Promise.all(next.map((id) => queue.children([id])));
+      for (const [index, id] of next.entries())
+        family.set(id, level[index] ?? []);
+      next = [...new Set(level.flat())].filter((id) => !family.has(id));
+    }
+    return {
+      ids: [...family.keys()],
+      family: [...family].map(([parent, children]) => ({
+        parent,
+        ids: children,
+      })),
+    };
+  }
+  /** Which of `ids` the journal on disk holds, read by key. */
+  const journaled = async (ids: readonly string[]) =>
+    storage.has
+      ? storage.has(ids)
+      : new Set(
+          (await storage.load({ readOnly: true }))
+            .map((item) => item.event.id)
+            .filter((id) => ids.includes(id)),
+        );
+  /** Moves one closure into this journal under its writes' locks, or leaves
+   * it queued. Resolves to whether the journal refused it. Only rows still
+   * queued move, and a queue row goes only once the journal on disk holds
+   * it. */
+  async function adoptClosure(
+    queue: SendQueueStorage,
+    { ids, family }: Awaited<ReturnType<typeof queuedFamily>>,
+  ) {
+    const members = await queuedRows(queue, ids);
+    if (!members.length || closed) return false;
+    const held = await journaled(members.map((op) => op.id));
+    const moving = members.filter((op) => !held.has(op.id));
+    // Saved here but not yet on disk: the next load settles it.
+    if (moving.some((op) => find(op.id) || completed.peek(op.id))) return false;
+    let refused = false;
+    if (moving.length) {
+      const items = moving.map((op) =>
+        decode({
+          event: op.event,
+          ...(op.signed ? { signed: op.signed } : {}),
+          // After a dispatched attempt the relay may hold it.
+          delivery:
+            op.state === "pending" || op.dispatched ? "unknown" : "failed",
+          ...(op.error ? { error: op.error } : {}),
+          ...(op.refused ? { refused: true as const } : {}),
+        }),
+      );
+      if (!fits([...snapshot, ...items])) return true;
+      restore(items);
+      // The journal's own write checks every window's records.
+      await persist("send-queue").catch(() => {
+        refused = true;
+      });
+    }
+    const kept = await journaled(members.map((op) => op.id));
+    const left = new Set(
+      moving.filter((op) => !kept.has(op.id)).map((op) => op.id),
+    );
+    if (left.size) {
+      // Not on disk: they stay queued, and only there.
+      snapshot = freezeArray(
+        snapshot.filter((item) => !left.has(item.event.id)),
+      );
+      for (const id of left) restoredReceipts.delete(id);
+      notify();
+    }
+    const moved = members.filter((op) => kept.has(op.id));
+    if (moved.length)
+      await queue.write({
+        require: moved.map((op) => ({ id: op.id, rev: op.rev })),
+        family,
+        remove: moved.map((op) => op.id),
+      });
+    return refused;
+  }
+  /** Moves typed content the newer send queue left into this journal, oldest
+   * first, until the journal refuses more; the rest stays queued. A write
+   * and the edits and deletes that wait on it move together. */
+  async function adoptQueued() {
+    if (!queueStorage) return;
+    const queue = queueStorage;
+    try {
+      // A listing only: each closure is found again and read by key under
+      // its locks.
+      for (const group of closures(await queuedRows(queue))) {
+        if (closed) return;
+        const refused = await holdingFamily(
+          queue,
+          async () => group.map((op) => op.id),
+          (closure) => adoptClosure(queue, closure),
+        );
+        if (refused) return;
+      }
+    } catch {
+      // The queue keeps what did not move; the next load tries again.
+    } finally {
+      queue.close?.();
+    }
   }
   const loadedTiming = profiling.start("outbox.load", "journal");
   let ready: Promise<void>;
@@ -897,6 +1166,8 @@ export function createOutbox(
       storageError = `Could not load the outbox: ${String(error)}`;
     },
   );
+  // Outside `ready`: the transfer saves through `persist`, which awaits it.
+  const adopted = ready.then(() => (storageError ? undefined : adoptQueued()));
 
   function expire(id: string) {
     const attempt = attempts.get(id);
@@ -1516,7 +1787,7 @@ export function createOutbox(
     supports: (kind: number) =>
       !closed && (!writer.kinds || writer.kinds.includes(kind)),
     async ready() {
-      await ready;
+      await adopted;
       if (closed) throw abortError();
       if (storageError) throw new Error(storageError);
     },
@@ -1832,7 +2103,29 @@ export function createOutbox(
       attempt?.controller?.abort(
         new DOMException("Removed before it was sent", "AbortError"),
       );
-      const remove = () => persist(id, "dismiss");
+      // Queue copies go first, so a later transfer cannot restore them.
+      // Under the transfer lock no window adds a queued edit meanwhile.
+      const remove = () =>
+        queueStorage && item && isContent(item.event)
+          ? holdingFamily(
+              queueStorage,
+              // Edits another window moved into the journal count too.
+              async () => [
+                id,
+                ...dependents(id),
+                ...dependents(id, await storage.load({ readOnly: true })),
+              ],
+              async (closure) => {
+                const rows = await queuedRows(queueStorage, closure.ids);
+                await queueStorage.write({
+                  require: rows.map((op) => ({ id: op.id, rev: op.rev })),
+                  family: closure.family,
+                  remove: rows.map((op) => op.id),
+                });
+                await persist(id, "dismiss");
+              },
+            )
+          : persist(id, "dismiss");
       const work = (
         owner ? withRecovery(id, owner, remove, true) : locked(id, remove)
       )
@@ -1851,7 +2144,7 @@ export function createOutbox(
       snapshot: () => finalVisible ?? visible,
       subscribe: (listener: () => void) => subscribe(localListeners, listener),
     }),
-    ready,
+    ready: adopted,
     /** Fetched/confirmed evidence is disposable; pending intent is not. A revoke
      * during async hydration fences that old confirmed cache, not its writes. */
     purgeConfirmed(keep: (event: EventData) => boolean) {
@@ -1939,10 +2232,13 @@ export function createOutbox(
       sendListeners.clear();
       dismissListeners.clear();
       deliveryWork.clear();
-      void ready
+      void adopted
         .then(() => durable)
         .catch(() => {})
-        .finally(() => storage.close?.());
+        .finally(() => {
+          storage.close?.();
+          queueStorage?.close?.();
+        });
     },
   };
 }

@@ -1,6 +1,7 @@
 import { purgeUsageCache, usageCacheSize } from "../agents/session-usage";
 import { purgeArtifactStorage } from "../artifact-storage/store";
 import { purgeOutboxStorage } from "./outbox-storage";
+import { purgeSendQueueStorage } from "./send-queue-storage";
 import { relayPartition } from "./partition";
 import { clearNativeMedia, nativeMediaUsage } from "./native";
 import { createHeadPersistence } from "./persistence";
@@ -59,6 +60,7 @@ export async function purgeRelayPartition(
   await purgeRelayCache(origin, viewer, attempt);
   await attempt("read state", () => purgeReadStateStorage(partition));
   await attempt("outbox", () => purgeOutboxStorage(partition));
+  await attempt("send queue", () => purgeSendQueueStorage(partition));
   await attempt("artifacts", () => purgeArtifactStorage(viewer, origin));
   await attempt("model and effort choices", () =>
     purgeSoloModelPicks(partition),
