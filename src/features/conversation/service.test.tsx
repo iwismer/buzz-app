@@ -484,6 +484,8 @@ it("registers a send gate with only an id and hold, and withdraws it with its pl
         ctx.conversation.registerSendGate({ id: "gate" } as never),
       ).toThrow("id and hold function");
       ctx.conversation.registerSendGate({ id: "gate", hold: () => false });
+      // Plugins check this before answering `{ rewrite }`.
+      expect(ctx.conversation.sendGateRewrites).toBe(true);
     },
   });
   h.runtime.reconcile([h.plugin]);

@@ -67,6 +67,7 @@ import type {
   ComposerDefault,
   InlineRenderer,
   LinkPreviewRenderer,
+  SendGate,
 } from "../conversation/contracts";
 import { MENTION_RESOLVE_TIMEOUT_MS } from "../conversation/completion";
 import { bundledContribution } from "../../plugins/provenance";
@@ -80,6 +81,12 @@ import type { LocalAgents } from "../agents/local";
 import { localAgentsFixture } from "../agents/local-testing";
 import { UploadError, UPLOAD_FAILURES } from "../relay/attachments";
 import { requestScheduledEdit } from "./ScheduleSend";
+import type {
+  ScheduledSends,
+  ScheduledSendsState,
+} from "../relay/scheduled-sends";
+import { sendWithOwnerMentions } from "../relay/owner-mentions";
+import { hostComposerProvenance } from "./mention-draft";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import type { Outbox, OutgoingEvent } from "../relay/outbox";
 import { createMessages } from "../relay/messages";
@@ -169,6 +176,16 @@ vi.mock("../../shared/design-system/ui/InlineChip", async (importOriginal) => {
       typeof import("../../shared/design-system/ui/InlineChip")
     >();
   return { ...actual, InlineChip: vi.fn(actual.InlineChip) };
+});
+
+// Pass-through spy: tests check a send records owner provenance.
+vi.mock("../relay/owner-mentions", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../relay/owner-mentions")>();
+  return {
+    ...actual,
+    sendWithOwnerMentions: vi.fn(actual.sendWithOwnerMentions),
+  };
 });
 
 vi.mock(
@@ -22510,6 +22527,213 @@ it("lets a send gate keep or refuse a message the composer would publish, and pu
   ).resolves.toBe("channel-id");
   expect(h.messages.send.mock.calls[1]?.[1]).toBe("Hold /notes ");
   expect(signed).toEqual([[MESSAGE_TOKENS_TAG, JSON.stringify([folder])]]);
+});
+
+/** A composer whose only gate answers with `answer`, plus a stand-in for the
+ * scheduler and the host's event templates. */
+function mountRewriteGate(
+  answer: (message: OutgoingMessage) => ReturnType<SendGate["hold"]>,
+  options: Partial<MessageComposerProps> = {},
+) {
+  let commands: ComposerToolProps | undefined;
+  const tools: readonly Contribution<ComposerTool>[] = [
+    {
+      id: "fixture",
+      key: "test/fixture",
+      pluginId: "test",
+      revision: "1",
+      title: "Fixture tools",
+      component: (props: ComposerToolProps) => {
+        useLayoutEffect(() => {
+          commands = props;
+        });
+        return null;
+      },
+    },
+  ];
+  const gate = {
+    id: "gate",
+    key: "test/gate",
+    pluginId: "test",
+    revision: "1",
+    hold: answer,
+  };
+  const empty: [] = [];
+  const none = { snapshot: () => empty, subscribe: () => () => {} };
+  const h = mount({
+    ...options,
+    extensions: {
+      tools: { snapshot: () => tools, subscribe: () => () => {} },
+      inline: none,
+      completions: none,
+      sendGates: { ...none, snapshot: () => [gate] },
+    },
+  });
+  const state: ScheduledSendsState = { status: "ready", schedules: [] };
+  const scheduledSends = {
+    limits: {
+      accepting: true,
+      maxAhead: 120 * 86_400,
+      maxPending: 100,
+      window: 900,
+      textRetention: 604_800,
+      statusRetention: 2_592_000,
+      maxContentLen: 393_216,
+      maxLimit: 200,
+      relaySelf: "f".repeat(64),
+    },
+    snapshot: () => state,
+    subscribe: () => () => {},
+    refresh: vi.fn(async () => {}),
+    reconnected: vi.fn(),
+    schedule: vi.fn<ScheduledSends["schedule"]>(async () => "d"),
+    edit: vi.fn<ScheduledSends["edit"]>(async () => {}),
+    reschedule: vi.fn(async () => {}),
+    sendNow: vi.fn(async () => {}),
+    cancel: vi.fn(async () => {}),
+    scheduleAgain: vi.fn(async () => "d2"),
+    dismiss: vi.fn(),
+    restore: vi.fn(),
+  } satisfies ScheduledSends;
+  const template = { kind: 9, content: "template", tags: [] };
+  const sendTemplate = vi.fn(() => template);
+  h.retarget({
+    session: {
+      ...h.session,
+      scheduledSends,
+      messages: { ...h.session.messages, sendTemplate },
+    } as unknown as RelaySession,
+  });
+  const pickPerson = (person: MentionRecipient) =>
+    pick(
+      {
+        commands: () => {
+          if (!commands) throw new Error("Missing composer tools");
+          return commands;
+        },
+      },
+      person,
+    );
+  return { ...h, scheduledSends, sendTemplate, template, pickPerson };
+}
+
+it("sends a send gate's rewrite down the composer's own path, notifying only who it still addresses", async () => {
+  const quiet = "c".repeat(64);
+  let answer: (message: OutgoingMessage) => ReturnType<SendGate["hold"]> =
+    () => ({
+      rewrite: {
+        text: "Hi @Honey and @Quiet",
+        references: [first.pubkey, quiet],
+      },
+    });
+  const offered: OutgoingMessage[] = [];
+  const h = mountRewriteGate((message) => {
+    offered.push(message);
+    return answer(message);
+  });
+  h.pickPerson(first);
+  h.pickPerson(second);
+  await waitFor(() => expect(h.input().value).toMatch(/@Honey @Honey/));
+  h.submit();
+  await waitFor(() => expect(h.messages.send).toHaveBeenCalledOnce());
+  expect(offered[0]?.recipients).toEqual([first.pubkey, second.pubkey]);
+  // The provenance wrapper Smart routing reads ran around the send.
+  expect(vi.mocked(sendWithOwnerMentions)).toHaveBeenCalled();
+  // A reference is no longer notified; the gate can't notify anyone new.
+  expect(h.messages.send).toHaveBeenCalledWith(
+    "channel",
+    "Hi @Honey and @Quiet",
+    [second.pubkey],
+    [],
+    undefined,
+    [first.pubkey, quiet],
+  );
+  await waitFor(() => expect(h.input()).toHaveValue(""));
+
+  // A malformed rewrite refuses the send and keeps the draft.
+  answer = () => ({ rewrite: { text: "Hi", references: ["not-a-key"] } });
+  h.fill("Keep me");
+  h.submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "test/gate: returned an invalid rewrite.",
+  );
+  expect(h.input()).toHaveValue("Keep me");
+  answer = () => ({ rewrite: { text: "  ", references: [] } });
+  h.submit();
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(h.input()).toHaveValue("Keep me");
+  expect(h.messages.send).toHaveBeenCalledOnce();
+});
+
+it("schedules a send gate's rewrite instead of sending it now, with owner provenance for who it still notifies", async () => {
+  vi.mocked(sendWithOwnerMentions).mockClear();
+  const h = mountRewriteGate(
+    () => ({ rewrite: { text: "Later @Honey", references: [first.pubkey] } }),
+    { evidenceOwner: hostComposerProvenance } as Partial<MessageComposerProps>,
+  );
+  h.pickPerson(first);
+  h.pickPerson(second);
+  await waitFor(() => expect(h.input().value).toMatch(/@Honey @Honey/));
+  await h.user.click(screen.getByRole("button", { name: "Schedule send" }));
+  await h.user.click((await screen.findAllByRole("menuitem"))[0] as Element);
+  await waitFor(() => expect(h.scheduledSends.schedule).toHaveBeenCalledOnce());
+  expect(h.sendTemplate).toHaveBeenCalledWith(
+    "channel",
+    "Later @Honey",
+    [second.pubkey],
+    [],
+    [first.pubkey],
+    {},
+  );
+  expect(h.scheduledSends.schedule.mock.calls[0]?.[0]).toBe(h.template);
+  expect(h.messages.send).not.toHaveBeenCalled();
+  // Only the people the rewrite still notifies count as the owner's own.
+  expect(vi.mocked(sendWithOwnerMentions).mock.calls.at(-1)?.[1]).toEqual([
+    second.pubkey,
+  ]);
+  await waitFor(() => expect(h.input()).toHaveValue(""));
+});
+
+it("keeps a scheduled message being edited scheduled when a send gate rewrites it", async () => {
+  const h = mountRewriteGate((message) => ({
+    rewrite: {
+      text: message.text.replace("@.Quiet", "@Quiet"),
+      references: [],
+    },
+  }));
+  const at = Math.floor(Date.now() / 1000) + 3600;
+  act(() =>
+    requestScheduledEdit({
+      id: "a".repeat(32),
+      eventId: "e",
+      createdAt: at - 3600,
+      generation: 1,
+      state: "pending",
+      sendAt: at,
+      channelId: "channel",
+      message: {
+        id: "m",
+        pubkey: "p",
+        created_at: at,
+        kind: 9,
+        tags: [["h", "channel"]],
+        content: "Edited for @.Quiet",
+      },
+    }),
+  );
+  expect(screen.getByText(/Editing message scheduled for/)).toBeInTheDocument();
+  h.submit();
+  await waitFor(() => expect(h.scheduledSends.edit).toHaveBeenCalledOnce());
+  expect(h.sendTemplate).toHaveBeenCalledWith(
+    "channel",
+    "Edited for @Quiet",
+    [],
+    [],
+    [],
+    {},
+  );
+  expect(h.scheduledSends.edit.mock.calls[0]?.[1]).toBe(h.template);
+  expect(h.messages.send).not.toHaveBeenCalled();
 });
 
 function mountAccessory(component: ComponentType<ComposerAccessoryProps>) {

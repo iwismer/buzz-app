@@ -243,7 +243,7 @@ import { avatarMedia } from "../../shared/avatar-source";
 import { followUpBehaviorPreference } from "./follow-up-preference";
 import { followUpQueue } from "./follow-up-queue";
 import { followUpMessage } from "./follow-up-message";
-import { heldBySendGate } from "./outgoing-message";
+import { heldBySendGate, type SendGateRewrite } from "./outgoing-message";
 import { QueuedFollowUps } from "./QueuedFollowUps";
 import {
   carryHeldDraft,
@@ -4219,11 +4219,11 @@ function Composer({
         reportConflict();
         return;
       }
-      const content =
+      let content =
         threadRootId && mediaTimeSeconds !== undefined
           ? mediaTimeReply(mediaTimeSeconds, composerMarkdown(captured))
           : composerMarkdown(captured);
-      const explicitRecipientIds = explicit?.filter((id) =>
+      let explicitRecipientIds = explicit?.filter((id) =>
         recipients.includes(id),
       );
       // Alone with agents, the toolbar keeps the agents; the next draft starts empty.
@@ -4232,12 +4232,28 @@ function Composer({
         : rememberedMentions(session, captured, recipients);
       // Only agents this message still addresses are asked for a model or effort.
       const addressedNow = sessionTargets(recipients);
-      const sentPicks: MentionPicks = Object.fromEntries(
+      let sentPicks: MentionPicks = Object.fromEntries(
         Object.entries(capturedRunPicks).filter(([key]) =>
           addressedNow.includes(key),
         ),
       );
-      const tuned = Object.keys(sentPicks).length > 0;
+      let tuned = Object.keys(sentPicks).length > 0;
+      // A send gate's rewrite replaces the text and references, then the send
+      // carries on. Anyone it names only as a reference is no longer
+      // notified, and it can't notify anyone new.
+      const rewrite = (gate: SendGateRewrite) => {
+        content = gate.text;
+        references = gate.references;
+        recipients = recipients.filter((key) => !references.includes(key));
+        explicitRecipientIds = explicitRecipientIds?.filter((id) =>
+          recipients.includes(id),
+        );
+        const addressed = sessionTargets(recipients);
+        sentPicks = Object.fromEntries(
+          Object.entries(sentPicks).filter(([key]) => addressed.includes(key)),
+        );
+        tuned = Object.keys(sentPicks).length > 0;
+      };
       const linkedChats = chatLinkIds(
         content,
         channels(),
@@ -4535,7 +4551,8 @@ function Composer({
               host,
             );
           if (gate === true) return undefined;
-          if (gate) throw new Error(gate.refuse);
+          if (gate && "refuse" in gate) throw new Error(gate.refuse);
+          if (gate) rewrite(gate.rewrite);
           return publishNow(uploaded, session);
         }
         const message = {
