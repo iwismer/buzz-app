@@ -178,7 +178,7 @@ it("keeps a timer wake's id into its turn, and lists or spends no timer while at
     id: "cleanup",
     expected_state: cleanup.expected_state,
   });
-  const history = attention.recentActivity?.() ?? [];
+  const history = (await attention.recentActivity?.()) ?? [];
   expect(history).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -218,8 +218,8 @@ it("keeps a timer wake's id into its turn, and lists or spends no timer while at
     ).toBe(true),
   );
   for (const release of pending) release();
-  await vi.waitFor(() =>
-    expect(attention.recentActivity?.()).toEqual(
+  await vi.waitFor(async () =>
+    expect(await attention.recentActivity?.()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: waiting, event: "completed" }),
         expect.objectContaining({
@@ -322,6 +322,7 @@ it("leaves out a wake its watch's removal voided", async () => {
 it("keeps the watch and Interest removals visible from a different session using the same Interest", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
   const { run, emit } = await setup({ identities: [echo] });
+  const sourceRoot = "d".repeat(64);
   const session = async (root: string, turn: number) => {
     emit({
       events: [
@@ -335,7 +336,7 @@ it("keeps the watch and Interest removals visible from a different session using
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(turn));
     const handle = run.mock.calls[turn - 1]?.[0].agent;
     if (!handle) throw new Error("Expected the agent to run");
-    const context: Context = { channel, root };
+    const context: Context = { channel, root, sourceRoot };
     return async (name: string, args: Record<string, unknown>) =>
       JSON.parse(
         (await callSessionTool(
@@ -349,6 +350,8 @@ it("keeps the watch and Interest removals visible from a different session using
   const first = await session("a".repeat(64), 1);
   const removerRoot = "b".repeat(64);
   const second = await session(removerRoot, 2);
+  const otherRemoverRoot = "c".repeat(64);
+  const third = await session(otherRemoverRoot, 3);
   const absence = "object-v1:absent";
   const interest = await first("interest_set", {
     id: "shared",
@@ -375,7 +378,7 @@ it("keeps the watch and Interest removals visible from a different session using
     expected_state: watch.expected_state,
     reason: "Release shipped",
   });
-  await second("interest_remove", {
+  await third("interest_remove", {
     id: "shared",
     expected_state: interest.expected_state,
     reason: "Tracking is complete",
@@ -385,11 +388,12 @@ it("keeps the watch and Interest removals visible from a different session using
     event: "removed",
     actor: "agent",
     channel,
-    root: removerRoot,
+    root: sourceRoot,
     at: expect.any(Number),
   };
   const watchRemoval = {
     ...removal,
+    invocation_root: removerRoot,
     id: "release",
     interest_id: "shared",
     reason: "Release shipped",
@@ -409,7 +413,12 @@ it("keeps the watch and Interest removals visible from a different session using
     result: "removed",
     object: null,
     expected_state: absence,
-    removed: { ...removal, id: "shared", reason: "Tracking is complete" },
+    removed: {
+      ...removal,
+      id: "shared",
+      invocation_root: otherRemoverRoot,
+      reason: "Tracking is complete",
+    },
     history: expect.arrayContaining([expect.objectContaining(watchRemoval)]),
   });
   expect(

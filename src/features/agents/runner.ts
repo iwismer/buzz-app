@@ -4239,7 +4239,6 @@ export class AgentRunners {
     rate.admitted++;
     this.charged.set(job, rate.windowStart);
     if (runner.activityClaimed) this.showWork(runner, job);
-    this.recordFire(runner.key, job);
     queue.push(job);
     void this.drain(runner);
     return true;
@@ -4437,6 +4436,9 @@ export class AgentRunners {
         continue;
       runner.activityClaimed = true;
       for (const queued of runner.queues.mention) this.showWork(runner, queued);
+      for (const queued of runner.queues.watch)
+        if (!queued.attentionFire && this.current(runner, agent, queued))
+          this.recordFire(runner.key, queued);
       if (this.startHolds > 0) break;
       const next = this.next(runner, agent);
       if (!next) break;

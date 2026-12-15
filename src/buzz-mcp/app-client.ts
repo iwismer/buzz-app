@@ -290,9 +290,11 @@ export function appClient(
         return agent.attention.watches(filter);
       },
       ...(agent.attention.recentActivity && {
-        recentActivity: () => {
+        recentActivity: async () => {
           check();
-          return agent.attention.recentActivity?.() ?? [];
+          const result = (await agent.attention.recentActivity?.()) ?? [];
+          check();
+          return result;
         },
       }),
       wakes: (filter) => {

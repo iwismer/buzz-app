@@ -421,6 +421,11 @@ async function run(
     return {
       ...(context?.channel ? { channel: context.channel } : {}),
       ...(root ? { root } : {}),
+      ...(context?.sourceRoot &&
+      context.root &&
+      context.root !== context.sourceRoot
+        ? { invocation_root: context.root }
+        : {}),
       ...(!context?.channel && context?.session
         ? { session: context.session.sessionKey }
         : {}),
@@ -477,7 +482,9 @@ async function run(
       const interest = required(args, "id");
       const result = withHistory(
         await attention.show(`interest/${interest}`),
-        recent(attention).filter((entry) => entry.interest_id === interest),
+        (await recent(attention)).filter(
+          (entry) => entry.interest_id === interest,
+        ),
         (entry) => entry.type === "interest",
       );
       const spend = result.object && (await spent());
@@ -622,7 +629,7 @@ async function run(
           : scoped;
       const result = withHistory(
         found,
-        recent(attention).filter(
+        (await recent(attention)).filter(
           (entry) =>
             entry.type !== "interest" &&
             entry.id === args.id &&
@@ -660,7 +667,7 @@ async function run(
       const removedSummaries =
         status && status !== "removed"
           ? []
-          : removedWatches(attention, scoped, text(args.type), search);
+          : await removedWatches(attention, scoped, text(args.type), search);
       const spend = list.length ? await spent() : undefined;
       return {
         watches: [
@@ -714,13 +721,13 @@ function withHistory<T extends { object: ShownObject | null; result: string }>(
   };
 }
 
-function removedWatches(
+async function removedWatches(
   attention: AgentAttention,
   interest?: string,
   type?: string,
   search = "",
 ) {
-  const history = recent(attention);
+  const history = await recent(attention);
   if (!history.some(isRemoval)) return [];
   const seen = new Set(attention.watches().map(({ id }) => id));
   return history

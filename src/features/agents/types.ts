@@ -711,7 +711,7 @@ export type AgentAttention = Readonly<{
   interests(search?: string): readonly string[];
   watches(filter?: WatchFilter): readonly WatchSummary[];
   /** Recent lifecycle metadata on this device, including removed objects. */
-  recentActivity?(): readonly AttentionActivity[];
+  recentActivity?(): Promise<readonly AttentionActivity[]>;
   /** The wakes its watches and timers have running, queued or held now:
    * running first, then queued oldest first, then held. One its watch's
    * change, removal or pause voided is left out. They live in memory, in this

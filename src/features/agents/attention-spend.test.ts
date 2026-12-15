@@ -9,6 +9,7 @@ import {
 } from "./attention-spend";
 import type { Agent, RegisteredAgentType, SessionUsage } from "./service";
 import { standaloneSessions } from "./standalone-sessions";
+import { fileStore } from "./state";
 import { localStore, WAKES_PREFIX } from "./store";
 
 const AGENT = "a".repeat(64);
@@ -91,10 +92,25 @@ it("counts each watch's wakes in the week and forgets older days", async () => {
   expect(attentionWakes(storage, OTHER).count(0).get("watch/asks")).toBe(1);
 });
 
-it("joins fires to persisted handoffs and ages out removal metadata", async () => {
-  const storage = memory();
+it("keeps another copy's removal and records handoffs across restart, then expires the history", async () => {
+  const files = new Map<string, string>();
+  const open = () =>
+    fileStore(
+      new Map(files),
+      async (key, value) => {
+        if (value === null) files.delete(key);
+        else files.set(key, value);
+      },
+      undefined,
+      async (key) => files.get(key) ?? null,
+      async (prefix) =>
+        Object.fromEntries(
+          [...files].filter(([key]) => key.startsWith(prefix)),
+        ),
+    );
   let now = NOW;
-  const wakes = attentionWakes(storage, AGENT, () => now);
+  const owner = attentionWakes(open(), AGENT, () => now);
+  const runner = attentionWakes(open(), AGENT, () => now);
   const watch = {
     slug: "watch/asks",
     modifiedAt: 0,
@@ -107,22 +123,51 @@ it("joins fires to persisted handoffs and ages out removal metadata", async () =
       enabled: true,
     },
   } as const;
-  await wakes.activity(watch, { event: "fired", wake: "first" });
-  await wakes.add(watch.slug, "first");
-  await wakes.activity(watch, { event: "fired", wake: "second" });
-  await wakes.activity(watch, { event: "removed", actor: "owner" });
-  const reopened = attentionWakes(storage, AGENT, () => now);
-  expect(reopened.recentActivity()).toMatchObject([
+  await runner.activity(watch, { event: "fired", wake: "first" });
+  await runner.add(watch.slug, "first");
+  now++;
+  await owner.activity(watch, { event: "removed", actor: "owner" });
+  // This copy took over from its older snapshot. Its next handoff replaces
+  // the shared daily wake count without the runner's earlier wake.
+  await owner.add("watch/other", "other-handoff");
+  now++;
+  await runner.activity(
+    { ...watch, slug: "watch/later" },
+    {
+      event: "fired",
+      wake: "second",
+    },
+  );
+  const expected = [
+    { event: "fired", id: "later", started_turn: false },
     { event: "removed", actor: "owner", id: "asks", interest_id: "triage" },
-    { event: "fired", started_turn: false },
-    { event: "fired", started_turn: true },
+    { event: "fired", id: "asks", started_turn: true },
+  ];
+  expect(await runner.recentActivity()).toMatchObject(expected);
+  const storage = open();
+  const reopened = attentionWakes(storage, AGENT, () => now);
+  expect(await reopened.recentActivity()).toMatchObject(expected);
+  // A copy that remained open while the membership was cleared must not
+  // write its cached entries back on the next fire for the same day.
+  await removeAttentionWakes(storage, AGENT);
+  await runner.activity(
+    { ...watch, slug: "watch/new" },
+    {
+      event: "fired",
+      wake: "third",
+    },
+  );
+  expect(await reopened.recentActivity()).toMatchObject([
+    { event: "fired", id: "new", started_turn: false },
   ]);
   now += 7 * DAY + 1;
-  expect(reopened.recentActivity()).toEqual([]);
+  expect(await reopened.recentActivity()).toEqual([]);
   now += DAY;
   await pruneAttentionActivity(storage, now);
-  expect(storage.keys()).not.toContain(
-    `${WAKES_PREFIX}${AGENT}:activity:${Math.floor(NOW / DAY)}`,
+  expect([...files.keys()]).not.toEqual(
+    expect.arrayContaining([
+      expect.stringContaining(`${WAKES_PREFIX}${AGENT}:activity:`),
+    ]),
   );
 });
 

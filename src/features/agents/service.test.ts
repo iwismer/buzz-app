@@ -128,6 +128,7 @@ import { CHANNEL_KINDS } from "../relay/live";
 import { fileStore, loadAgentStorage, type AgentStore } from "./state";
 import * as agentState from "./state";
 import { MentionListeners } from "./mention-listeners";
+import { attentionWakes } from "./attention-spend";
 import {
   INTERRUPTED_PREFIX,
   readInterrupted,
@@ -6498,7 +6499,20 @@ it.each(["mention", "watch"] as const)(
       await f.service.create({ type: "example/echo", name: "Echo" });
       await firstClaimStarted.promise;
       if (lane === "watch")
-        await f.service.save(bot, { attentionEnabled: true });
+        await f.service.save(bot, {
+          attentionEnabled: true,
+          attention: {
+            "watch/removed-before-reclaim": {
+              type: "event",
+              interest_id: "default",
+              enabled: true,
+              since: 1,
+              channels: [channel],
+              kinds: [9],
+              tags: { t: ["deploy"] },
+            },
+          },
+        });
       const pending =
         lane === "mention"
           ? event("custody-mention", {
@@ -6512,6 +6526,10 @@ it.each(["mention", "watch"] as const)(
       f.emit({ events: [pending], channelId: channel });
       // The responsible native claim is held, so execution cannot start yet.
       expect(f.run).not.toHaveBeenCalled();
+      if (lane === "watch")
+        expect(await attentionWakes(f.storage, bot).recentActivity()).toEqual(
+          [],
+        );
 
       const refreshing = vi.spyOn(f.service, "refresh");
       f.native.list.mockImplementation(async () => {
@@ -6530,12 +6548,23 @@ it.each(["mention", "watch"] as const)(
       await vi.advanceTimersByTimeAsync(5_000);
       await reclaimStarted.promise;
       expect(f.run).not.toHaveBeenCalled();
+      if (lane === "watch")
+        await f.service.save(bot, {
+          attention: { "watch/removed-before-reclaim": null },
+        });
       reclaim.resolve(true);
       await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
       expect(f.run.mock.calls[0]?.[0].trigger).toMatchObject({
         type: lane,
         event: pending,
       });
+      if (lane === "watch")
+        expect(
+          await attentionWakes(f.storage, bot).recentActivity(),
+        ).toMatchObject([
+          { id: "channel", event: "fired", started_turn: true },
+          { id: "removed-before-reclaim", event: "removed" },
+        ]);
       // Disposal closes the producers and runners before the final negative
       // assertion; a promise flush or elapsed delay is not the completion barrier.
       await f.ctx.fiber.dispose();
@@ -8400,6 +8429,34 @@ describe("an agent in several communities", () => {
       expect.any(AbortSignal),
     );
     expect(service.find(bot)?.attention).toEqual({});
+  });
+
+  it("clears the home's Attention history when the agent leaves and rejoins it", async () => {
+    const { service, storage, select } = await joined();
+    for (const key of [bot, away]) {
+      await service.save(key, {
+        attention: {
+          "interest/retired": {
+            type: "interest",
+            instructions: "Check releases.",
+          },
+        },
+      });
+      await service.save(key, { attention: { "interest/retired": null } });
+    }
+    const homeHistory = attentionWakes(storage, bot);
+    const awayHistory = attentionWakes(storage, away);
+    expect(await homeHistory.recentActivity()).toMatchObject([
+      { id: "retired", event: "removed", actor: "owner" },
+    ]);
+    await service.leave(bot);
+    select("https://relay.example.test");
+    const joinedAgain = await service.join(away);
+    expect(joinedAgain.agent.key).toBe(bot);
+    expect(await homeHistory.recentActivity()).toEqual([]);
+    expect(await awayHistory.recentActivity()).toMatchObject([
+      { id: "retired", event: "removed", actor: "owner" },
+    ]);
   });
 
   it("deletes from every community, the one shown last, and forgets one it could not reach", async () => {
@@ -22933,7 +22990,9 @@ it("removes a relay agent's spent timer as the agent, with prev, after its last 
       ["prev", seeded?.id as string],
     ]),
   );
-  expect(f.run.mock.calls[0]?.[0].agent.attention.recentActivity?.()).toEqual(
+  expect(
+    await f.run.mock.calls[0]?.[0].agent.attention.recentActivity?.(),
+  ).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         id: "once",
@@ -23033,7 +23092,9 @@ it("keeps a relay agent's timer that its owner saved again during its last task"
   });
   // The finished task removes nothing it did not run from.
   expect(f.heads.get(d)?.id).toBe(added?.id);
-  expect(f.run.mock.calls[0]?.[0].agent.attention.recentActivity?.()).toEqual(
+  expect(
+    await f.run.mock.calls[0]?.[0].agent.attention.recentActivity?.(),
+  ).toEqual(
     expect.not.arrayContaining([
       expect.objectContaining({ id: "once", event: "removed" }),
     ]),

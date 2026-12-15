@@ -70,6 +70,7 @@ export type RemovalSource = Readonly<{
   actor: "agent" | "owner" | "automatic";
   channel?: string;
   root?: string;
+  invocation_root?: string;
   session?: string;
   reason?: string;
 }>;
@@ -81,7 +82,7 @@ type ActivityIdentity = Readonly<{
   at: number;
 }>;
 type ActivityEvent =
-  | { event: "fired"; wake: string }
+  | { event: "fired"; wake: string; started_turn?: true }
   | { event: "completed" }
   | ({ event: "removed"; revision?: string } & RemovalSource);
 type StoredActivity = ActivityIdentity & ActivityEvent;
@@ -89,23 +90,27 @@ export type AttentionActivity =
   | Exclude<StoredActivity, { event: "fired" }>
   | (ActivityIdentity & { event: "fired"; started_turn: boolean });
 
-// Keep lifecycle data in its own day value so an older build appending to
-// the wake counts leaves it intact. High-volume fires never evict removals.
+// Each store instance appends to its own daily values. An owner and a runner
+// can otherwise both replace a day from their independent startup copies.
+// High-volume fires never evict removals in the same value.
 const ACTIVITY_LIMIT = 1024;
-const activityPrefix = (agent: AgentKey) => `${WAKES_PREFIX}${agent}:activity:`;
+type ActivityWriter = {
+  id: string;
+  pending: Map<string, Promise<void>>;
+};
+const writers = new WeakMap<AgentStore, ActivityWriter>();
+const wakePrefix = (agent: AgentKey) => `${WAKES_PREFIX}${agent}:`;
+const dayOfActivity = (key: string) =>
+  /^[^:]+:activity:(\d{1,9})(?::[0-9a-f-]+)?$/.exec(
+    key.slice(WAKES_PREFIX.length),
+  )?.[1];
 const activityDay = (at: number) => Math.floor((at - SPEND_DAYS * DAY) / DAY);
-const dayOfActivityKey = (key: string) => Number(key.split(":").at(-1));
 
 export async function pruneAttentionActivity(storage: AgentStore, at: number) {
   const firstDay = activityDay(at);
   try {
-    for (const key of storage.keys())
-      if (
-        key.startsWith(WAKES_PREFIX) &&
-        key.includes(":activity:") &&
-        dayOfActivityKey(key) < firstDay
-      )
-        await storage.set(key, null);
+    for (const key of Object.keys(await storage.scan(WAKES_PREFIX)))
+      if (Number(dayOfActivity(key)) < firstDay) await storage.set(key, null);
   } catch (error) {
     console.warn("Expired Attention activity was not removed", error);
   }
@@ -129,6 +134,38 @@ function readActivity(text: string | null): StoredActivity[] {
       );
   } catch {}
   return [];
+}
+
+/** Serializes this writer's edits and reads the saved value so a copy that
+ * stayed open across a membership removal cannot write old entries back. */
+async function updateActivity(
+  storage: AgentStore,
+  writer: ActivityWriter,
+  key: string,
+  edit: (entries: StoredActivity[]) => StoredActivity[] | undefined,
+) {
+  const next = (writer.pending.get(key) ?? Promise.resolve()).then(async () => {
+    const entries = edit(readActivity(await storage.read(key)));
+    if (entries) await storage.set(key, JSON.stringify(entries));
+  });
+  const settled = next.catch(() => {});
+  writer.pending.set(key, settled);
+  try {
+    await next;
+  } finally {
+    if (writer.pending.get(key) === settled) writer.pending.delete(key);
+  }
+}
+
+async function readAttentionFiles(storage: AgentStore, prefix: string) {
+  const writer = writers.get(storage);
+  if (writer)
+    await Promise.all(
+      [...writer.pending]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([, settled]) => settled),
+    );
+  return storage.scan(prefix);
 }
 
 const dayKey = (agent: AgentKey, day: number) =>
@@ -156,8 +193,8 @@ export function attentionWakes(
   agent: AgentKey,
   now: () => number = Date.now,
 ) {
-  const prefix = dayKey(agent, 0).slice(0, -1);
-  const lifecycle = activityPrefix(agent);
+  const prefix = wakePrefix(agent);
+  const lifecycle = `${prefix}activity:`;
   const days = () =>
     storage.keys().flatMap((key) => {
       if (!key.startsWith(prefix)) return [];
@@ -168,8 +205,33 @@ export function attentionWakes(
     const at = Number(storage.get(beganKey(agent)));
     return Number.isFinite(at) && at > 0 ? at : undefined;
   };
-  const activityDays = () =>
-    storage.keys().filter((key) => key.startsWith(lifecycle));
+  const markStarted = async (wake: string) => {
+    const writer = writers.get(storage);
+    if (!writer) return;
+    try {
+      for (const key of new Set([
+        ...storage.keys(),
+        ...writer.pending.keys(),
+      ])) {
+        if (!key.startsWith(lifecycle) || !key.endsWith(`:${writer.id}`))
+          continue;
+        let marked = false;
+        await updateActivity(storage, writer, key, (entries) => {
+          const index = entries.findIndex(
+            (entry) => entry.event === "fired" && entry.wake === wake,
+          );
+          const fire = entries[index];
+          if (fire?.event !== "fired") return;
+          marked = true;
+          entries[index] = { ...fire, started_turn: true };
+          return entries;
+        });
+        if (marked) return;
+      }
+    } catch (error) {
+      console.warn("Attention handoff was not saved", error);
+    }
+  };
   return {
     async activity(object: AttentionObject, event: ActivityEvent) {
       const parsed = parseSlug(object.slug);
@@ -184,44 +246,53 @@ export function attentionWakes(
         at,
       };
       try {
-        const key = `${lifecycle}${Math.floor(at / DAY)}`;
-        const entries = readActivity(storage.get(key));
-        const same = entries.filter((prior) => prior.event === entry.event);
-        const excess = same.length - ACTIVITY_LIMIT + 1;
-        const evicted = new Set(same.slice(0, Math.max(0, excess)));
-        await storage.set(
-          key,
-          JSON.stringify([
-            ...entries.filter((prior) => !evicted.has(prior)),
-            entry,
-          ]),
-        );
+        let writer = writers.get(storage);
+        if (!writer) {
+          writer = { id: crypto.randomUUID(), pending: new Map() };
+          writers.set(storage, writer);
+        }
+        const key = `${lifecycle}${Math.floor(at / DAY)}:${writer.id}`;
+        await updateActivity(storage, writer, key, (entries) => {
+          const same = entries.filter((prior) => prior.event === entry.event);
+          const excess = same.length - ACTIVITY_LIMIT + 1;
+          const evicted = new Set(same.slice(0, Math.max(0, excess)));
+          return [...entries.filter((prior) => !evicted.has(prior)), entry];
+        });
       } catch (error) {
         console.warn("Attention activity was not saved", error);
       }
     },
-    recentActivity(): AttentionActivity[] {
+    async recentActivity(): Promise<AttentionActivity[]> {
       const at = now();
       const since = at - SPEND_DAYS * DAY;
       const firstDay = activityDay(at);
+      let saved: Record<string, string>;
+      try {
+        saved = await readAttentionFiles(storage, prefix);
+      } catch (error) {
+        console.warn("Attention activity could not be read", error);
+        return [];
+      }
       const handedOff = new Set(
-        days().flatMap(({ key, day }) =>
-          day < firstDay
-            ? []
-            : read(storage.get(key)).flatMap(([, , wake]) =>
-                wake ? [wake] : [],
-              ),
-        ),
+        Object.entries(saved).flatMap(([key, value]) => {
+          const day = key.slice(prefix.length);
+          return /^\d{1,9}$/.test(day) && Number(day) >= firstDay
+            ? read(value).flatMap(([, , wake]) => (wake ? [wake] : []))
+            : [];
+        }),
       );
-      return activityDays()
-        .filter((key) => dayOfActivityKey(key) >= firstDay)
-        .flatMap((key) => readActivity(storage.get(key)).reverse())
+      return Object.entries(saved)
+        .filter(([key]) => Number(dayOfActivity(key)) >= firstDay)
+        .flatMap(([, value]) => readActivity(value).reverse())
         .filter((entry) => entry.at >= since)
         .sort((a, b) => b.at - a.at)
         .map((entry) => {
           if (entry.event !== "fired") return entry;
-          const { wake, ...fire } = entry;
-          return { ...fire, started_turn: handedOff.has(wake) };
+          const { wake, started_turn, ...fire } = entry;
+          return {
+            ...fire,
+            started_turn: started_turn === true || handedOff.has(wake),
+          };
         });
     },
     /** When wakes began to be recorded, marked now on first use. Wakes
@@ -248,6 +319,7 @@ export function attentionWakes(
     /** Records one wake of `slug`, then removes the days past keeping. A
      * failed save is logged, never thrown, so the agent keeps working. */
     async add(slug: string, wake?: string) {
+      const started = wake ? markStarted(wake) : undefined;
       try {
         // Read, changed and written with no wait between, so adds never
         // drop each other's wakes.
@@ -267,6 +339,7 @@ export function attentionWakes(
       } catch (error) {
         console.error("A watch's wake was not recorded", error);
       }
+      await started;
     },
   };
 }
@@ -276,12 +349,10 @@ export async function removeAttentionWakes(
   storage: AgentStore,
   agent: AgentKey,
 ) {
-  for (const key of storage.keys())
-    if (
-      key.startsWith(WAKES_PREFIX) &&
-      key.slice(WAKES_PREFIX.length).split(":")[0] === agent
-    )
-      await storage.set(key, null);
+  for (const key of Object.keys(
+    await readAttentionFiles(storage, wakePrefix(agent)),
+  ))
+    await storage.set(key, null);
 }
 
 /** Whether any of the agent's one-off sessions of its current type that started
