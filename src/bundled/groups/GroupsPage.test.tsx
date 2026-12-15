@@ -562,6 +562,51 @@ it("sends only the mention setting the form changed", async () => {
   expect(tags?.some(([key]) => key === "mentionable")).toBe(false);
 });
 
+it("says so when turning mentions on gives the group another handle", async () => {
+  const user = userEvent.setup();
+  later.push(
+    withMetadata(design, [["handle", "design-reviews"]], 1_700_000_150),
+  );
+  // The relay keeps handles unique: it stores another one for this group.
+  const publish = writer.publish;
+  writer.publish = async (event) => {
+    published.push(event);
+    later.push(
+      withMetadata(
+        design,
+        [["handle", "design-reviews-2"], ["mentionable"]],
+        1_700_000_300,
+      ),
+    );
+  };
+  try {
+    setup(design, { mentionableGroups: true });
+    await screen.findByText("Priya Raman");
+    await user.click(screen.getByRole("button", { name: "Group options" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Mention settings" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Mention settings",
+    });
+    await within(dialog).findByRole("textbox", { name: "Handle" });
+    await user.click(
+      within(dialog).getByRole("switch", {
+        name: "Anyone can mention this group",
+      }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("status")).toHaveTextContent(
+      "@design-reviews-2",
+    );
+    expect(within(dialog).getByRole("textbox", { name: "Handle" })).toHaveValue(
+      "design-reviews-2",
+    );
+  } finally {
+    writer.publish = publish;
+  }
+});
+
 it("doesn't offer mention settings to a member", async () => {
   const user = userEvent.setup();
   setup(release, { mentionableGroups: true });

@@ -1242,6 +1242,7 @@ function MentionsDialog({
   const [mentionable, setMentionable] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loadError, setLoadError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -1285,6 +1286,7 @@ function MentionsDialog({
       return onClose();
     setPending(true);
     setError("");
+    setNotice("");
     try {
       // Saving against what the form opened with refuses a change someone
       // else made meanwhile, instead of quietly reverting it.
@@ -1300,9 +1302,32 @@ function MentionsDialog({
         ...(next !== base.handle ? { handle: next } : {}),
         ...(mentionable !== !!base.mentionable ? { mentionable } : {}),
       });
+      // Turning mentions on can give an old group a unique handle in place
+      // of one another group shares; say so rather than closing on it.
+      const saved = await details.load(id).catch(() => undefined);
+      if (saved?.handle && saved.handle !== next) {
+        setBase(saved);
+        setHandle(saved.handle);
+        setMentionable(!!saved.mentionable);
+        setNotice(
+          `Saved. Another group uses @${next}, so this one is @${saved.handle}.`,
+        );
+        setPending(false);
+        return;
+      }
       onClose();
     } catch (reason) {
       setError(message(reason, "The group's mentions couldn't be saved."));
+      // Someone changed the group meanwhile: show what it holds now, so the
+      // next Save works from that.
+      const fresh = details.snapshot(id)
+        ? undefined
+        : await details.load(id).catch(() => undefined);
+      if (fresh && fresh.version !== base.version) {
+        setBase(fresh);
+        setHandle(fresh.handle ?? "");
+        setMentionable(!!fresh.mentionable);
+      }
       setPending(false);
     }
   };
@@ -1361,6 +1386,11 @@ function MentionsDialog({
           {error && (
             <p role="alert" className="text-body-sm">
               {error}
+            </p>
+          )}
+          {notice && (
+            <p role="status" className="text-body-sm">
+              {notice}
             </p>
           )}
           <SettingsGroup layout="form">
