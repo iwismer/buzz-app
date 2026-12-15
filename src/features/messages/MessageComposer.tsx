@@ -4662,11 +4662,16 @@ function Composer({
             const shown = next;
             const toolbar = heard();
             // Report a synchronous publication before the new row can render.
-            const result = publish(uploaded);
-            // The gates answer only now, after the hand-off set the follow-up.
-            // One that quieted someone leaves them in it; replace it while
-            // the composer still shows it untouched.
-            if (next !== shown) refollow(shown, toolbar);
+            let result: ReturnType<typeof publish>;
+            try {
+              result = publish(uploaded);
+            } finally {
+              // The gates answer only now, after the hand-off set the
+              // follow-up. One that quieted someone leaves them in it; replace
+              // it while the composer still shows it untouched, even when
+              // publishing then failed, so recovery finds the draft it expects.
+              if (next !== shown) refollow(shown, toolbar);
+            }
             const sent = typeof result === "string" ? result : await result;
             if (sent) {
               pending.sent = sent;

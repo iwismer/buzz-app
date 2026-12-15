@@ -22583,8 +22583,14 @@ function mountRewriteGate(answers: GateAnswer | readonly GateAnswer[]) {
     dismiss: vi.fn(),
     restore: vi.fn(),
   } satisfies ScheduledSends;
-  const template = { kind: 9, content: "template", tags: [] };
-  const sendTemplate = vi.fn(() => template);
+  // The real event builder, so the scheduler gets the event it would store.
+  const { sendTemplate } = createMessages(
+    undefined,
+    first.pubkey,
+    () => undefined,
+    () => [],
+    () => {},
+  );
   h.retarget({
     session: {
       ...h.session,
@@ -22602,7 +22608,7 @@ function mountRewriteGate(answers: GateAnswer | readonly GateAnswer[]) {
       },
       person,
     );
-  return { ...h, scheduledSends, sendTemplate, template, pickPerson };
+  return { ...h, scheduledSends, pickPerson };
 }
 
 it("sends a send gate's rewrite down the composer's own path, notifying only who it still addresses", async () => {
@@ -22651,7 +22657,9 @@ it("sends a send gate's rewrite down the composer's own path, notifying only who
   expect(h.messages.send).toHaveBeenCalledOnce();
 });
 
-it("drops an agent a send gate quieted from the follow-up of a send with a file", async () => {
+/** A real composer with agents Ada and Bea, a file attached and both picked,
+ * whose send gate rewrites the text with `text` and quiets Ada. */
+async function mountQuietingUpload(text: (written: string) => string) {
   const [ada, bea] = [keypair(), keypair()];
   const agent = (key: ReturnType<typeof keypair>, name: string) =>
     signed(key, {
@@ -22686,7 +22694,7 @@ it("drops an agent a send gate quieted from the follow-up of a send with a file"
     pluginId: "test",
     revision: "1",
     hold: (message: OutgoingMessage) => ({
-      rewrite: { text: message.text, references: [ada.pubkey] },
+      rewrite: { text: text(message.text), references: [ada.pubkey] },
     }),
   };
   const h = await mountUploadComposer({
@@ -22701,17 +22709,33 @@ it("drops an agent a send gate quieted from the follow-up of a send with a file"
   await act(() => h.owner.session.profiles.ensure([ada.pubkey, bea.pubkey]));
   attachByPaste(h.input(), attachmentFile());
   await userEvent.click(screen.getByRole("button", { name: "Ada and Bea" }));
+  await userEvent.type(h.input(), "caption");
   fireEvent.click(h.send());
   await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
   // The gate answers once the file is up, after the follow-up was set.
   await act(async () => {
     h.uploadCalls[0]?.result.resolve(uploadDescriptor());
   });
+  return { ...h, ada, bea };
+}
+
+it("drops an agent a send gate quieted from the follow-up of a send with a file", async () => {
+  const h = await mountQuietingUpload((written) => written);
   await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
   expect(
     h.publish.mock.calls[0]?.[0].tags.filter(([name]) => name === "p"),
-  ).toEqual([["p", bea.pubkey]]);
+  ).toEqual([["p", h.bea.pubkey]]);
   await waitFor(() => expect(h.input()).toHaveValue("@Bea "));
+});
+
+it("restores a file send whose rewritten message fails to publish, after the gate quieted an agent", async () => {
+  // Too large for the outbox, so publishing throws at once.
+  const h = await mountQuietingUpload(() => "x".repeat(400_000));
+  // The draft as sent comes back, both agents and the file included.
+  await waitFor(() => expect(h.input().value).toContain("caption"));
+  expect(h.input().value).toMatch(/@Ada @Bea/);
+  expect(within(h.form()).getByText("notes.txt")).toBeVisible();
+  expect(h.publish).not.toHaveBeenCalled();
 });
 
 it("chains send gates' rewrites, so a later gate rewrites the earlier result and never re-notifies anyone", async () => {
@@ -22768,15 +22792,11 @@ it("schedules a send gate's rewrite instead of sending it now, remembering only 
   await h.user.click(screen.getByRole("button", { name: "Schedule send" }));
   await h.user.click((await screen.findAllByRole("menuitem"))[0] as Element);
   await waitFor(() => expect(h.scheduledSends.schedule).toHaveBeenCalledOnce());
-  expect(h.sendTemplate).toHaveBeenCalledWith(
-    "channel",
-    "Later @Honey",
-    [second.pubkey],
-    [],
-    [first.pubkey],
-    {},
-  );
-  expect(h.scheduledSends.schedule.mock.calls[0]?.[0]).toBe(h.template);
+  const scheduled = h.scheduledSends.schedule.mock.calls[0]?.[0];
+  expect(scheduled?.content).toBe("Later @Honey");
+  expect(scheduled?.tags).toContainEqual(["p", second.pubkey]);
+  expect(scheduled?.tags).toContainEqual(["mention", first.pubkey]);
+  expect(scheduled?.tags).not.toContainEqual(["p", first.pubkey]);
   expect(h.messages.send).not.toHaveBeenCalled();
   // The next draft keeps the agent the rewrite still notifies, not the one it
   // quieted.
@@ -22823,15 +22843,10 @@ it("keeps a scheduled message being edited scheduled when a send gate rewrites i
   expect(screen.getByText(/Editing message scheduled for/)).toBeInTheDocument();
   h.submit();
   await waitFor(() => expect(h.scheduledSends.edit).toHaveBeenCalledOnce());
-  expect(h.sendTemplate).toHaveBeenCalledWith(
-    "channel",
-    "Edited for @Quiet",
-    [],
-    [],
-    [],
-    {},
-  );
-  expect(h.scheduledSends.edit.mock.calls[0]?.[1]).toBe(h.template);
+  expect(h.scheduledSends.edit.mock.calls[0]?.[1]).toMatchObject({
+    kind: 9,
+    content: "Edited for @Quiet",
+  });
   expect(h.messages.send).not.toHaveBeenCalled();
 });
 
