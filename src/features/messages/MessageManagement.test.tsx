@@ -1520,14 +1520,14 @@ it("reports a failed send that started retrying instead of deleting it", async (
     );
     expect(delivery()).toBe("sending");
   } finally {
-    await act(async () =>
-      h.publication(1).result.reject(new PublishRejected("Message refused")),
-    );
+    await act(async () => h.publication(1).result.resolve());
   }
-  await waitFor(() => expect(delivery()).toBe("failed"));
+  // The retry sent it: the dialog must not close as if it were deleted.
+  await waitFor(() => expect(delivery()).toBeUndefined());
   fireEvent.click(within(confirmation).getByRole("button", { name: "Delete" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(delivery()).toBeUndefined();
+  expect(
+    await within(screen.getByRole("alertdialog")).findByRole("alert"),
+  ).toHaveTextContent("This message’s delivery changed.");
   expect(h.publications).toHaveLength(2);
 });
 

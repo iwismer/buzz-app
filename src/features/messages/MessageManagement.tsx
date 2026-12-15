@@ -864,8 +864,9 @@ function DeleteMessageDialog({
         const item = session.outbox
           ?.snapshot()
           .find((item) => item.event.id === row.id);
-        // Another window already removed it from this device.
-        if (session.outbox && !item) {
+        // Another window already settled it. Only the unconfirmed wording
+        // covers a copy that was sent meanwhile.
+        if (session.outbox && !item && unconfirmed) {
           close();
           return;
         }
