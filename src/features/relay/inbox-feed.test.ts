@@ -109,40 +109,51 @@ it("reads addressed history independently of the retained unread window, never a
     { kinds: [40002, 9], "#p": [h.viewer.pubkey], limit: 50 },
   ]);
 });
-it("reads mentions of the viewer's groups beside its own, where the relay advertises group mentions", async () => {
+it("reads mentions of the viewer's mentionable groups beside its own, again once their groups arrive", async () => {
   const h = setup(false, true);
   h.admit([h.viewer.pubkey, h.alice.pubkey]);
+  // Inbox loads before discovery has found the viewer's groups.
+  const first = h.session.inboxFeed.ensure();
+  (await take(h, 9)).resolve([]);
+  await first;
+  expect(h.calls).toEqual([]);
   const team = "33333333-3333-4333-8333-333333333333";
-  h.live.receive([
+  const quiet = "44444444-4444-4444-8444-444444444444";
+  const group = (id: string, mentionable: boolean) => [
     signed(h.relay, {
       kind: 39002,
       content: "",
       created_at: 10,
       tags: [
-        ["d", team],
+        ["d", id],
         ["t", "group"],
         ["p", h.viewer.pubkey],
       ],
     }),
-    metadata(h.relay, team, "Team", 10, [["t", "group"]]),
-  ]);
+    metadata(h.relay, id, "Team", 10, [
+      ["t", "group"],
+      ...(mentionable ? [["handle", "team"], ["mentionable"]] : []),
+    ]),
+  ];
+  h.live.receive([...group(team, true), ...group(quiet, false)]);
   const grouped = message(h.alice, "room", "@team look", 20, [["g", team]]);
   const elsewhere = message(h.alice, "room", "@other", 21, [
-    ["g", "44444444-4444-4444-8444-444444444444"],
+    ["g", "55555555-5555-4555-8555-555555555555"],
   ]);
-  const work = h.session.inboxFeed.ensure();
   (await take(h, 9)).resolve([]);
   const groupRead = await take(h, 9);
   groupRead.resolve([grouped, elsewhere]);
-  await work;
+  await vi.waitFor(() =>
+    expect(
+      h.session.unread.inbox().items.map((item) => item.messageId),
+    ).toEqual([grouped.id]),
+  );
+  // Only the group anyone may mention is read.
   expect(
-    h.query.mock.calls.some(([filters]) =>
-      filters.some((filter) => filter["#g"]?.includes(team)),
+    h.query.mock.calls.flatMap(([filters]) =>
+      filters.flatMap((filter) => filter["#g"] ?? []),
     ),
-  ).toBe(true);
-  expect(h.session.unread.inbox().items.map((item) => item.messageId)).toEqual([
-    grouped.id,
-  ]);
+  ).toEqual([team]);
 });
 it("reconciles live addressed updates and drops membership-revoked history before listeners", async () => {
   const h = setup();

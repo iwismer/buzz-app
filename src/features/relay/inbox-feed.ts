@@ -72,6 +72,15 @@ export function createInboxFeed({
     incomplete: [],
   });
   const listeners = new Set<() => void>();
+  /** The viewer's groups anyone may mention: only their mentions can exist. */
+  const mentionableGroups = () =>
+    (channels.viewerGroups?.() ?? []).filter(
+      (id) => channels.get?.(id)?.mentionable,
+    );
+  /** Groups a read has asked `#g` for since the feed was last cleared. */
+  const groupsAsked = new Set<string>();
+  const newGroups = () =>
+    mentionableGroups().some((id) => !groupsAsked.has(id));
   // Metadata can hide a row without revoking access. Settle its overlays before
   // later ordinary metadata can reveal the retained mention.
   const admitted = (event: RelayEvent) => {
@@ -159,6 +168,9 @@ export function createInboxFeed({
     controller = owned;
     // Do not clear incomplete targets on retry: the new first read can re-admit
     // the old body before its stored overlays are checked again.
+    // Taken before any read, so a failed read never asks again by itself.
+    const groups = mentionableGroups();
+    for (const id of groups) groupsAsked.add(id);
     work = (async () => {
       try {
         // Bounded addressed chat history; nonchat and approvals belong elsewhere.
@@ -183,7 +195,6 @@ export function createInboxFeed({
         // Mentions of the groups the viewer is in, at parity with `#p`.
         // Like `#p`, it reads only channels the viewer has joined (see
         // admitted); a viewer in many groups reads them in chunks.
-        const groups = channels.viewerGroups?.() ?? [];
         for (
           let start = 0;
           start < groups.length && !(closed || generation !== epoch);
@@ -241,13 +252,33 @@ export function createInboxFeed({
       if (controller === owned) {
         controller = undefined;
         work = undefined;
+        // Groups the viewer joined, or discovery found, during this read.
+        if (!closed && generation === epoch && newGroups()) void refresh();
       }
     });
     if (generation === epoch && controller === owned)
       publish({ status: "loading", error: undefined });
     return work;
   }
+  // The viewer's groups arrive with discovery, often after the first read,
+  // and grow as they join: a feed that has read reads their mentions then.
+  const stopGroups = channels.viewerGroups
+    ? channels.subscribeList(
+        () => {
+          if (
+            !closed &&
+            !work &&
+            requested &&
+            snapshot.status !== "idle" &&
+            newGroups()
+          )
+            void refresh();
+        },
+        { traffic: false },
+      )
+    : undefined;
   function clear(incomplete: readonly string[] = []) {
+    groupsAsked.clear();
     reactions.clear();
     epoch++;
     controller?.abort();
@@ -289,6 +320,7 @@ export function createInboxFeed({
     clear: () => clear(),
     purge: () => clear(retainedIncomplete()),
     dispose() {
+      stopGroups?.();
       reactions.dispose();
       closed = true;
       epoch++;
