@@ -551,6 +551,11 @@ Object.assign(window, {
         { channelId: "c", rootId },
         eventIds,
       ),
+    quietedOwnerSends: (rootId: string | null, eventIds: readonly string[]) =>
+      owner.session.ownerMentions?.quietedOwnerSends(
+        { channelId: "c", rootId },
+        eventIds,
+      ),
     programmaticOwnerSend: (rootId: string, text: string) =>
       owner.session.messages.reply("c", rootId, text),
     replaceRecipients: (people: readonly { pubkey: string; name: string }[]) =>

@@ -85,6 +85,11 @@ function start() {
     },
     ownerMentions: {
       confirmedOwnerSends: (_place: unknown, ids: readonly string[]) => ids,
+      /** Sends a send gate's rewrite left notifying no one. */
+      quieted: new Set<string>(),
+      quietedOwnerSends(_place: unknown, ids: readonly string[]) {
+        return ids.filter((id) => this.quieted.has(id));
+      },
     },
   };
   const RELAY_AUTHOR = hex("9");
@@ -462,6 +467,38 @@ describe("smart routing", () => {
     // The host asks the hook, which answers from that decision: no second
     // Jev call.
     await expect(f.landed(0)).resolves.toEqual({ topLevel: true });
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("doesn't pick anyone for a message a send gate quieted to no one, while an untagged one still routes", async () => {
+    const f = await setup();
+    f.state.where = { place: "working" };
+    // The owner addressed Art; a send gate turned that into a reference.
+    const quiet = top("q", "@Art is it done?", [["mention", ART]]);
+    f.session.ownerMentions.quieted.add(quiet.id);
+    f.live()?.({
+      events: [
+        {
+          kind: 9,
+          pubkey: OWNER,
+          created_at: Math.floor(Date.now() / 1000),
+          ...quiet,
+        },
+      ],
+      channelId: CH,
+    });
+    await vi.waitFor(async () => {
+      const log = JSON.parse(await f.tool().call(f.clientFor(), {}, {}));
+      expect(log.entries[0]).toMatchObject({
+        status: "skipped",
+        reason: "a send gate quieted everyone it addressed",
+      });
+    });
+    expect(f.calls).toHaveLength(0);
+    expect(f.delivered).toHaveLength(0);
+    // The same text the owner sent untagged, a reference included, routes.
+    await f.send(top("u", "Art: is it done?", [["mention", ART]]));
+    await vi.waitFor(() => expect(f.delivered).toHaveLength(1));
     expect(f.calls).toHaveLength(1);
   });
 

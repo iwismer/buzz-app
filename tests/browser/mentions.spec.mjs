@@ -720,6 +720,39 @@ test("a send gate's rewrite publishes as the owner's send, for only the people i
   expect(
     await page.evaluate(() => window.mentionFixture.ownerMention(null)),
   ).toMatchObject({ eventId: id, recipientIds: [second] });
+  // Someone is still notified, so this isn't a send quieted to no one.
+  expect(
+    await page.evaluate(
+      (id) => window.mentionFixture.quietedOwnerSends(null, [id]),
+      id,
+    ),
+  ).toEqual([]);
+
+  // Addressed only to the person the gate quiets: notifying no one, it is
+  // marked so nothing picks a recipient for it as if it were untagged.
+  await page
+    .getByRole("button", { name: "Mention a member", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Mention a member or agent" })
+    .locator(`[data-mention-choice="${first}"]`)
+    .click();
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.mentionFixture.publications.length))
+    .toBe(2);
+  const quiet = await page.evaluate(
+    () => window.mentionFixture.publications[1],
+  );
+  expect(quiet.tags.filter(([name]) => name === "p")).toEqual([]);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (id) => window.mentionFixture.quietedOwnerSends(null, [id]),
+        quiet.id,
+      ),
+    )
+    .toEqual([quiet.id]);
 });
 
 test("selected mentions inside code remain visible through draft restore and channel/reply publication", async ({

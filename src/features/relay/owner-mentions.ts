@@ -11,6 +11,9 @@ type Evidence = Readonly<{
   recipientIds: readonly string[];
 }>;
 type Invocation = Readonly<{ anchorId: string; threadId: string }>;
+/** Where a confirmed send landed, and whether it named people while
+ * notifying none of them. */
+type Receipt = Source & Readonly<{ quieted?: true }>;
 const MAX_CANDIDATES = 128;
 const MAX_RETAINED = 4096;
 const inOrder = (a: Evidence, b: Evidence) =>
@@ -25,16 +28,27 @@ const capture = new WeakMap<
       event: EventData,
       recipients: readonly string[],
       invocation?: Invocation,
+      quieted?: boolean,
     ): void;
   }
 >();
 
-/** Only the human composer calls this. Raw send methods carry no provenance. */
+/** Whether a send confirmed with `receipt` landed in `source`; a top-level
+ * send also counts in the thread it roots. */
+const landedIn = (receipt: Receipt | undefined, id: string, source: Source) =>
+  receipt?.channelId === source.channelId &&
+  (receipt.rootId === source.rootId ||
+    (receipt.rootId === null && id === source.rootId));
+
+/** Only the human composer calls this. Raw send methods carry no provenance.
+ * `quieted` marks a send that a send gate's rewrite left notifying no one,
+ * though the owner addressed people: it isn't an untagged message. */
 export function sendWithOwnerMentions<T extends string | Promise<string>>(
   sender: { outbox?: Pick<Outbox, "snapshot"> | undefined; messages: object },
   recipients: readonly string[] | undefined,
   send: () => T,
   invocation?: Invocation,
+  quieted = false,
 ): T {
   const owner = sender.outbox && capture.get(sender.outbox);
   if (!owner?.ownsMessages(sender.messages) || recipients === undefined)
@@ -47,7 +61,7 @@ export function sendWithOwnerMentions<T extends string | Promise<string>>(
   try {
     const id = send();
     const event = events.find((event) => id === event.id);
-    if (event) owner.record(event, recipients, invocation);
+    if (event) owner.record(event, recipients, invocation, quieted);
     return id;
   } finally {
     stop();
@@ -58,10 +72,14 @@ export function sendWithOwnerMentions<T extends string | Promise<string>>(
 export function createOwnerMentionStore(viewer: string) {
   const pending = new Map<
     string,
-    { evidence: Evidence; invocation: Invocation | undefined }
+    {
+      evidence: Evidence;
+      invocation: Invocation | undefined;
+      quieted: boolean;
+    }
   >();
   const latest = new Map<string, Evidence>();
-  const confirmed = new Map<string, Source>();
+  const confirmed = new Map<string, Receipt>();
   const listeners = new Set<() => void>();
   const key = ({ channelId, rootId }: Source, recipientId?: string) =>
     JSON.stringify([channelId, rootId, recipientId]);
@@ -96,7 +114,7 @@ export function createOwnerMentionStore(viewer: string) {
       capture.set(outbox, {
         outbox,
         ownsMessages,
-        record(event, recipients, invocation) {
+        record(event, recipients, invocation, quieted = false) {
           if (event.kind !== 9 || event.pubkey !== viewer) return;
           const tagged = new Set(
             event.tags.filter(([name]) => name === "p").map((tag) => tag[1]),
@@ -114,6 +132,7 @@ export function createOwnerMentionStore(viewer: string) {
                 recipientIds: freezeArray(recipientIds),
               }),
               invocation,
+              quieted,
             },
             512,
           );
@@ -131,27 +150,33 @@ export function createOwnerMentionStore(viewer: string) {
         },
         { once: true },
       );
+      const confirmedIn = (source: Source, eventIds: readonly string[]) => {
+        if (
+          eventIds.length > MAX_CANDIDATES ||
+          signal.aborted ||
+          !canRead(source.channelId)
+        )
+          return [];
+        return eventIds.filter((id) => landedIn(confirmed.get(id), id, source));
+      };
       return Object.freeze({
         version: 1 as const,
         confirmedOwnerSends(
           source: Source,
           eventIds: readonly string[],
         ): readonly string[] {
-          if (
-            eventIds.length > MAX_CANDIDATES ||
-            signal.aborted ||
-            !canRead(source.channelId)
-          )
-            return [];
+          return freezeArray(confirmedIn(source, eventIds));
+        },
+        /** Those of `eventIds` confirmed in `source` that named people while
+         * a send gate's rewrite left them notifying no one. */
+        quietedOwnerSends(
+          source: Source,
+          eventIds: readonly string[],
+        ): readonly string[] {
           return freezeArray(
-            eventIds.filter((id) => {
-              const receipt = confirmed.get(id);
-              return (
-                receipt?.channelId === source.channelId &&
-                (receipt.rootId === source.rootId ||
-                  (receipt.rootId === null && id === source.rootId))
-              );
-            }),
+            confirmedIn(source, eventIds).filter(
+              (id) => confirmed.get(id)?.quieted,
+            ),
           );
         },
         latest(source: Source, eligibleRecipientIds?: readonly string[]) {
@@ -191,12 +216,17 @@ export function createOwnerMentionStore(viewer: string) {
       const channelId = event.tags.find(([name]) => name === "h")?.[1];
       if (!channelId || !canRead(channelId)) return;
       pending.delete(event.id);
-      const { evidence, invocation } = proof;
+      const { evidence, invocation, quieted } = proof;
       const thread = threadReference(event);
       // The wire keeps the physical thread and immediate reply target.
       if (invocation && invocation.threadId !== thread?.rootId) return;
       const root = invocation?.anchorId ?? thread?.parentId ?? null;
-      put(confirmed, event.id, { channelId, rootId: root }, MAX_RETAINED);
+      put(
+        confirmed,
+        event.id,
+        { channelId, rootId: root, ...(quieted ? { quieted: true } : {}) },
+        MAX_RETAINED,
+      );
       if (!evidence.recipientIds.length) {
         changed();
         return;

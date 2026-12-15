@@ -4243,16 +4243,21 @@ function Composer({
       // The send gates' rewrites replace the text and references, then the
       // send carries on. Anyone they dropped from the recipients is no longer
       // notified, and they can't notify anyone new.
+      // A rewrite that leaves the owner's addressed message notifying no one
+      // isn't an untagged message, so nothing should pick a recipient for it.
+      let quieted = false;
       const rewrite = (gate: SendGateRewrite) => {
         content = gate.text;
         references = gate.references;
+        const addressed = recipients.length > 0;
         recipients = recipients.filter((key) => gate.recipients.includes(key));
+        quieted = addressed && !recipients.length;
         explicitRecipientIds = explicitRecipientIds?.filter((id) =>
           recipients.includes(id),
         );
-        const addressed = sessionTargets(recipients);
+        const targets = sessionTargets(recipients);
         sentPicks = Object.fromEntries(
-          Object.entries(sentPicks).filter(([key]) => addressed.includes(key)),
+          Object.entries(sentPicks).filter(([key]) => targets.includes(key)),
         );
         tuned = Object.keys(sentPicks).length > 0;
         next = nextDraft();
@@ -4342,6 +4347,7 @@ function Composer({
             sourceRootId && threadRootId
               ? { anchorId: threadRootId, threadId: sourceRootId }
               : undefined,
+            quieted,
           );
         if (!tokens.length) return publish();
         // A detached window's relay connection would drop the chips.

@@ -904,6 +904,16 @@ export const apply: PluginModule["apply"] = (ctx) => {
       return;
     }
     if (signal.aborted) return;
+    // A send gate quieted everyone this message addressed: the owner meant
+    // not to notify them, so no one else is picked in their place.
+    if (quietedOwnerSend(session, event, channelId)) {
+      record(scope, {
+        ...entry,
+        status: "skipped",
+        reason: "a send gate quieted everyone it addressed",
+      });
+      return;
+    }
     const decided = await ask(
       session,
       viewer,
@@ -1017,6 +1027,29 @@ export const apply: PluginModule["apply"] = (ctx) => {
       }
     }
     record(scope, { ...picked, wake });
+  }
+
+  /** Whether a confirmed owner send was quieted to no one by a send gate. */
+  function quietedOwnerSend(
+    session: RelaySession,
+    event: RelayEvent,
+    channelId: string,
+  ) {
+    const mentions = session.ownerMentions;
+    if (!mentions?.quietedOwnerSends) return false;
+    const thread = threadReference(event);
+    return [
+      ...new Set([
+        thread?.rootId ?? null,
+        thread?.parentId ?? null,
+        null,
+        event.id,
+      ]),
+    ].some((rootId) =>
+      safe(() =>
+        mentions.quietedOwnerSends({ channelId, rootId }, [event.id]),
+      )?.includes(event.id),
+    );
   }
 
   async function confirmedOwnerSend(
