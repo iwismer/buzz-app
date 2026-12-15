@@ -7,8 +7,8 @@ Find and mention people, agents, and teams while you write.
 1. Type @ in the composer and pick someone from the suggestions.
 2. Or choose **Mention a member** to search everyone in your community.
 3. Pick a team to mention all of its members at once.
-4. Type a group's handle, such as `@design`, to mention everyone in a group
-   anyone may mention.
+4. Pick a group by its handle, such as `@design`, to mention everyone in a
+   group anyone may mention.
 
 ---
 
@@ -568,13 +568,25 @@ message may also mention a group. A group is mentionable when its relay-signed
 kind 39000 carries a bare `["mentionable"]` flag; its handle is that
 metadata's `["handle", h]` tag, never derived from its name.
 
+A group is chosen as a person is: picking it from the choices, or Space or
+closing punctuation after its exact handle (§5), inserts one chip that shows
+`@<handle>` and carries the group's id. The choices offer a mentionable group
+by its handle or name, ranked among teams, and never a handle two mentionable
+groups share. Space selects a group only when the typed name is exactly its
+handle, no other group's handle continues it, and no known person, agent or
+team has or continues that name. Typed `@handle` text that wasn't chosen stays
+text, as an unchosen name does (§3, §5). Editing a chip's text turns it back
+into text.
+
 A writer:
 
-- MUST add one `["g", <group channel id>]` per mentioned group, with
-  `@<handle>` in the content, and MUST NOT add `p` tags for the group's
-  members;
-- MUST resolve a typed or chosen `@handle` only against mentionable groups,
-  and MUST NOT write a `g` tag for a handle two mentionable groups share;
+- MUST add one `["g", <group channel id>]` per group chip, with `@<handle>`
+  in the content, and MUST NOT add `p` tags for the group's members;
+- MUST take `g` tags only from chips, never from `@handle` text;
+- MUST, just before sending, read each chosen group's current metadata and
+  members, and refuse the message, keeping the draft, when that read fails,
+  when the group is no longer mentionable or has another handle, or when
+  another mentionable group shares its handle;
 - MUST count the union of its `p` recipients and the current members of every
   mentioned group, without duplicates, toward the 32-recipient limit, and
   reject the message instead of dropping a group; and

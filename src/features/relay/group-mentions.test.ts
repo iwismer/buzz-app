@@ -2,8 +2,9 @@ import { expect, it, vi } from "vitest";
 import type { ChannelSummary } from "./contracts";
 import {
   createGroupMentions,
-  groupMentionsIn,
+  GROUP_DIRECTORY_FRESH_MS,
   unambiguousGroups,
+  verifyGroupMentions,
 } from "./group-mentions";
 
 const group = (
@@ -31,36 +32,78 @@ it("leaves out a handle two mentionable groups share, and groups that aren't men
   expect(found.map(({ id }) => id)).toEqual(["a"]);
 });
 
-it("finds handles that stand alone in prose, not in code, words or addresses", () => {
-  const groups = unambiguousGroups([group("a", "design"), group("b", "ops")]);
-  const named = (text: string) =>
-    groupMentionsIn(text, groups).map(({ id }) => id);
-  expect(named("@design please look, cc @OPS.")).toEqual(["a", "b"]);
-  expect(named("@designers and @design-team")).toEqual([]);
-  expect(named("mail me@design or see a/@design")).toEqual([]);
-  expect(named("`@design` and\n```\n@ops\n```")).toEqual([]);
-});
-
-it("reads the directory once on demand, keeps it after a failed refresh, and resolves from it", async () => {
+it("reads the directory on demand, again once a read is stale, and keeps it after a failed refresh", async () => {
+  let time = 0;
   const find = vi
     .fn()
     .mockResolvedValueOnce([group("a", "design")])
+    .mockResolvedValueOnce([group("a", "design"), group("b", "ops")])
     .mockRejectedValueOnce(new Error("offline"));
-  const mentions = createGroupMentions(find);
-  expect(mentions.resolve("@design")).toEqual([]);
+  const mentions = createGroupMentions(find, () => time);
   await mentions.ensure();
+  time = GROUP_DIRECTORY_FRESH_MS - 1;
   await mentions.ensure();
   expect(find).toHaveBeenCalledOnce();
-  expect(mentions.resolve("@design").map(({ id }) => id)).toEqual(["a"]);
+  time = GROUP_DIRECTORY_FRESH_MS;
+  await mentions.ensure();
+  expect(mentions.snapshot().groups.map(({ id }) => id)).toEqual(["a", "b"]);
   await mentions.ensure(true);
   expect(mentions.snapshot().status).toBe("error");
-  expect(mentions.resolve("@design").map(({ id }) => id)).toEqual(["a"]);
+  expect(mentions.snapshot().groups.map(({ id }) => id)).toEqual(["a", "b"]);
   mentions.dispose();
 });
 
-it("is unavailable and resolves nothing without the relay's support", async () => {
+it("is unavailable without the relay's support", async () => {
   const mentions = createGroupMentions(undefined);
   expect(mentions.available).toBe(false);
   await mentions.ensure();
-  expect(mentions.resolve("@design")).toEqual([]);
+  expect(mentions.snapshot().groups).toEqual([]);
+});
+
+function checked(
+  listed: readonly ChannelSummary[],
+  fresh: readonly ChannelSummary[] | Error,
+) {
+  const directory = createGroupMentions(async () => listed);
+  const findGroups = vi.fn(async () => {
+    if (fresh instanceof Error) throw fresh;
+    return fresh;
+  });
+  return (chips: readonly { id: string; handle: string }[]) =>
+    verifyGroupMentions(chips, { findGroups, directory });
+}
+
+it("checks chosen groups with an exact read and returns their current members", async () => {
+  const verify = checked(
+    [group("a", "design")],
+    [group("a", "design", { members: ["x", "y"] })],
+  );
+  await expect(
+    verify([
+      { id: "a", handle: "design" },
+      { id: "a", handle: "design" },
+    ]),
+  ).resolves.toEqual([{ id: "a", members: ["x", "y"] }]);
+});
+
+it("refuses a group whose read fails, that is no longer mentionable, changed handle, or shares its handle", async () => {
+  const chip = [{ id: "a", handle: "design" }];
+  await expect(
+    checked([group("a", "design")], new Error("offline"))(chip),
+  ).rejects.toThrow("Couldn't check the groups you mentioned.");
+  await expect(
+    checked(
+      [group("a", "design")],
+      [(({ mentionable: _off, ...rest }) => rest)(group("a", "design"))],
+    )(chip),
+  ).rejects.toThrow("@design is no longer a group you can mention.");
+  await expect(
+    checked([group("a", "design")], [group("a", "crit")])(chip),
+  ).rejects.toThrow("@design is no longer a group you can mention.");
+  await expect(
+    checked(
+      [group("a", "design"), group("b", "design")],
+      [group("a", "design")],
+    )(chip),
+  ).rejects.toThrow("@design no longer names just one group.");
 });

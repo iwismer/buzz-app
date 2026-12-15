@@ -1,4 +1,8 @@
-import type { MentionDraft, MentionRecipient } from "./mention-draft";
+import type {
+  GroupChip,
+  MentionDraft,
+  MentionRecipient,
+} from "./mention-draft";
 import type { ComposerResource } from "../conversation/contracts";
 import type { ComposerToken } from "./composer-token";
 import type { AnnotationMark } from "./composer-annotations";
@@ -148,6 +152,13 @@ export type ComposerInputElement = HTMLDivElement & {
   insertToken(
     token: ComposerToken,
     range: { start: number; end: number },
+  ): boolean;
+  /** A mentionable group's chip over the open query, followed by the key
+   * that ended it (a space by default); one undo step. */
+  insertGroup(
+    group: GroupChip,
+    range: { start: number; end: number },
+    terminator?: string,
   ): boolean;
   toggleFormat(format: ComposerFormat): void;
   insertLineBreak(kind?: "paragraph" | "hard"): boolean;

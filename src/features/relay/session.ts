@@ -2002,7 +2002,8 @@ export function createRelaySession(
       ),
     );
   unreadRevision = unread.eventsRevision;
-  // Mentionable groups: read on demand by the composer, resolved at send.
+  // Mentionable groups: read on demand by the composer's picker and checked
+  // again at send.
   const groupMentions = createGroupMentions(
     channels.queries.findMentionableGroups,
   );
@@ -4149,9 +4150,7 @@ export function createRelaySession(
               return row && { row, events };
             }
           : undefined,
-        groupMentions.available
-          ? (content) => groupMentions.resolve(content)
-          : undefined,
+        groupMentions.available,
       ),
       /** UI eligibility only; signing/publication recheck the same role proof. */
       canRetry(event: Pick<EventData, "kind" | "tags">) {

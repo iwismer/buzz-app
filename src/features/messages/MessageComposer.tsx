@@ -158,6 +158,11 @@ import {
 } from "react";
 import { fullSession, type ComposerSession } from "./composer-session";
 import { useOutsideGroupMembers } from "./useOutsideGroupMembers";
+import {
+  signGroupMentions,
+  verifyGroupMentions,
+  type VerifiedGroupMention,
+} from "../relay/group-mentions";
 import { sendWithOwnerMentions } from "../relay/owner-mentions";
 import {
   draftTokens,
@@ -822,8 +827,8 @@ function Composer({
       live.current = false;
     };
   }, []);
-  // A mentionable group's `@handle` becomes a `g` tag at send, from the
-  // groups read so far: read them once while a composer is open.
+  // The @ completion offers mentionable groups from the session's directory:
+  // read it when a composer opens, unless a recent read is still fresh.
   const groupMentions = session?.groupMentions;
   useEffect(() => {
     if (!disabled) void groupMentions?.ensure();
@@ -1577,7 +1582,7 @@ function Composer({
     session,
     channelId,
     channelName,
-    text: value.text,
+    groups: value.groups,
     sending: sending || admitting,
     focusComposer: () => {
       if (permitted.current) input.current?.focus();
@@ -3294,6 +3299,14 @@ function Composer({
       completion.invalidate();
       return input.current?.insertToken(edit.token, query) ?? false;
     }
+    if ("groupMention" in edit && edit.groupMention) {
+      // An edit keeps its message's tags, so it can't mention a group.
+      if (editing.target) return false;
+      completion.invalidate();
+      return (
+        input.current?.insertGroup(edit.groupMention, query, typed) ?? false
+      );
+    }
     if (typeof edit.text !== "string") return false;
     const terminator = key === ":" ? key : undefined;
     return isEmojiOnly(edit.text, emojiCatalog.entries)
@@ -4019,6 +4032,7 @@ function Composer({
       onCommand &&
       at === undefined &&
       !captured.recipients.length &&
+      !captured.groups?.length &&
       !captured.pending?.length &&
       !captured.forward &&
       !captured.chatCards?.length &&
@@ -4103,6 +4117,31 @@ function Composer({
         throw new Error(
           "Only your available agents can be mentioned in Solo chats. Remove the unavailable recipient and retry.",
         );
+      // Each group chip is checked against the relay now: still a mentionable
+      // group with that handle, named by no other, and its current members
+      // count with the recipients toward the 32 a message may notify.
+      let groups: readonly VerifiedGroupMention[] = [];
+      if (captured.groups?.length) {
+        if (submission)
+          throw new Error(
+            "Group mentions can't be sent from here. Remove them to send.",
+          );
+        setSending(true);
+        setError(undefined);
+        groups = await verifyGroupMentions(captured.groups, {
+          findGroups: fullSession(session)?.channels.findGroups,
+          directory: session.groupMentions,
+          signal: attempt.signal,
+        });
+        const notified = new Set(capturedRecipients.map((p) => p.pubkey));
+        for (const group of groups)
+          for (const member of group.members) notified.add(member);
+        if (notified.size > 32)
+          throw new Error(
+            "A message can notify at most 32 people, counting everyone in the groups it mentions.",
+          );
+        if (valueRef.current !== captured) return;
+      }
       if (submission) {
         // SoloDraft filters the captured choices against its final recipient set.
         submission.submit(
@@ -4210,7 +4249,7 @@ function Composer({
           if (outsideGroups.adding) {
             setSending(true);
             setError(undefined);
-            await outsideGroups.prepare(attempt.signal, current);
+            await outsideGroups.prepare(attempt.signal, current, groups);
           }
           recipients = recipients.filter((key) => !references.includes(key));
         }
@@ -4308,11 +4347,14 @@ function Composer({
               ? { anchorId: threadRootId, threadId: sourceRootId }
               : undefined,
           );
-        if (!tokens.length) return publish();
         // A detached window's relay connection would drop the chips.
-        const main = fullSession(sender);
-        if (!main) throw new Error("Send chips from the main window.");
-        return signMessageTokens(tokens, publish);
+        if ((tokens.length || groups.length) && !fullSession(sender))
+          throw new Error("Send chips from the main window.");
+        const signed = groups.length
+          ? () => signGroupMentions(groups, publish)
+          : publish;
+        if (!tokens.length) return signed();
+        return signMessageTokens(tokens, signed);
       }
       function publishMessage(
         uploaded: readonly UploadedAttachment[],
@@ -4510,6 +4552,8 @@ function Composer({
           !queueable ||
           !host ||
           !recipients.length ||
+          // A mentioned group's members are people.
+          groups.length > 0 ||
           soloHasPeople(
             recipients,
             session.viewer,
@@ -4540,6 +4584,14 @@ function Composer({
                   ? { mediaTarget: mediaTargetUrl }
                   : {}),
                 ...(tokens.length ? { tokens } : {}),
+                ...(captured.groups?.length
+                  ? {
+                      groups: captured.groups.map(({ id, handle }) => ({
+                        id,
+                        handle,
+                      })),
+                    }
+                  : {}),
               },
               host,
             );

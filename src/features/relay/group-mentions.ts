@@ -1,6 +1,6 @@
 import type { ChannelReadOptions, ChannelSummary } from "./contracts";
 
-/** A group anyone may mention, as the picker and send resolve it. */
+/** A group anyone may mention, as the picker offers it. */
 export type MentionableGroup = Readonly<{
   id: string;
   name: string;
@@ -20,8 +20,8 @@ const idle: GroupMentionsSnapshot = Object.freeze({
 });
 
 /** Mentionable groups whose handle no other mentionable group shares. A
- * handle two groups carry is ambiguous: it names neither, so it binds no
- * `g` tag and offers no picker row. */
+ * handle two groups carry is ambiguous: it names neither, so it offers no
+ * picker row and send refuses a chip for it. */
 export function unambiguousGroups(
   found: readonly ChannelSummary[],
 ): MentionableGroup[] {
@@ -46,38 +46,124 @@ export function unambiguousGroups(
   });
 }
 
-/** The groups a message's text mentions by `@handle`: each handle must stand
- * alone (not part of a longer word, address or handle) and name one
- * mentionable group. Code spans and blocks name nobody. */
-export function groupMentionsIn(
-  content: string,
-  groups: readonly MentionableGroup[],
-): MentionableGroup[] {
-  if (!groups.length || !content.includes("@")) return [];
-  const prose = content
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`[^`\n]*`/g, " ");
-  const byHandle = new Map(
-    groups.map((group) => [group.handle.toLowerCase(), group]),
-  );
-  const found = new Map<string, MentionableGroup>();
-  for (const match of prose.matchAll(
-    /(^|[^\p{L}\p{N}_@/\\.])@([a-z0-9-]{1,64})(?![\p{L}\p{N}_-])/giu,
-  )) {
-    const group = byHandle.get((match[2] ?? "").toLowerCase());
-    if (group) found.set(group.id, group);
+/** A group a message mentions, as checked against the relay just before
+ * send: its id and its current members. */
+export type VerifiedGroupMention = Readonly<{
+  id: string;
+  members: readonly string[];
+}>;
+
+let signing: readonly VerifiedGroupMention[] = [];
+/** Host composers only: the first message `send`, `reply`, `forward` or
+ * template that `publish` makes synchronously carries a `g` tag for each of
+ * these groups. A message made any other way carries none: `g` tags come
+ * only from group chips the composer checked. */
+export function signGroupMentions<T>(
+  groups: readonly VerifiedGroupMention[],
+  publish: () => T,
+): T {
+  const previous = signing;
+  signing = groups;
+  try {
+    return publish();
+  } finally {
+    signing = previous;
   }
-  return [...found.values()];
+}
+/** The groups `signGroupMentions` is publishing, if any. The first caller
+ * takes them. */
+export function signedGroupMentions() {
+  const groups = signing;
+  signing = [];
+  return groups;
 }
 
-/** The session's directory of mentionable groups: read once on demand, and
- * again when asked, never on a timer. */
+/** Group refusals a send shows as they are, keeping the draft. */
+export class GroupMentionError extends Error {}
+
+/**
+ * Checks the groups a draft's chips name against the relay just before send:
+ * an exact read of each group's current metadata and members, and a fresh
+ * directory read for handles. Each must still be a mentionable group with the
+ * chip's handle, a handle no other mentionable group shares. Throws a
+ * `GroupMentionError` when a read fails or a group no longer qualifies.
+ */
+export async function verifyGroupMentions(
+  chips: readonly Readonly<{ id: string; handle: string }>[],
+  {
+    findGroups,
+    directory,
+    signal,
+  }: {
+    findGroups:
+      | ((
+          options?: ChannelReadOptions & { ids?: readonly string[] },
+        ) => Promise<readonly ChannelSummary[]>)
+      | undefined;
+    directory: Pick<GroupMentions, "ensure" | "snapshot"> | undefined;
+    signal?: AbortSignal;
+  },
+): Promise<readonly VerifiedGroupMention[]> {
+  const chosen = [...new Map(chips.map((chip) => [chip.id, chip])).values()];
+  if (!chosen.length) return [];
+  if (!findGroups || !directory)
+    throw new GroupMentionError(
+      "Group mentions aren't available here. Remove them to send.",
+    );
+  const unreadable = () =>
+    new GroupMentionError(
+      "Couldn't check the groups you mentioned. Your draft is kept; try again.",
+    );
+  let fresh: readonly ChannelSummary[];
+  try {
+    [fresh] = await Promise.all([
+      findGroups({
+        ids: chosen.map((chip) => chip.id),
+        ...(signal ? { signal } : {}),
+      }),
+      directory.ensure(true),
+    ]);
+  } catch {
+    signal?.throwIfAborted();
+    throw unreadable();
+  }
+  signal?.throwIfAborted();
+  const listed = directory.snapshot();
+  if (listed.status !== "ready") throw unreadable();
+  return chosen.map((chip) => {
+    const group = fresh.find((item) => item.id === chip.id);
+    if (!group?.mentionable || group.handle !== chip.handle)
+      throw new GroupMentionError(
+        `@${chip.handle} is no longer a group you can mention. Remove it to send.`,
+      );
+    if (
+      !listed.groups.some(
+        (item) => item.id === chip.id && item.handle === chip.handle,
+      )
+    )
+      throw new GroupMentionError(
+        `@${chip.handle} no longer names just one group. Remove it to send.`,
+      );
+    if (!group.members) throw unreadable();
+    return Object.freeze({ id: group.id, members: group.members });
+  });
+}
+
+/** How long a directory read stays fresh enough that opening a composer
+ * doesn't read it again. */
+export const GROUP_DIRECTORY_FRESH_MS = 5 * 60_000;
+
+/** The session's directory of mentionable groups: read on demand, again when
+ * asked or when a read is older than `GROUP_DIRECTORY_FRESH_MS`, never on a
+ * timer. */
 export function createGroupMentions(
   find:
     | ((options?: ChannelReadOptions) => Promise<readonly ChannelSummary[]>)
     | undefined,
+  now: () => number = Date.now,
 ) {
   let snapshot = idle;
+  let readAt = Number.NEGATIVE_INFINITY;
   let work: Promise<void> | undefined;
   let closed = false;
   const lifetime = new AbortController();
@@ -95,15 +181,21 @@ export function createGroupMentions(
         listeners.delete(listener);
       };
     },
-    /** Reads the directory unless a read is running; `refresh` reads again
-     * after an earlier one finished. */
+    /** Reads the directory unless a read is running or the last one is still
+     * fresh; `refresh` reads again after an earlier one finished. */
     ensure(refresh = false): Promise<void> {
       if (!find || closed) return Promise.resolve();
       if (work) return work;
-      if (snapshot.status === "ready" && !refresh) return Promise.resolve();
+      if (
+        snapshot.status === "ready" &&
+        !refresh &&
+        now() - readAt < GROUP_DIRECTORY_FRESH_MS
+      )
+        return Promise.resolve();
       publish({ ...snapshot, status: "loading" });
       work = find({ signal: lifetime.signal })
         .then((found) => {
+          readAt = now();
           if (!closed)
             publish({
               status: "ready",
@@ -118,10 +210,6 @@ export function createGroupMentions(
           work = undefined;
         });
       return work;
-    },
-    /** What a message's text mentions, from the groups read so far. */
-    resolve(content: string) {
-      return groupMentionsIn(content, snapshot.groups);
     },
     dispose() {
       closed = true;

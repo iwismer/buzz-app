@@ -7,7 +7,7 @@ import {
 } from "react";
 import { canAddMembers } from "../channel-members/members";
 import { channelText } from "../channels/channel-icon";
-import { groupMentionsIn } from "../relay/group-mentions";
+import type { VerifiedGroupMention } from "../relay/group-mentions";
 import { useListedChannel } from "../relay/listed-channel";
 import {
   BellSlashIcon,
@@ -17,6 +17,7 @@ import {
 import { Switch } from "../../shared/design-system/ui/Switch";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import type { ComposerSession } from "./composer-session";
+import type { GroupChip } from "./mention-draft";
 import styles from "./OutsideMentions.module.css";
 
 const idle = () => () => {};
@@ -38,14 +39,15 @@ export function useOutsideGroupMembers({
   session,
   channelId,
   channelName,
-  text,
+  groups: chips,
   sending,
   focusComposer,
 }: {
   session: ComposerSession;
   channelId: string;
   channelName: string;
-  text: string;
+  /** The draft's group chips. */
+  groups: readonly GroupChip[] | undefined;
   /** A send is preparing: the switches it read are fixed until it ends. */
   sending: boolean;
   focusComposer(): void;
@@ -82,9 +84,12 @@ export function useOutsideGroupMembers({
   const pointer = useRef(false);
   const id = useId();
 
+  // Each chosen group once, with its members as the directory last read
+  // them; send checks them again.
   const outside =
-    groups?.length && members
-      ? groupMentionsIn(text, groups).flatMap((group) => {
+    groups?.length && members && chips?.length
+      ? groups.flatMap((group) => {
+          if (!chips.some((chip) => chip.id === group.id)) return [];
           const missing = group.members.filter((key) => !members.includes(key));
           return missing.length ? [{ group, missing }] : [];
         })
@@ -114,11 +119,16 @@ export function useOutsideGroupMembers({
   }
 
   /**
-   * At send: adds the missing members of every group switched on, together,
-   * each confirmed by the relay. Throws, keeping the draft, when an addition
-   * fails or the draft or its switches change meanwhile.
+   * At send: adds the missing members of every group switched on, as send
+   * just checked them (`verified`), together, each confirmed by the relay.
+   * Throws, keeping the draft, when an addition fails or the draft or its
+   * switches change meanwhile.
    */
-  async function prepare(signal: AbortSignal, current: () => boolean) {
+  async function prepare(
+    signal: AbortSignal,
+    current: () => boolean,
+    verified: readonly VerifiedGroupMention[],
+  ) {
     const captured = chosenRef.current;
     if (!captured.length) return;
     const channel = session.channels
@@ -128,7 +138,7 @@ export function useOutsideGroupMembers({
     if (!canAddMembers(session, channel)) return;
     const join = [
       ...new Set(
-        groupMentionsIn(text, directory?.snapshot().groups ?? [])
+        verified
           .filter((group) => captured.includes(group.id))
           .flatMap((group) => group.members)
           .filter((key) => !channel.members?.includes(key)),

@@ -47,7 +47,7 @@ export type ComposerSession = Pick<
   > &
     Partial<Pick<RelaySession["channels"], "subscribeWindow" | "window">>;
   profiles: RelaySession["profiles"];
-  /** Mentionable groups the composer reads so send can resolve `@handle`. */
+  /** Mentionable groups the @ completion offers and send checks chips against. */
   groupMentions?: Pick<
     RelaySession["groupMentions"],
     "available" | "snapshot" | "subscribe" | "ensure"

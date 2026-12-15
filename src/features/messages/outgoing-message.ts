@@ -4,6 +4,12 @@ import type { MentionPicks } from "../relay/messages";
 import type { RelaySession } from "../relay/session";
 import { composerToken, foreignToken } from "./composer-token";
 import { signMessageTokens } from "./message-tokens";
+import {
+  signGroupMentions,
+  verifyGroupMentions,
+} from "../relay/group-mentions";
+import { groupChip } from "./composer-document";
+import type { GroupChip } from "./mention-draft";
 
 /** A message the composer is about to publish, after its prompts and uploads.
  * Plain JSON, so a send gate can save it and hand it to `publish` later.
@@ -24,6 +30,9 @@ export type OutgoingMessage = Readonly<{
   picks: MentionPicks;
   mediaTarget?: string;
   tokens?: readonly unknown[];
+  /** The group chips it mentions; `publish` checks them with the relay
+   * again before it sends. */
+  groups?: readonly GroupChip[];
 }>;
 
 const freeze = <T extends object>(item: T) => {
@@ -100,5 +109,19 @@ export async function publishOutgoing(
           message.references,
           message.picks,
         );
-  return tokens.length ? signMessageTokens(tokens, publish) : publish();
+  const chips = (message.groups ?? []).map((value) => {
+    const chip = groupChip(value);
+    if (!chip) throw new Error("This message has an invalid group mention.");
+    return chip;
+  });
+  const groups = chips.length
+    ? await verifyGroupMentions(chips, {
+        findGroups: session.channels.findGroups,
+        directory: session.groupMentions,
+      })
+    : [];
+  const signed = groups.length
+    ? () => signGroupMentions(groups, publish)
+    : publish;
+  return tokens.length ? signMessageTokens(tokens, signed) : signed();
 }

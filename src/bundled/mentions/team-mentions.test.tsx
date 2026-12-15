@@ -33,6 +33,7 @@ import { MentionPicker } from "./MentionPicker";
 import { mentionQuery } from "./mention-query";
 import { MENTION_ROWS, useMentionChoices } from "./use-mention-choices";
 import { useTeamMentions } from "./use-team-mentions";
+import { spaceGroup } from "./use-group-mentions";
 import { createAgentLibrary } from "../../features/agents/library";
 import { createAgentChoices } from "../../features/agents/choices";
 import { ComposerCompletions } from "../../features/conversation/ComposerCompletions";
@@ -1585,14 +1586,13 @@ it("projects confirmed synced teams through the real service without colliding w
   }
 });
 
-it("offers a mentionable group by its handle, writing the handle that send turns into its g tag", async () => {
-  const h = fixture({ count: 2 });
+function withGroups(h: ReturnType<typeof fixture>) {
   const groups = [
     {
       id: "33333333-3333-4333-8333-333333333333",
       name: "Design crit",
       handle: "design",
-      members: h.people.map((person) => person.pubkey),
+      members: h.people.slice(0, 2).map((person) => person.pubkey),
     },
   ];
   const ensure = vi.fn(async () => {});
@@ -1604,16 +1604,26 @@ it("offers a mentionable group by its handle, writing the handle that send turns
       ensure,
     },
   });
+  return { groups, ensure, id: `group:${groups[0]?.id}` };
+}
+
+it("offers a mentionable group as one chip carrying the group, ranked within the rows people fill", async () => {
+  const h = fixture({ count: MENTION_ROWS + 5 });
+  const { id, ensure } = withGroups(h);
   const view = inline(h.session);
   await waitFor(() =>
-    expect(
-      view.result()?.items.find((item) => item.id === `group:${groups[0]?.id}`),
-    ).toMatchObject({
+    expect(view.result()?.items.find((item) => item.id === id)).toMatchObject({
       label: "@design",
       detail: "Design crit · 2 people",
-      edit: { text: "@design" },
+      edit: {
+        groupMention: {
+          id: "33333333-3333-4333-8333-333333333333",
+          handle: "design",
+        },
+      },
     }),
   );
+  expect(view.result()?.items).toHaveLength(MENTION_ROWS);
   expect(ensure).toHaveBeenCalled();
   // A query that starts neither the handle nor the name offers no group.
   view.view.rerender(
@@ -1629,4 +1639,39 @@ it("offers a mentionable group by its handle, writing the handle that send turns
         false,
     ).toBe(false),
   );
+});
+
+it("lets Space select a group only by its exact, unique handle", async () => {
+  const h = fixture({ count: 2 });
+  const { id, groups } = withGroups(h);
+  const view = inline(h.session);
+  const typed = (query: string, revision: number) =>
+    view.view.rerender(
+      <MentionCompletion
+        {...view.props}
+        observation={{
+          revision,
+          text: `@${query}`,
+          start: query.length + 1,
+          end: query.length + 1,
+        }}
+        query={{ start: 0, end: query.length + 1, query }}
+      />,
+    );
+  typed("design", 2);
+  await waitFor(() => expect(view.result()?.spaceId).toBe(id));
+  typed("des", 3);
+  await waitFor(() =>
+    expect(view.result()?.items.some((item) => item.id === id)).toBe(true),
+  );
+  expect(view.result()?.spaceId).toBeUndefined();
+  // A name that is or continues the handle keeps Space from choosing.
+  expect(spaceGroup(groups, "design", ["Design Lead"])).toBeUndefined();
+  expect(
+    spaceGroup(
+      [...groups, { ...groups[0], id: "x", handle: "design-team" }] as never,
+      "design",
+      [],
+    ),
+  ).toBeUndefined();
 });

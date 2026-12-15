@@ -5,9 +5,9 @@ import type { MentionableGroup } from "../../features/relay/group-mentions";
 const none: readonly MentionableGroup[] = Object.freeze([]);
 const idle = () => () => {};
 
-/** Mentionable groups whose handle or name starts with the `@` query. Send
- * turns a group's `@handle` into its `g` tag, so choosing one only writes
- * the handle. Without the relay's support there are none. */
+/** Mentionable groups whose handle or name starts with the `@` query.
+ * Choosing one inserts its chip, whose group send tags. Without the relay's
+ * support there are none. */
 export function useGroupMentions(
   session: ComposerSession,
   query: string,
@@ -31,4 +31,28 @@ export function useGroupMentions(
         group.name.toLowerCase().startsWith(prefix),
     );
   }, [groups, query]);
+}
+
+/**
+ * The group Space or closing punctuation selects (README §5), as it selects a
+ * person: only when the typed name is exactly one group's handle, no other
+ * group's handle continues it, and no other known name (`names`: people,
+ * agents, teams) is or continues it. Typed text that this doesn't select
+ * stays text.
+ */
+export function spaceGroup(
+  groups: readonly MentionableGroup[],
+  query: string,
+  names: readonly string[],
+): MentionableGroup | undefined {
+  const needle = query.trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,64}$/.test(needle)) return;
+  const continuing = groups.filter((group) =>
+    group.handle.toLowerCase().startsWith(needle),
+  );
+  const [group] = continuing;
+  if (continuing.length !== 1 || group?.handle.toLowerCase() !== needle) return;
+  if (names.some((name) => name.trim().toLowerCase().startsWith(needle)))
+    return;
+  return group;
 }

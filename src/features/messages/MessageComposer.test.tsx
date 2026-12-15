@@ -5,6 +5,10 @@ import { createShortcutBindings } from "../shortcuts/preferences";
 import { ShortcutsService } from "../shortcuts/service";
 import { registerNavigationShortcuts } from "../../app/shortcuts";
 import { MESSAGE_TOKENS_TAG, signedMessageTokenTags } from "./message-tokens";
+import {
+  signedGroupMentions,
+  type VerifiedGroupMention,
+} from "../relay/group-mentions";
 import { Context } from "@deepseek-ai/cordis";
 import { PluginRuntime } from "../../plugins/runtime";
 import { ConversationService } from "../conversation/service";
@@ -19018,6 +19022,151 @@ it("inserts a bundled provider's chip as one atom and signs it into the sent mes
   expect(signed).toEqual([[MESSAGE_TOKENS_TAG, JSON.stringify([folder])]]);
   // Nothing is left for a later, unrelated send.
   expect(signedMessageTokenTags()).toEqual([]);
+});
+
+/** A bundled `@` provider that offers the mentionable group `@design`, and a
+ * session whose relay answers `fresh` for an exact read of it. */
+function groupChips(fresh: () => Promise<readonly ChannelSummary[]>) {
+  const publishes: ComposerCompletionProps["publish"][] = [];
+  function Completion({ publish }: ComposerCompletionProps) {
+    useLayoutEffect(() => {
+      publishes.push(publish);
+    }, [publish]);
+    return null;
+  }
+  const provider: Contribution<ComposerCompletion> = {
+    id: "groups",
+    key: "buzz.mentions/groups",
+    pluginId: "buzz.mentions",
+    endKeys: MENTION_END_KEYS,
+    style: "mention",
+    revision: "bundled",
+    title: "Mention",
+    match: ({ text, start }) => mentionQuery(text, start),
+    component: Completion,
+  };
+  bundledContribution(provider);
+  const providers = [provider];
+  const id = "33333333-3333-4333-8333-333333333333";
+  const listed = {
+    status: "ready" as const,
+    groups: [{ id, name: "Design", handle: "design", members: [first.pubkey] }],
+  };
+  const empty: [] = [];
+  const none = { snapshot: () => empty, subscribe: () => () => {} };
+  const h = mount();
+  const findGroups = vi.fn(fresh);
+  h.retarget({
+    extensions: {
+      tools: none,
+      inline: none,
+      completions: { snapshot: () => providers, subscribe: () => () => {} },
+    },
+    session: {
+      ...h.session,
+      groupMentions: {
+        ...h.session.groupMentions,
+        available: true,
+        snapshot: () => listed,
+        subscribe: () => () => {},
+        ensure: async () => {},
+      },
+      channels: { ...h.session.channels, findGroups },
+    } as unknown as RelaySession,
+  });
+  let signed: readonly VerifiedGroupMention[] = [];
+  h.messages.send.mockImplementation(() => {
+    signed = signedGroupMentions();
+    return "channel-id";
+  });
+  return {
+    h,
+    id,
+    findGroups,
+    signed: () => signed,
+    /** Types `text` and picks the group from the completion. */
+    pick(text: string) {
+      h.fill(text);
+      act(() => {
+        publishes.at(-1)?.({
+          items: [
+            {
+              id: `group:${id}`,
+              label: "@design",
+              edit: { groupMention: { id, handle: "design" } },
+            },
+          ],
+        } as unknown as CompletionResult);
+      });
+      fireEvent.keyDown(h.input(), { key: "Enter" });
+    },
+  };
+}
+const designGroup = (members: readonly string[]): ChannelSummary => ({
+  id: "33333333-3333-4333-8333-333333333333",
+  name: "Design",
+  channelType: "group",
+  handle: "design",
+  mentionable: true,
+  members,
+});
+
+it("sends a picked group as one chip whose group is checked and signed, without its members as recipients", async () => {
+  const g = groupChips(async () => [
+    designGroup([first.pubkey, second.pubkey]),
+  ]);
+  g.pick("Look @des");
+  expect(g.h.input()).toHaveValue("Look @design ");
+  expect(
+    within(g.h.input()).getByRole("img", { name: "Group @design" }),
+  ).toHaveTextContent(/^@design$/);
+  g.h.submit();
+  await waitFor(() => expect(g.h.messages.send).toHaveBeenCalledTimes(1));
+  expect(g.findGroups).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: [g.id] }),
+  );
+  expect(g.h.messages.send.mock.calls[0]?.slice(1, 3)).toEqual([
+    "Look @design ",
+    [],
+  ]);
+  expect(g.signed()).toEqual([
+    { id: g.id, members: [first.pubkey, second.pubkey] },
+  ]);
+  expect(signedGroupMentions()).toEqual([]);
+});
+
+it("sends typed group text that wasn't picked as text, with no group", async () => {
+  const g = groupChips(async () => [designGroup([first.pubkey])]);
+  g.h.fill("Look @design ");
+  g.h.submit();
+  await waitFor(() => expect(g.h.messages.send).toHaveBeenCalledTimes(1));
+  expect(g.findGroups).not.toHaveBeenCalled();
+  expect(g.signed()).toEqual([]);
+});
+
+it("refuses to send a group chip it can't check, or whose current members pass 32, keeping the draft", async () => {
+  const g = groupChips(async () => {
+    throw new Error("offline");
+  });
+  g.pick("Look @des");
+  g.h.submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Couldn't check the groups you mentioned. Your draft is kept; try again.",
+  );
+  expect(g.h.messages.send).not.toHaveBeenCalled();
+  expect(g.h.input()).toHaveValue("Look @design ");
+  cleanup();
+  // The directory knew one member; the relay has 33 now.
+  const many = Array.from({ length: 33 }, (_, n) =>
+    n.toString(16).padStart(64, "c"),
+  );
+  const over = groupChips(async () => [designGroup(many)]);
+  over.pick("Look @des");
+  over.h.submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "A message can notify at most 32 people, counting everyone in the groups it mentions.",
+  );
+  expect(over.h.messages.send).not.toHaveBeenCalled();
 });
 
 /** A mention provider the test publishes for, over the real `@` syntax. */

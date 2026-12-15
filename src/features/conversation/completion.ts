@@ -1,4 +1,5 @@
-import type { MentionRecipient } from "../messages/mention-draft";
+import type { GroupChip, MentionRecipient } from "../messages/mention-draft";
+import { groupChip } from "../messages/composer-document";
 import { composerToken, type ComposerToken } from "../messages/composer-token";
 import type { Contribution } from "../../plugins/contributions";
 import { isBundledContribution } from "../../plugins/provenance";
@@ -13,12 +14,20 @@ import type {
 } from "./contracts";
 import { chosenWorkspace } from "./workspace-completion";
 
-/** Host-internal edits, outside the plugin contract: a semantic chip is
- * accepted only from a provider a bundled plugin registered. */
+/** Host-internal edits, outside the plugin contract: a semantic or group
+ * chip is accepted only from a provider a bundled plugin registered. */
 export type HostCompletionEdit =
   | CompletionEdit
   | Readonly<{
       token: ComposerToken;
+      text?: never;
+      mention?: never;
+      mentions?: never;
+      pending?: never;
+    }>
+  | Readonly<{
+      groupMention: GroupChip;
+      token?: never;
       text?: never;
       mention?: never;
       mentions?: never;
@@ -157,10 +166,16 @@ export function completionResult(
       "token" in edit && provider && isBundledContribution(provider)
         ? composerToken(edit.token)
         : undefined;
+    const groupMention =
+      "groupMention" in edit && provider && isBundledContribution(provider)
+        ? groupChip(edit.groupMention)
+        : undefined;
     if (host) {
       // Host-made and frozen: kept as is.
     } else if ("token" in edit) {
       if (!token) continue;
+    } else if ("groupMention" in edit) {
+      if (!groupMention) continue;
     } else if ("mentions" in edit) {
       if (
         !Array.isArray(edit.mentions) ||
@@ -222,20 +237,22 @@ export function completionResult(
           : Object.freeze(
               token
                 ? { token }
-                : "mentions" in edit && edit.mentions
-                  ? {
-                      mentions: Object.freeze(
-                        edit.mentions.map((person: MentionRecipient) =>
-                          Object.freeze({
-                            pubkey: person.pubkey,
-                            name: person.name,
-                          }),
+                : groupMention
+                  ? { groupMention: Object.freeze(groupMention) }
+                  : "mentions" in edit && edit.mentions
+                    ? {
+                        mentions: Object.freeze(
+                          edit.mentions.map((person: MentionRecipient) =>
+                            Object.freeze({
+                              pubkey: person.pubkey,
+                              name: person.name,
+                            }),
+                          ),
                         ),
-                      ),
-                    }
-                  : "mention" in edit
-                    ? { mention: Object.freeze({ ...edit.mention }) }
-                    : { text: edit.text },
+                      }
+                    : "mention" in edit
+                      ? { mention: Object.freeze({ ...edit.mention }) }
+                      : { text: edit.text },
             ),
       }),
     );

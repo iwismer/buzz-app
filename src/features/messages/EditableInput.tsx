@@ -58,6 +58,7 @@ import {
   composerResource,
   brokenResources,
   resourceBlockingMarks,
+  groupChip,
 } from "./composer-document";
 import { scanMarkdown } from "../relay/message-content";
 import { pastedMentionRanges } from "./pasted-mentions";
@@ -140,6 +141,7 @@ import {
 import {
   mentionBoundary,
   mentionDraft,
+  type GroupChip,
   type MentionDraft,
   type MentionRecipient,
 } from "./mention-draft";
@@ -575,6 +577,7 @@ export function EditableInput({
         source: string;
         resource: ComposerResource | null;
         semantic: ComposerToken | null;
+        group: GroupChip | null;
         pending: PendingChip | null;
         position(): number | undefined;
       }
@@ -905,11 +908,11 @@ export function EditableInput({
         const decorations = current.current
           .decorationsFor(safe)
           .filter((item) => {
-            // A decoration never adopts a semantic chip.
+            // A decoration never adopts a semantic or group chip.
             if (
               next.tokens.some(
                 (token) =>
-                  token.node.attrs.semantic &&
+                  (token.node.attrs.semantic || token.node.attrs.group) &&
                   item.start < token.end &&
                   item.end > token.start,
               )
@@ -953,6 +956,7 @@ export function EditableInput({
             if (
               attrs.editAsText !== !!item.editAsText &&
               !attrs.recipient &&
+              !attrs.group &&
               !attrs.resource &&
               !attrs.semantic &&
               !attrs.pending
@@ -1004,14 +1008,20 @@ export function EditableInput({
                   (item) =>
                     item.start === token.start && item.end === token.end,
                 )
-              : token.node.attrs.semantic ||
-                token.node.attrs.resource ||
-                (token.node.attrs.pending &&
-                  mentionBoundary(next.draft.text, token.end)) ||
-                decorations.some(
-                  // A larger decoration has already adopted any tokens inside it.
-                  (item) => item.start <= token.start && item.end >= token.end,
-                )
+              : token.node.attrs.group
+                ? !!safe.groups?.some(
+                    (item) =>
+                      item.start === token.start && item.end === token.end,
+                  )
+                : token.node.attrs.semantic ||
+                  token.node.attrs.resource ||
+                  (token.node.attrs.pending &&
+                    mentionBoundary(next.draft.text, token.end)) ||
+                  decorations.some(
+                    // A larger decoration has already adopted any tokens inside it.
+                    (item) =>
+                      item.start <= token.start && item.end >= token.end,
+                  )
           )
             continue;
           const from = tr.mapping.map(token.from),
@@ -1777,6 +1787,68 @@ export function EditableInput({
       editor.focus();
       return true;
     };
+    /** A mentionable group's chip over the open query, followed by the key
+     * that ended it (a space by default); one undo step. Refused in code and
+     * literal Markdown, where a chip would not be sent as a mention. */
+    const insertGroup = (
+      value: GroupChip,
+      range: { start: number; end: number },
+      terminator?: string,
+    ) => {
+      if (!editable() || composing.current || editor.composing) return false;
+      const group = groupChip(value);
+      if (!group) return false;
+      const source = projection();
+      const from = source.position(range.start),
+        to = source.position(range.end, -1);
+      if (
+        source.source(from) !== range.start ||
+        source.source(to) !== range.end
+      )
+        return false;
+      const $from = editor.state.doc.resolve(from);
+      if ($from.parent.type.spec.code) return false;
+      const context = composerMarkdownContext(editor.state.doc, source);
+      if (
+        [...context.protected, ...markdownRanges(context.text).literal].some(
+          (span) => range.start < span.end && range.end > span.start,
+        )
+      )
+        return false;
+      const marks = $from.parent.type
+        .allowedMarks(editor.state.storedMarks ?? $from.marks())
+        .filter(
+          (mark) =>
+            mark.type !== composerSchema.marks.recipient &&
+            mark.type !== composerSchema.marks.link &&
+            mark.type !== composerSchema.marks.literal,
+        );
+      const tr = closeHistory(editor.state.tr).replaceWith(
+        from,
+        to,
+        Fragment.fromArray([
+          composerSchema.nodes.token.create(
+            { source: `@${group.handle}`, group, editAsText: false },
+            null,
+            marks,
+          ),
+          composerSchema.text(terminator ?? " ", marks),
+        ]),
+      );
+      const next = projectComposerDocument(tr.doc);
+      if (
+        (next.draft.groups?.length ?? 0) > 32 ||
+        current.current.serializeDraft(next.draft).length >
+          current.current.maxLength
+      )
+        return false;
+      tr.setSelection(
+        Selection.near(tr.doc.resolve(tr.mapping.map(to, 1)), -1),
+      );
+      editor.dispatch(tr.scrollIntoView());
+      editor.focus();
+      return true;
+    };
     /** True, or the reason shown by the host. The link must survive its context. */
     const insertResource = (value: ComposerResource): true | string => {
       if (!editable() || composing.current || editor.composing)
@@ -2063,7 +2135,9 @@ export function EditableInput({
       const mention =
         source.tokens.some(
           (token) =>
-            (token.node.attrs.recipient || token.node.attrs.pending) &&
+            (token.node.attrs.recipient ||
+              token.node.attrs.group ||
+              token.node.attrs.pending) &&
             token.from < to &&
             token.to > from,
         ) ||
@@ -2114,7 +2188,7 @@ export function EditableInput({
         // Unlinking an older link over a mention leaves the mention a mention.
         if (mention)
           tr.doc.nodesBetween(from, end, (node, position) => {
-            if (node.attrs.recipient || node.attrs.pending)
+            if (node.attrs.recipient || node.attrs.group || node.attrs.pending)
               tr.removeMark(
                 position,
                 position + node.nodeSize,
@@ -2168,7 +2242,7 @@ export function EditableInput({
         if (!node) return 0;
         if (
           (node.type === composerSchema.nodes.token &&
-            (node.attrs.recipient || node.attrs.pending)) ||
+            (node.attrs.recipient || node.attrs.group || node.attrs.pending)) ||
           (node.isText && composerSchema.marks.recipient.isInSet(node.marks))
         ) {
           trimmed = true;
@@ -2806,6 +2880,7 @@ export function EditableInput({
               source: node.attrs.source,
               resource: node.attrs.resource,
               semantic: composerToken(node.attrs.semantic) ?? null,
+              group: groupChip(node.attrs.group) ?? null,
               pending: node.attrs.pending,
               position: getPos,
             });
@@ -3534,6 +3609,7 @@ export function EditableInput({
       },
       insertResource: { configurable: true, value: insertResource },
       insertToken: { configurable: true, value: insertToken },
+      insertGroup: { configurable: true, value: insertGroup },
       toggleFormat: { configurable: true, value: toggleFormat },
       insertLineBreak: {
         configurable: true,
@@ -4025,6 +4101,15 @@ export function EditableInput({
               aria-label={composerTokenName(host.semantic)}
             >
               <span className="inline-chip-label">{host.semantic.label}</span>
+            </span>
+          ) : host.group ? (
+            <span
+              data-buzz-ui=""
+              className="inline-chip"
+              role="img"
+              aria-label={`Group @${host.group.handle}`}
+            >
+              <span className="inline-chip-label">@{host.group.handle}</span>
             </span>
           ) : host.pending ? (
             <InlineChip

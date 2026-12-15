@@ -10,7 +10,9 @@ import { scanMarkdown } from "../relay/message-content";
 import { DOCUMENT_DRAFT_LENGTH } from "../markdown/document-profile";
 import type {
   MentionDraft,
+  DraftGroup,
   DraftRecipient,
+  GroupChip,
   PendingMention,
 } from "./mention-draft";
 import type { ComposerResource } from "../conversation/contracts";
@@ -181,6 +183,11 @@ export const composerSchema = new Schema<
         /** `{ id, name }` while the host resolves a mention Space committed
          * before the chooser could decide. Never persists past the editor. */
         pending: { default: null },
+        /** `{ id, handle }` of a mentionable group chosen in the editor,
+         * whose `source` is `@handle`. Builds without group mentions drop
+         * the unknown attribute when they read a saved draft, leaving the
+         * text. */
+        group: { default: null },
         editAsText: { default: false },
       },
       leafText: (node) => node.attrs.source,
@@ -255,6 +262,18 @@ export const composerSchema = new Schema<
   },
 });
 
+/** A well-formed group chip: a channel id and a group handle. */
+export function groupChip(value: unknown): GroupChip | undefined {
+  if (!value || typeof value !== "object") return;
+  const { id, handle } = value as Record<string, unknown>;
+  return typeof id === "string" &&
+    /^[0-9A-Za-z_-]{1,128}$/.test(id) &&
+    typeof handle === "string" &&
+    /^[a-z0-9-]{1,64}$/.test(handle)
+    ? { id, handle }
+    : undefined;
+}
+
 export type SourceToken = { start: number; end: number; editAsText?: boolean };
 export type SourceRange = { start: number; end: number };
 
@@ -317,6 +336,7 @@ export function readComposerDocument(
           mark.type !== composerSchema.marks.recipient ||
           valid(mark.attrs as { pubkey: string; name: string }),
       );
+      const group = groupChip(node.attrs.group);
       if (node.isText) return node.mark(marks);
       if (node.type.name === "token") {
         // The resolver died with the previous editor; the typed text stands.
@@ -340,6 +360,18 @@ export function readComposerDocument(
             recipient:
               node.attrs.recipient && valid(node.attrs.recipient)
                 ? node.attrs.recipient
+                : null,
+            group:
+              group &&
+              !node.attrs.recipient &&
+              draft.groups?.some(
+                (item) =>
+                  item.id === group.id &&
+                  item.handle === group.handle &&
+                  item.start === start &&
+                  item.end === end,
+              )
+                ? group
                 : null,
             resource:
               resource &&
@@ -505,6 +537,7 @@ function project(doc: EditorNode) {
   let hasBlock = false;
   const positions = new Array<number>(doc.content.size + 1).fill(0);
   const recipients: DraftRecipient[] = [];
+  const groups: DraftGroup[] = [];
   const pending: PendingMention[] = [];
   const carets: number[] = [];
   const blocks: { from: number; to: number; start: number; code: boolean }[] =
@@ -593,6 +626,8 @@ function project(doc: EditorNode) {
       });
       if (node.attrs.recipient)
         recipients.push({ ...node.attrs.recipient, start, end: text.length });
+      const group = groupChip(node.attrs.group);
+      if (group) groups.push({ ...group, start, end: text.length });
       if (node.attrs.pending)
         pending.push({ ...node.attrs.pending, start, end: text.length });
     }
@@ -604,6 +639,7 @@ function project(doc: EditorNode) {
     draft: {
       text,
       recipients,
+      ...(groups.length ? { groups } : {}),
       ...(pending.length ? { pending } : {}),
       document: { version: 1, content: doc.toJSON() },
     } satisfies MentionDraft,
@@ -757,6 +793,7 @@ function read(
             ? composerTokenText(token) !== node.attrs.source
             : !foreignToken(node.attrs.semantic) || !node.attrs.source) ||
           ("recipient" in node.attrs && node.attrs.recipient) ||
+          ("group" in node.attrs && node.attrs.group) ||
           ("resource" in node.attrs && node.attrs.resource) ||
           ("pending" in node.attrs && node.attrs.pending)
         )

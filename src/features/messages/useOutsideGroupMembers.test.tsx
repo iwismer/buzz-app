@@ -29,6 +29,16 @@ const directory = {
   ],
 };
 
+// Send checked the groups again: @design gained key(4) since the directory
+// read, so its people are added as the relay has them now.
+const verified = [
+  {
+    id: "33333333-3333-4333-8333-333333333333",
+    members: [key(1), key(2), key(3), key(4)],
+  },
+  { id: "44444444-4444-4444-8444-444444444444", members: [key(1)] },
+];
+
 function setup(canAdd = true) {
   const list = {
     status: "ready",
@@ -60,12 +70,12 @@ function setup(canAdd = true) {
     },
   } as unknown as ComposerSession;
   let api!: ReturnType<typeof useOutsideGroupMembers>;
-  function Strip({ text }: { text: string }) {
+  function Strip() {
     api = useOutsideGroupMembers({
       session,
       channelId: "room",
       channelName: "room",
-      text,
+      groups: directory.groups.map(({ id, handle }) => ({ id, handle })),
       sending: false,
       focusComposer() {},
     });
@@ -73,7 +83,7 @@ function setup(canAdd = true) {
   }
   const view = render(
     <ToastProvider>
-      <Strip text="@design and @ops, look" />
+      <Strip />
     </ToastProvider>,
   );
   return { add, view, api: () => api, Strip };
@@ -88,7 +98,9 @@ it("names a mentioned group's people outside the channel, and adds them before s
   // Everyone in @ops is here, so it gets no row.
   expect(screen.getAllByText(/won't be notified/)).toHaveLength(1);
   // Off by default: send adds nobody.
-  await act(() => h.api().prepare(new AbortController().signal, () => true));
+  await act(() =>
+    h.api().prepare(new AbortController().signal, () => true, verified),
+  );
   expect(h.add).not.toHaveBeenCalled();
   await user.click(
     screen.getByRole("switch", {
@@ -98,10 +110,13 @@ it("names a mentioned group's people outside the channel, and adds them before s
   expect(screen.getByRole("group")).toHaveTextContent(
     "2 people in @design will be added to this channel when you send.",
   );
-  await act(() => h.api().prepare(new AbortController().signal, () => true));
+  await act(() =>
+    h.api().prepare(new AbortController().signal, () => true, verified),
+  );
   expect(h.add.mock.calls).toEqual([
     ["room", key(2)],
     ["room", key(3)],
+    ["room", key(4)],
   ]);
 });
 
@@ -111,7 +126,7 @@ it("keeps the draft when an addition fails, and offers no switch to someone who 
   h.add.mockRejectedValueOnce(new Error("Not allowed."));
   await user.click(screen.getByRole("switch"));
   await expect(
-    h.api().prepare(new AbortController().signal, () => true),
+    h.api().prepare(new AbortController().signal, () => true, verified),
   ).rejects.toThrow("Couldn't add 1 person: Not allowed. Your draft is kept.");
   cleanup();
   setup(false);

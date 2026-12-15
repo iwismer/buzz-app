@@ -26,6 +26,7 @@ import { safeMessageUrl } from "./message-content";
 import type { EventData } from "./events";
 import type { Outbox, OutboxRecovery, OutgoingEvent } from "./outbox";
 import { signedMessageTokenTags } from "../messages/message-tokens";
+import { signedGroupMentions } from "./group-mentions";
 import { canClaimThreadTitle } from "../messages/thread-title-line";
 import type { AgentInvocationIntent } from "../agents/session-admission";
 import { PIN_KIND, UNPIN_KIND } from "./pins";
@@ -102,11 +103,9 @@ export function createMessages(
   ) => Promise<
     { row: ChannelMessage; events: readonly EventData[] } | undefined
   >,
-  /** The mentionable groups a message's text names by `@handle`
-   * (Mentionable groups). Absent where the relay doesn't support them. */
-  groupMentions?: (
-    content: string,
-  ) => readonly { id: string; members: readonly string[] }[],
+  /** The relay advertises `buzz-mentionable-groups`, so a message may carry
+   * the `g` tags of the groups its composer signs. */
+  mentionableGroups = false,
 ) {
   const writer = (
     kind: number,
@@ -142,11 +141,14 @@ export function createMessages(
     if (!value) throw new Error("Message is empty");
     return value;
   };
-  /** `g` tags for the groups `content` mentions. Everyone in them counts
-   * toward the 32 people a message may notify, with its `p` recipients. */
-  const groupTags = (content: string, pubkeys: readonly string[]) => {
-    const groups = groupMentions?.(content) ?? [];
+  /** `g` tags for the groups the composer chose and checked, signed with
+   * `signGroupMentions`; never from the text. Everyone in them counts toward
+   * the 32 people a message may notify, with its `p` recipients. */
+  const groupTags = (pubkeys: readonly string[]) => {
+    const groups = signedGroupMentions();
     if (!groups.length) return [];
+    if (!mentionableGroups)
+      throw new Error("This relay doesn't support group mentions.");
     const recipients = new Set(pubkeys);
     for (const group of groups)
       for (const member of group.members) recipients.add(member);
@@ -537,7 +539,7 @@ export function createMessages(
       tags: [
         ["h", channelId],
         ...mentionTags(channelId, people),
-        ...groupTags(content, people),
+        ...groupTags(people),
         ...referenceTags(references),
         ...pickTags(channelId, mentions, picks),
         ...emojiTags(content),
@@ -582,10 +584,7 @@ export function createMessages(
         ["e", parentId, "", "reply"],
         ...(broadcast ? [["broadcast", "1"]] : []),
         ...recipients,
-        ...groupTags(
-          content,
-          recipients.map(([, key]) => key as string),
-        ),
+        ...groupTags(recipients.map(([, key]) => key as string)),
         ...invocationTags(channelId, rootId, parentId, recipients),
         ...referenceTags(references),
         ...pickTags(channelId, mentions, picks),
@@ -753,6 +752,7 @@ export function createMessages(
               ]
             : []),
           ...recipients,
+          ...groupTags(recipients.map(([, key]) => key as string)),
           ...(root && parent
             ? invocationTags(channelId, root, parent, recipients)
             : []),
