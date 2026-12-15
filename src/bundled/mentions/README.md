@@ -7,12 +7,14 @@ Find and mention people, agents, and teams while you write.
 1. Type @ in the composer and pick someone from the suggestions.
 2. Or choose **Mention a member** to search everyone in your community.
 3. Pick a team to mention all of its members at once.
+4. Type a group's handle, such as `@design`, to mention everyone in a group
+   anyone may mention.
 
 ---
 
 # Mention rules
 
-`version 6` · `client contract` · `uses existing tags`
+`version 7` · `client contract` · `adds the g tag`
 
 ## Abstract
 
@@ -558,6 +560,38 @@ A reader:
   that form next to a `p` tag as display metadata for an addressed agent;
 - MUST ignore invalid keys and remove duplicates, keeping first-seen order; and
 - MUST resolve names for both lists. A key in both lists is addressed.
+
+### Group mentions (version 7)
+
+Where the relay advertises the NIP-11 extension `buzz-mentionable-groups`, a
+message may also mention a group. A group is mentionable when its relay-signed
+kind 39000 carries a bare `["mentionable"]` flag; its handle is that
+metadata's `["handle", h]` tag, never derived from its name.
+
+A writer:
+
+- MUST add one `["g", <group channel id>]` per mentioned group, with
+  `@<handle>` in the content, and MUST NOT add `p` tags for the group's
+  members;
+- MUST resolve a typed or chosen `@handle` only against mentionable groups,
+  and MUST NOT write a `g` tag for a handle two mentionable groups share;
+- MUST count the union of its `p` recipients and the current members of every
+  mentioned group, without duplicates, toward the 32-recipient limit, and
+  reject the message instead of dropping a group; and
+- MUST NOT write a `g` tag where the relay doesn't advertise the extension.
+
+A reader:
+
+- MUST treat a `g` tag naming a group the reader is in as an addressed
+  mention of the reader, like a `p` tag naming them, except on the reader's
+  own message;
+- reads mentions addressed to its groups with `#g`, at parity with `#p`; and
+- shows `@handle` as a group mention only when the message's `g` tag names
+  that group and the handle names it unambiguously; otherwise the text stays
+  text.
+
+Group members who aren't in the channel can't read the message and aren't
+notified; the composer says how many there are.
 
 ## Conformance fixtures
 
