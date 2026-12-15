@@ -578,8 +578,9 @@ team has or continues that name. Typed `@handle` text that wasn't chosen stays
 text, as an unchosen name does (§3, §5). Editing a chip's text turns it back
 into text. An edit, of a sent or a scheduled message, keeps the message's `g`
 tags as it keeps its `p` tags, so it offers and selects no group. A scheduled
-message keeps no chips, so one that mentions a group can't be edited,
-rescheduled, sent now or scheduled again.
+message keeps no chips, so when it is edited, rescheduled, sent now or
+scheduled again, each kept group is checked again by id: still mentionable,
+with its current members within the 32-recipient limit.
 
 A writer:
 

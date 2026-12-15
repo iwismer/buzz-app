@@ -46,6 +46,10 @@ function recoveryValue(value: OutboxRecovery | undefined) {
 /** A group a message mentions, as its composer chip carried it: the group's
  * id and the handle the chip showed. */
 export type MentionedGroup = Readonly<{ id: string; handle: string }>;
+/** A group a message mentions, as a re-signed scheduled message keeps it:
+ * its chip's handle when the composer chose it, and only its id when an
+ * edit or reschedule keeps the original `g` tags (as it keeps `p` tags). */
+export type KeptGroup = Readonly<{ id: string; handle?: string }>;
 /** The most groups one entry may carry: each mentioned group has at least
  * one member, and a message notifies at most 32 people. */
 const MAX_MENTIONED_GROUPS = 32;

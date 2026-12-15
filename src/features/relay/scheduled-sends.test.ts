@@ -929,7 +929,7 @@ describe("NIP-SL status trust, NIP-11 refresh, live delivery & refusals", () => 
     ).rejects.toThrow("An edit can't move a scheduled message.");
   });
 
-  it("checks a new message's group chips before signing it, and refuses to sign a scheduled group mention again", async () => {
+  it("checks a new message's group chips before signing it, and has a rescheduled one checked again by id", async () => {
     const chips: (readonly unknown[] | undefined)[] = [];
     const h = makeHarness({
       sign: async (template, _signal, groups) => {
@@ -971,19 +971,11 @@ describe("NIP-SL status trust, NIP-11 refresh, live delivery & refusals", () => 
     h.storedInstructions.set(id, makeInstruction(authorSk, id, 1, inner));
     await h.client.refresh();
     const published = h.published.length;
-    for (const change of [
-      () => h.client.reschedule(id, nowSec() + 7200),
-      () => h.client.sendNow(id),
-      () =>
-        h.client.edit(id, {
-          kind: 9,
-          content: "@design now",
-          tags: [["h", "c1"]],
-        }),
-    ])
-      await expect(change()).rejects.toThrow("mentions a group");
-    expect(h.published).toHaveLength(published);
-    expect(chips).toHaveLength(1);
+    // A reschedule keeps the g tag, as it keeps p tags, and has the group
+    // checked again by id: there are no chips to check a handle against.
+    await h.client.reschedule(id, nowSec() + 7200);
+    expect(h.published.length).toBeGreaterThan(published);
+    expect(chips.at(-1)).toEqual([{ id: "g1" }]);
   });
 
   it("keeps a scheduled message's mentions through a text-only edit and takes only its emoji from the new text", async () => {

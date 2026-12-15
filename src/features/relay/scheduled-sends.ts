@@ -5,7 +5,7 @@
 import type { EventTemplate } from "nostr-tools";
 import type { ReadFilter, RelayEvent } from "./events";
 import type { OwnFilter, OwnSink } from "./live";
-import { PublishRejected, type MentionedGroup } from "./outbox";
+import { type KeptGroup, PublishRejected } from "./outbox";
 import { retryRead } from "./read-retry";
 import { viewRevision, writeView } from "../../shared/view-state";
 import {
@@ -115,7 +115,7 @@ export type ScheduledSends = Readonly<{
    * it is signed. */
   schedule(
     template: Omit<EventTemplate, "created_at"> & {
-      groups?: readonly MentionedGroup[];
+      groups?: readonly KeptGroup[];
     },
     at: number,
   ): Promise<string>;
@@ -333,7 +333,7 @@ export function createScheduledSends(options: {
   sign(
     template: EventTemplate,
     signal: AbortSignal,
-    groups?: readonly MentionedGroup[],
+    groups?: readonly KeptGroup[],
   ): Promise<RelayEvent>;
   query(filters: ReadFilter[], signal: AbortSignal): Promise<RelayEvent[]>;
   /** The live-only own subscription a complete read opens and keeps while
@@ -1130,20 +1130,21 @@ export function createScheduledSends(options: {
     return run;
   }
 
-  const sign = (template: EventTemplate, groups?: readonly MentionedGroup[]) =>
+  const sign = (template: EventTemplate, groups?: readonly KeptGroup[]) =>
     options.sign(template, signal, groups);
   const requireAccepting = () => {
     if (descriptorLost || !currentLimits.accepting)
       throw new Error(REFUSALS.disabled);
   };
-  /** A stored message's `g` tags were checked against the composer chips
-   * they came from, which it doesn't keep, so it can't be checked again. */
-  const refuseGroupMentions = (message: Pick<RelayEvent, "tags">) => {
-    if (message.tags.some(([name]) => name === "g"))
-      throw new Error(
-        "This scheduled message mentions a group, so it can’t be changed or scheduled again. Send a new message instead.",
-      );
-  };
+  /** A stored message keeps its `g` tags through an edit or reschedule, as
+   * it keeps its `p` tags. It doesn't keep the chips, so each group is
+   * checked again by id: still mentionable, with its current members. */
+  const keptGroups = (message: Pick<RelayEvent, "tags">): KeptGroup[] =>
+    [
+      ...new Set(
+        message.tags.flatMap(([name, id]) => (name === "g" && id ? [id] : [])),
+      ),
+    ].map((id) => ({ id }));
   const resign = (
     current: ScheduledSend,
     at: number,
@@ -1153,13 +1154,16 @@ export function createScheduledSends(options: {
     const message = current.message;
     if (!message)
       throw new Error("This scheduled message can't be changed here.");
-    refuseGroupMentions(message);
-    return sign({
-      kind: 9,
-      created_at: at,
-      content: template?.content ?? message.content,
-      tags: (template?.tags ?? message.tags).map((value) => [...value]),
-    });
+    const tags = (template?.tags ?? message.tags).map((value) => [...value]);
+    return sign(
+      {
+        kind: 9,
+        created_at: at,
+        content: template?.content ?? message.content,
+        tags,
+      },
+      keptGroups({ tags }),
+    );
   };
   const checkTime = (at: number) => {
     const current = now();
@@ -1418,7 +1422,6 @@ export function createScheduledSends(options: {
       const current = project(id);
       const message = current?.message;
       if (!message) throw new Error("This message is no longer available.");
-      refuseGroupMentions(message);
       // Its state may have changed since it was offered.
       if (!RECOVERABLE_STATES.includes(current.state))
         throw new ScheduleEnded("This message can't be scheduled again now.");
@@ -1453,6 +1456,7 @@ export function createScheduledSends(options: {
             kind: 9,
             content: message.content,
             tags: message.tags.map((value) => [...value]),
+            groups: keptGroups(message),
           },
           at,
         );
