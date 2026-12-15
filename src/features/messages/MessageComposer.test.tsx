@@ -22529,10 +22529,12 @@ it("lets a send gate keep or refuse a message the composer would publish, and pu
   expect(signed).toEqual([[MESSAGE_TOKENS_TAG, JSON.stringify([folder])]]);
 });
 
-/** A composer whose only gate answers with `answer`, plus a stand-in for the
- * scheduler and the host's event templates. */
+type GateAnswer = (message: OutgoingMessage) => ReturnType<SendGate["hold"]>;
+
+/** A composer whose gates answer with `answers`, asked in that order, plus a
+ * stand-in for the scheduler and the host's event templates. */
 function mountRewriteGate(
-  answer: (message: OutgoingMessage) => ReturnType<SendGate["hold"]>,
+  answers: GateAnswer | readonly GateAnswer[],
   options: Partial<MessageComposerProps> = {},
 ) {
   let commands: ComposerToolProps | undefined;
@@ -22551,13 +22553,15 @@ function mountRewriteGate(
       },
     },
   ];
-  const gate = {
-    id: "gate",
-    key: "test/gate",
-    pluginId: "test",
-    revision: "1",
-    hold: answer,
-  };
+  const gates = (Array.isArray(answers) ? answers : [answers]).map(
+    (hold: GateAnswer, index) => ({
+      id: `gate${index}`,
+      key: index ? `test/gate${index + 1}` : "test/gate",
+      pluginId: "test",
+      revision: "1",
+      hold,
+    }),
+  );
   const empty: [] = [];
   const none = { snapshot: () => empty, subscribe: () => () => {} };
   const h = mount({
@@ -22566,7 +22570,7 @@ function mountRewriteGate(
       tools: { snapshot: () => tools, subscribe: () => () => {} },
       inline: none,
       completions: none,
-      sendGates: { ...none, snapshot: () => [gate] },
+      sendGates: { ...none, snapshot: () => gates },
     },
   });
   const state: ScheduledSendsState = { status: "ready", schedules: [] };
@@ -22663,6 +22667,44 @@ it("sends a send gate's rewrite down the composer's own path, notifying only who
   await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
   expect(h.input()).toHaveValue("Keep me");
   expect(h.messages.send).toHaveBeenCalledOnce();
+});
+
+it("chains send gates' rewrites, so a later gate rewrites the earlier result and never re-notifies anyone", async () => {
+  const quiet = "c".repeat(64);
+  const offered: OutgoingMessage[] = [];
+  const h = mountRewriteGate([
+    () => ({
+      rewrite: {
+        text: "Hi @Honey and @Quiet",
+        references: [first.pubkey, quiet],
+      },
+    }),
+    (message) => {
+      offered.push(message);
+      // A later gate's references replace the earlier ones.
+      return { rewrite: { text: `${message.text}!`, references: [quiet] } };
+    },
+  ]);
+  h.pickPerson(first);
+  h.pickPerson(second);
+  await waitFor(() => expect(h.input().value).toMatch(/@Honey @Honey/));
+  h.submit();
+  await waitFor(() => expect(h.messages.send).toHaveBeenCalledOnce());
+  expect(offered[0]).toMatchObject({
+    text: "Hi @Honey and @Quiet",
+    recipients: [second.pubkey],
+    references: [first.pubkey, quiet],
+  });
+  // The first gate dropped Honey from the recipients; the second gate leaving
+  // them out of its references doesn't notify them again.
+  expect(h.messages.send).toHaveBeenCalledWith(
+    "channel",
+    "Hi @Honey and @Quiet!",
+    [second.pubkey],
+    [],
+    undefined,
+    [quiet],
+  );
 });
 
 it("schedules a send gate's rewrite instead of sending it now, with owner provenance for who it still notifies", async () => {

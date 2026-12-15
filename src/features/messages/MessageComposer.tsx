@@ -4238,13 +4238,13 @@ function Composer({
         ),
       );
       let tuned = Object.keys(sentPicks).length > 0;
-      // A send gate's rewrite replaces the text and references, then the send
-      // carries on. Anyone it names only as a reference is no longer
-      // notified, and it can't notify anyone new.
+      // The send gates' rewrites replace the text and references, then the
+      // send carries on. Anyone they dropped from the recipients is no longer
+      // notified, and they can't notify anyone new.
       const rewrite = (gate: SendGateRewrite) => {
         content = gate.text;
         references = gate.references;
-        recipients = recipients.filter((key) => !references.includes(key));
+        recipients = recipients.filter((key) => gate.recipients.includes(key));
         explicitRecipientIds = explicitRecipientIds?.filter((id) =>
           recipients.includes(id),
         );

@@ -32,10 +32,12 @@ const freeze = <T extends object>(item: T) => {
   return Object.freeze(item);
 };
 
-/** A gate's replacement text and references, for `heldBySendGate`. */
+/** What the gates' rewrites add up to, for `heldBySendGate`: the last
+ * rewrite's text and references, and the recipients none of them dropped. */
 export type SendGateRewrite = Readonly<{
   text: string;
   references: readonly string[];
+  recipients: readonly string[];
 }>;
 
 const HEX_KEY = /^[0-9a-f]{64}$/;
@@ -46,25 +48,28 @@ const HEX_KEY = /^[0-9a-f]{64}$/;
 function validRewrite(
   rewrite: unknown,
   message: OutgoingMessage,
-): SendGateRewrite | undefined {
+): Readonly<{ text: string; references: readonly string[] }> | undefined {
   if (!rewrite || typeof rewrite !== "object") return undefined;
   const { text, references } = rewrite as Record<string, unknown>;
   if (typeof text !== "string") return undefined;
   if (!text.trim() && !message.attachments.length) return undefined;
-  if (
-    !Array.isArray(references) ||
-    references.length > 32 ||
-    references.some((key) => typeof key !== "string" || !HEX_KEY.test(key))
-  )
-    return undefined;
-  return { text, references: [...new Set(references as string[])] };
+  if (!validReferences(references)) return undefined;
+  return { text, references: [...new Set(references)] };
 }
 
-/** The first gate answer other than false: true when a gate keeps the
- * message, `{ refuse }` when one refuses it, `{ rewrite }` when one replaces
- * its text and references. Gates are asked by contribution key; a throwing
- * gate, or a refusal without a reason, is skipped, so the host publishes as
- * before. A malformed rewrite refuses the send. */
+const validReferences = (references: unknown): references is string[] =>
+  Array.isArray(references) &&
+  references.length <= 32 &&
+  references.every((key) => typeof key === "string" && HEX_KEY.test(key));
+
+/** What the send gates decide, asked in contribution-key order: true when
+ * a gate keeps the message, `{ refuse }` when one refuses it, false when none
+ * decides. A gate that rewrites hands the next gate the rewritten message
+ * (its text and references in place, and its references dropped from the
+ * recipients), and when no later gate keeps or refuses it, the answer is
+ * `{ rewrite }` with the result. A throwing gate, or a refusal without a
+ * reason, is skipped, so the host publishes as before. A malformed rewrite
+ * refuses the send. */
 export function heldBySendGate(
   gates: ContributionReader<SendGate> | undefined,
   message: OutgoingMessage,
@@ -77,16 +82,26 @@ export function heldBySendGate(
     a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
   );
   if (!entries.length) return false;
-  const frozen = freeze(structuredClone(message));
+  let current = freeze(structuredClone(message));
+  let rewritten = false;
   for (const gate of entries) {
     try {
-      const answer = gate.hold(frozen, session);
+      const answer = gate.hold(current, session);
       if (answer === true) return true;
       if (typeof answer === "object" && answer && "rewrite" in answer) {
-        const rewrite = validRewrite(answer.rewrite, message);
-        return rewrite
-          ? { rewrite }
-          : { refuse: `${gate.key}: returned an invalid rewrite.` };
+        const rewrite = validRewrite(answer.rewrite, current);
+        if (!rewrite)
+          return { refuse: `${gate.key}: returned an invalid rewrite.` };
+        current = freeze({
+          ...current,
+          text: rewrite.text,
+          references: rewrite.references,
+          recipients: current.recipients.filter(
+            (key) => !rewrite.references.includes(key),
+          ),
+        });
+        rewritten = true;
+        continue;
       }
       if (
         typeof answer === "object" &&
@@ -98,7 +113,9 @@ export function heldBySendGate(
       console.warn(`Send gate ${gate.key} failed`, error);
     }
   }
-  return false;
+  if (!rewritten) return false;
+  const { text, references, recipients } = current;
+  return { rewrite: { text, references, recipients } };
 }
 
 /** Publishes a held message as the event the composer would have sent, chips
