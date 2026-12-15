@@ -4,8 +4,6 @@ import * as voiceNotes from "./voice-notes";
 
 import draftsSentManifest from "./drafts-sent/manifest.json";
 import groupsManifest from "./groups/manifest.json";
-import pairingManifest from "./pairing/manifest.json";
-import * as pairing from "./pairing";
 import huddlesManifest from "./huddles/manifest.json";
 import * as huddles from "./huddles";
 import builderlabManifest from "./builderlab/manifest.json";
@@ -135,11 +133,6 @@ export const bundledPlugins: readonly BundledPlugin[] = [
     load: () => import("./groups"),
     // Opt-in while groups are new: turning it on adds the Groups page.
     enabledByDefault: false,
-  },
-  {
-    manifest: { ...pairingManifest, apiVersion: 1 },
-    module: pairing,
-    enabledByDefault: true,
   },
   {
     manifest: { ...feedbackManifest, apiVersion: 1 },
