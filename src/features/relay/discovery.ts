@@ -4,6 +4,8 @@ import {
   channelJoinRole,
   channelTtl,
   channelVisibility,
+  groupHandle,
+  groupMentionable,
 } from "./channel-details-protocol";
 import { huddleParent } from "../huddle/lifecycle";
 import { soloLabels } from "../solo/labels";
@@ -637,6 +639,7 @@ export class DiscoveryState {
         ? { updatedAt: event.created_at }
         : {}),
       ...(event && hasTag(event, "archived", "true") ? { archived: true } : {}),
+      ...(channelType === "group" && event ? groupMention(event) : {}),
       ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
       ...(identity?.labels.length ? { labels: identity.labels } : {}),
       ...(identity?.creator ? { creator: identity.creator } : {}),
@@ -756,6 +759,16 @@ export class DiscoveryState {
       )
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
+}
+
+/** A group's mention handle and whether anyone may mention it, from its
+ * relay-signed metadata (Mentionable groups). */
+function groupMention(event: RelayEvent) {
+  const handle = groupHandle(event);
+  return {
+    ...(handle ? { handle } : {}),
+    ...(groupMentionable(event) ? { mentionable: true as const } : {}),
+  };
 }
 
 /** A signed creation receipt must agree with the relay's immutable identity facts. */

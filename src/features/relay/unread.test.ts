@@ -1912,11 +1912,21 @@ it("counts a g tag naming a group the viewer is in as a mention, and no other gr
   const h = setup();
   h.grant("room");
   h.grant("team");
-  h.emit([metadata(h.relay, "team", "Team", 11, [["t", "group"]])]);
+  h.emit([
+    metadata(h.relay, "team", "Team", 11, [
+      ["t", "group"],
+      ["handle", "team"],
+      ["mentionable"],
+    ]),
+  ]);
   h.emit([metadata(h.relay, "other", "Other", 11, [["t", "group"]])]);
   const mine = message(h.alice, "room", "@team look", 20, [["g", "team"]]);
   const theirs = message(h.alice, "room", "@other look", 21, [["g", "other"]]);
   const own = message(h.viewer, "room", "@team mine", 22, [["g", "team"]]);
+  expect(h.session.channels.get?.("team")).toMatchObject({
+    handle: "team",
+    mentionable: true,
+  });
   h.emit([mine, theirs, own]);
   expect(
     h.session.unread

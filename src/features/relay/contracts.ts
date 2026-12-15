@@ -54,6 +54,10 @@ export type ChannelSummary = Readonly<{
    * `group`: a named list of people managed in Settings; never in list().
    * `solo`: a stream with the Solo label (`SOLO_LABEL`), regardless of visibility. */
   channelType?: "stream" | "forum" | "dm" | "solo" | "system" | "group";
+  /** A group's mention handle, from its signed `["handle", h]` tag. */
+  handle?: string;
+  /** The group's metadata carries a bare `["mentionable"]` flag. */
+  mentionable?: true;
   /** Relay-authored channel visibility; private channels use restricted presentation. */
   private?: true;
   /** Relay-advertised default: the relay joins new community members here. */
