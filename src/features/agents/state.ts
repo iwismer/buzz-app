@@ -21,6 +21,7 @@ import { SYNCED_TEAMS_KEY } from "./team-config";
 import { TEAM_MOVES_KEY } from "./team-migration";
 import {
   localStore,
+  type AgentStateEntry,
   type AgentStore,
   ARCHIVE_UNCHECKED_KEY,
   RECORD_PREFIX,
@@ -107,6 +108,7 @@ export function executionStorage(fallback: AgentStore): AgentStore {
 
 type Native = Readonly<{
   load(key?: string): Promise<Record<string, string>>;
+  entry?(key: string): Promise<AgentStateEntry | null>;
   set(key: string, value: string | null): Promise<void>;
   /** Saves `value` only if no file holds `key`, in one step; resolves with
    * what the file held when one did, else null. */
@@ -115,6 +117,7 @@ type Native = Readonly<{
 
 const native: Native = {
   load: (key) => invoke("app_agent_state_load", { key }),
+  entry: (key) => invoke("app_agent_state_entry", { key }),
   set: async (key, value) => {
     await invoke("app_agent_state_set", { key, value });
   },
@@ -167,6 +170,7 @@ export async function loadAgentStorage(
             key.startsWith(prefix),
           ),
         ),
+      files.entry,
     );
     const moved: string[] = [];
     for (let index = 0; index < local.length; index++) {
@@ -234,6 +238,7 @@ export function fileStore(
   },
   read?: (key: string) => Promise<string | null>,
   scan?: AgentStore["scan"],
+  entry?: AgentStore["readEntry"],
 ): AgentStore {
   /** What each key's file holds, as far as this program saved it. */
   const durable = new Map(items);
@@ -286,6 +291,12 @@ export function fileStore(
       await pending.get(key);
       return read ? read(key) : (durable.get(key) ?? null);
     },
+    ...(entry && {
+      readEntry: async (key: string) => {
+        await pending.get(key);
+        return entry(key);
+      },
+    }),
     scan: async (prefix: string) => {
       await Promise.all(
         [...pending]

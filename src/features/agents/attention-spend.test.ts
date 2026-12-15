@@ -10,7 +10,7 @@ import {
 import type { Agent, RegisteredAgentType, SessionUsage } from "./service";
 import { standaloneSessions } from "./standalone-sessions";
 import { fileStore } from "./state";
-import { localStore, WAKES_PREFIX } from "./store";
+import { localStore, WAKES_PREFIX, writeRecord } from "./store";
 
 const AGENT = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -109,6 +109,7 @@ it("keeps another copy's removal and records handoffs across restart, then expir
         ),
     );
   let now = NOW;
+  await writeRecord(open(), { pubkey: AGENT, attention: {}, config: {} });
   const owner = attentionWakes(open(), AGENT, () => now);
   const runner = attentionWakes(open(), AGENT, () => now);
   const watch = {
@@ -123,10 +124,13 @@ it("keeps another copy's removal and records handoffs across restart, then expir
       enabled: true,
     },
   } as const;
-  await runner.activity(watch, { event: "fired", wake: "first" });
-  await runner.add(watch.slug, "first");
+  const firing = runner.activity(watch, { event: "fired", wake: "first" });
   now++;
-  await owner.activity(watch, { event: "removed", actor: "owner" });
+  await Promise.all([
+    firing,
+    owner.activity(watch, { event: "removed", actor: "owner" }),
+  ]);
+  await runner.add(watch.slug, "first");
   // This copy took over from its older snapshot. Its next handoff replaces
   // the shared daily wake count without the runner's earlier wake.
   await owner.add("watch/other", "other-handoff");

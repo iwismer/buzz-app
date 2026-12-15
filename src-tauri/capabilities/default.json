@@ -249,6 +249,7 @@
     "allow-jev-classifier-clear-key",
     "allow-jev-classifier-adopt",
     "allow-app-agent-state-load",
+    "allow-app-agent-state-entry",
     "allow-app-agent-take-page-recovery",
     "allow-app-agent-state-set",
     "allow-decide",

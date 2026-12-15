@@ -24,11 +24,17 @@ import { loadedRoute, savedRoute } from "./synced-route";
  * copy at once and returns a promise that settles once the write is saved.
  * It rejects when the write was not saved, and the copy then holds the saved
  * value again. A caller that must know a value is saved awaits the write. */
+export type AgentStateEntry = Readonly<{
+  value: string;
+  version: string | null;
+}>;
 export type AgentStore = Readonly<{
   keys(): readonly string[];
   get(key: string): string | null;
   /** Reads saved state after this program's pending writes to the key. */
   read(key: string): Promise<string | null>;
+  /** A saved value and the identity of the write that put it there. */
+  readEntry?(key: string): Promise<AgentStateEntry | null>;
   /** Reads saved entries under a prefix without changing this program's copy. */
   scan(prefix: string): Promise<Record<string, string>>;
   /** Saves `value` under `key`; null removes the key. */
@@ -197,6 +203,18 @@ export const STORAGE_KEY = "buzz.agents.v1";
 export const RECORD_PREFIX = "buzz.agent.v1:";
 export const WAKES_PREFIX = "buzz.attention-wakes.v1:";
 export const recordKey = (key: AgentKey) => `${RECORD_PREFIX}${key}`;
+export const attentionActivityPrefix = (agent: AgentKey) =>
+  `${WAKES_PREFIX}${agent}:activity:`;
+const activityFile =
+  /^[^:]+:activity:(\d{1,9})(?::[0-9a-f-]+)?(?::([0-9a-f-]+))?$/;
+export function attentionActivityFile(key: string) {
+  const match = activityFile.exec(key.slice(WAKES_PREFIX.length));
+  if (match)
+    return {
+      day: Number(match[1]),
+      generation: match[2],
+    };
+}
 const PUBKEY = /^[0-9a-f]{64}$/;
 /** Whether an older reader cannot apply this Interest: it is paused, or has a
  * title or summary its validator rejects. Its watches are saved in an envelope
@@ -453,7 +471,10 @@ export function removeRecord(storage: AgentStore, key: AgentKey) {
 }
 
 /** A record as it is saved. */
-export function recordText({ skipped, ...record }: AgentRecord) {
+export function recordText(
+  { skipped, ...record }: AgentRecord,
+  activityGeneration?: string,
+) {
   // A sealed Interest's watches are saved in an envelope older readers reject.
   // Their history moves into the envelope rather than being saved twice.
   const enveloped = new Set(
@@ -469,6 +490,7 @@ export function recordText({ skipped, ...record }: AgentRecord) {
   const { config, modelRoute } = savedRoute(record.config);
   return JSON.stringify({
     ...record,
+    ...(activityGeneration !== undefined && { activityGeneration }),
     config,
     ...(modelRoute && { modelRoute }),
     ...(record.attentionHistory && {
@@ -548,9 +570,42 @@ function skippedValue(
 
 /** Saves one record, when it changed. */
 export async function writeRecord(storage: AgentStore, record: AgentRecord) {
-  const text = recordText(record);
   const key = recordKey(record.pubkey);
-  if (storage.get(key) !== text) await storage.set(key, text);
+  const { saved, generation } = await attentionGeneration(
+    storage,
+    record.pubkey,
+  );
+  const text = recordText(record, generation ?? crypto.randomUUID());
+  if (saved !== text || storage.get(key) !== text) await storage.set(key, text);
+}
+
+function savedActivityGeneration(text: string | null): string | undefined {
+  const generation = (parsed(text) as { activityGeneration?: unknown } | null)
+    ?.activityGeneration;
+  return typeof generation === "string" && /^[0-9a-f-]{1,64}$/.test(generation)
+    ? generation
+    : undefined;
+}
+
+/** Stable drops this field when it rewrites the membership. That invalidates
+ * its old history on leave/rejoin and also on an ordinary Stable write. */
+export async function readAttentionGeneration(
+  storage: AgentStore,
+  agent: AgentKey,
+) {
+  return (await attentionGeneration(storage, agent)).generation;
+}
+
+async function attentionGeneration(storage: AgentStore, agent: AgentKey) {
+  const key = recordKey(agent);
+  const entry = storage.readEntry ? await storage.readEntry(key) : undefined;
+  const saved =
+    entry === undefined ? await storage.read(key) : (entry?.value ?? null);
+  // Before Beta's next settings save, label new entries by the file that
+  // Stable left. Beta's save carries that generation through its replacement.
+  const generation =
+    savedActivityGeneration(saved) ?? entry?.version ?? undefined;
+  return { saved, generation };
 }
 
 /** Replaces or deletes (`value: null`) one attention object, after validating it

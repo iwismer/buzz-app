@@ -12,7 +12,7 @@
 //! key, and its file holds `{"key": …, "value": …}` so `load` can recover it.
 use std::collections::HashMap;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,12 @@ struct Hashed<'a> {
 
 pub(crate) struct AgentState {
     dir: Result<PathBuf, String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct AgentStateEntry {
+    value: String,
+    version: Option<String>,
 }
 
 impl AgentState {
@@ -108,15 +114,37 @@ impl AgentState {
     /// Reads one key. Only a missing file, or a name too long for the file system
     /// to hold, is absent; other failures stop the read.
     pub(crate) fn read(&self, key: &str) -> Result<Option<String>, String> {
+        Ok(self.read_entry(key, false)?.map(|entry| entry.value))
+    }
+
+    fn read_entry(&self, key: &str, versioned: bool) -> Result<Option<AgentStateEntry>, String> {
         if key.is_empty() {
             return Err("Invalid agent state key".into());
         }
         let dir = self.dir()?;
         let (name, other) = names(dir, key);
         for name in std::iter::once(name).chain(other) {
-            match fs::read_to_string(dir.join(&name)) {
-                Ok(text) => return stored_value(&name, key, text).map(Some),
-                Err(error) if missing(&error) => {}
+            match fs::File::open(dir.join(&name)) {
+                Ok(mut file) => {
+                    let failed = |_| "Could not read agent state".to_owned();
+                    let mut text = String::new();
+                    file.read_to_string(&mut text).map_err(failed)?;
+                    let version = if versioned {
+                        let metadata = file.metadata().map_err(failed)?;
+                        let id = crate::host_files::transcripts::file_id(&file, &metadata)?;
+                        let modified = metadata.modified().map_err(failed)?;
+                        // Stable replaces the file on a save, even if the
+                        // settings later return to the same bytes.
+                        Some(hex::encode(Sha256::digest(format!("{id}:{modified:?}"))))
+                    } else {
+                        None
+                    };
+                    return Ok(Some(AgentStateEntry {
+                        value: stored_value(&name, key, text)?,
+                        version,
+                    }));
+                }
+                Err(error) if missing(&error) => continue,
                 Err(_) => return Err("Could not read agent state".into()),
             }
         }
@@ -344,6 +372,15 @@ pub(crate) async fn app_agent_state_load(
     }
 }
 
+/// Reads the value and the identity of the same opened file.
+#[tauri::command]
+pub(crate) async fn app_agent_state_entry(
+    state: tauri::State<'_, AgentState>,
+    key: String,
+) -> Result<Option<AgentStateEntry>, String> {
+    state.read_entry(&key, true)
+}
+
 /// Saves or removes `value` under `key`. With `absent`, it saves only if no
 /// file holds the key, and returns what the file held when one did.
 #[tauri::command]
@@ -362,6 +399,23 @@ pub(crate) async fn app_agent_state_set(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replacement_changes_the_version_even_with_the_same_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AgentState::new(Ok(dir.path().to_path_buf()));
+        state.set("key", Some("settings")).unwrap();
+        let before = state.read_entry("key", true).unwrap().unwrap();
+        assert_eq!(state.read("key").unwrap().as_deref(), Some("settings"));
+        assert_eq!(
+            state.read_entry("key", true).unwrap().unwrap().version,
+            before.version
+        );
+        state.set("key", Some("settings")).unwrap();
+        let after = state.read_entry("key", true).unwrap().unwrap();
+        assert_eq!(after.value, before.value);
+        assert_ne!(after.version, before.version);
+    }
 
     #[test]
     fn agents_root_preserves_startup_storage_errors() {

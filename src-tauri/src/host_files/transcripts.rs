@@ -115,13 +115,13 @@ fn changed_ms(metadata: &std::fs::Metadata) -> f64 {
 }
 
 #[cfg(unix)]
-fn file_id(_: &std::fs::File, metadata: &std::fs::Metadata) -> Result<String, String> {
+pub(crate) fn file_id(_: &std::fs::File, metadata: &std::fs::Metadata) -> Result<String, String> {
     use std::os::unix::fs::MetadataExt;
     Ok(format!("{}:{}", metadata.dev(), metadata.ino()))
 }
 
 #[cfg(windows)]
-fn file_id(file: &std::fs::File, _: &std::fs::Metadata) -> Result<String, String> {
+pub(crate) fn file_id(file: &std::fs::File, _: &std::fs::Metadata) -> Result<String, String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
