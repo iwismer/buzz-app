@@ -81,10 +81,8 @@ import type { LocalAgents } from "../agents/local";
 import { localAgentsFixture } from "../agents/local-testing";
 import { UploadError, UPLOAD_FAILURES } from "../relay/attachments";
 import { requestScheduledEdit } from "./ScheduleSend";
-import type {
-  ScheduledSends,
-  ScheduledSendsState,
-} from "../relay/scheduled-sends";
+import { SCHEDULE_KIND } from "../relay/scheduled-sends-protocol";
+import type { ScheduledSend } from "../relay/scheduled-sends";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import type { Outbox, OutgoingEvent } from "../relay/outbox";
 import { createMessages } from "../relay/messages";
@@ -2171,6 +2169,8 @@ async function mountUploadComposer(
     requireMention?: boolean;
     /** The channel is a generated huddle room, as a legacy room's metadata shows. */
     huddle?: boolean;
+    /** The relay takes scheduled sends (NIP-SL) and keeps what it is sent. */
+    scheduled?: boolean;
   } = {},
 ) {
   vi.stubGlobal(
@@ -2206,7 +2206,42 @@ async function mountUploadComposer(
         uploadCalls.push({ file, signal, progress, result });
         return result.promise;
       },
+      ...(options.scheduled
+        ? {
+            scheduledSends: {
+              limits: {
+                accepting: true,
+                maxAhead: 120 * 86_400,
+                maxPending: 100,
+                window: 900,
+                textRetention: 604_800,
+                statusRetention: 2_592_000,
+                maxContentLen: 393_216,
+                maxLimit: 200,
+                relaySelf: relay.pubkey,
+              },
+            },
+          }
+        : {}),
       async query(filters) {
+        // Scheduled sends: the latest instruction the relay was sent for each
+        // address asked for.
+        if (filters.some((filter) => filter.kinds?.includes(SCHEDULE_KIND)))
+          return publish.mock.calls
+            .map(([event]) => event)
+            .filter(
+              (event) =>
+                event.kind === SCHEDULE_KIND &&
+                filters.some(
+                  (filter) =>
+                    !filter["#d"] ||
+                    event.tags.some(
+                      ([name, value]) =>
+                        name === "d" && filter["#d"]?.includes(value ?? ""),
+                    ),
+                ),
+            )
+            .slice(-1);
         const window = threadWindowQuery(
           {
             relay,
@@ -2277,7 +2312,14 @@ async function mountUploadComposer(
                 : [],
         );
       },
-      writer: { kinds: options.editable ? [9, 40003, 5] : [9], sign, publish },
+      writer: {
+        kinds: [
+          ...(options.editable ? [9, 40003, 5] : [9]),
+          ...(options.scheduled ? [SCHEDULE_KIND] : []),
+        ],
+        sign,
+        publish,
+      },
     },
     { outboxStorage: { load: () => [], save() {} } },
   );
@@ -22531,97 +22573,13 @@ const gateContributions = (answers: GateAnswer | readonly GateAnswer[]) =>
     }),
   );
 
-/** A composer whose gates answer with `answers`, asked in that order, plus a
- * stand-in for the scheduler and the host's event templates. */
-function mountRewriteGate(answers: GateAnswer | readonly GateAnswer[]) {
-  let commands: ComposerToolProps | undefined;
-  const tools: readonly Contribution<ComposerTool>[] = [
-    {
-      id: "fixture",
-      key: "test/fixture",
-      pluginId: "test",
-      revision: "1",
-      title: "Fixture tools",
-      component: (props: ComposerToolProps) => {
-        useLayoutEffect(() => {
-          commands = props;
-        });
-        return null;
-      },
-    },
-  ];
-  const gates = gateContributions(answers);
-  const empty: [] = [];
-  const none = { snapshot: () => empty, subscribe: () => () => {} };
-  const h = mount({
-    extensions: {
-      tools: { snapshot: () => tools, subscribe: () => () => {} },
-      inline: none,
-      completions: none,
-      sendGates: { ...none, snapshot: () => gates },
-    },
-  });
-  const state: ScheduledSendsState = { status: "ready", schedules: [] };
-  const scheduledSends = {
-    limits: {
-      accepting: true,
-      maxAhead: 120 * 86_400,
-      maxPending: 100,
-      window: 900,
-      textRetention: 604_800,
-      statusRetention: 2_592_000,
-      maxContentLen: 393_216,
-      maxLimit: 200,
-      relaySelf: "f".repeat(64),
-    },
-    snapshot: () => state,
-    subscribe: () => () => {},
-    refresh: vi.fn(async () => {}),
-    reconnected: vi.fn(),
-    schedule: vi.fn<ScheduledSends["schedule"]>(async () => "d"),
-    edit: vi.fn<ScheduledSends["edit"]>(async () => {}),
-    reschedule: vi.fn(async () => {}),
-    sendNow: vi.fn(async () => {}),
-    cancel: vi.fn(async () => {}),
-    scheduleAgain: vi.fn(async () => "d2"),
-    dismiss: vi.fn(),
-    restore: vi.fn(),
-  } satisfies ScheduledSends;
-  // The real event builder, so the scheduler gets the event it would store.
-  const { sendTemplate } = createMessages(
-    undefined,
-    first.pubkey,
-    () => undefined,
-    () => [],
-    () => {},
-  );
-  h.retarget({
-    session: {
-      ...h.session,
-      scheduledSends,
-      messages: { ...h.session.messages, sendTemplate },
-    } as unknown as RelaySession,
-  });
-  const pickPerson = (person: MentionRecipient) =>
-    pick(
-      {
-        commands: () => {
-          if (!commands) throw new Error("Missing composer tools");
-          return commands;
-        },
-      },
-      person,
-    );
-  return { ...h, scheduledSends, pickPerson };
-}
-
 /** A real composer with agents Ada and Bea, whose send gates answer with
  * `answers`. In a one-to-one DM, Ada is the only other member. `tag()`
  * mentions every agent in the conversation; `sent()` is what reached the
  * relay. */
 async function mountGatedComposer(
   answers: GateAnswer | readonly GateAnswer[],
-  options: { dm?: boolean } = {},
+  options: { dm?: boolean; scheduled?: boolean } = {},
 ) {
   const [ada, bea] = [keypair(), keypair()];
   const agents = options.dm
@@ -22661,6 +22619,7 @@ async function mountGatedComposer(
       }),
     ),
     ...(options.dm ? { sourcePrivacy: "dm" as const } : {}),
+    ...(options.scheduled ? { scheduled: true } : {}),
     extensions: {
       tools: { snapshot: () => tools, subscribe: () => () => {} },
       inline: none,
@@ -22673,9 +22632,17 @@ async function mountGatedComposer(
   const tag = () =>
     userEvent.click(screen.getByRole("button", { name: "Tag agents" }));
   const sent = () => h.publish.mock.calls.map(([event]) => event);
-  const tagged = (event: RelayEvent | undefined, name: "p" | "mention") =>
+  const tagged = (
+    event: Pick<RelayEvent, "tags"> | undefined,
+    name: "p" | "mention",
+  ) =>
     event?.tags.filter(([tagName]) => tagName === name).map(([, key]) => key);
-  return { ...h, ada, bea, tag, sent, tagged };
+  /** The messages in the scheduled-send instructions the relay was sent. */
+  const scheduledMessages = () =>
+    sent()
+      .filter((event) => event.kind === SCHEDULE_KIND)
+      .map((event) => JSON.parse(event.content) as RelayEvent);
+  return { ...h, ada, bea, tag, sent, tagged, scheduledMessages };
 }
 
 /** `mountGatedComposer` with a file attached and both agents picked, whose
@@ -22807,77 +22774,56 @@ it("chains send gates' rewrites, so a later gate rewrites the earlier result and
 });
 
 it("schedules a send gate's rewrite instead of sending it now, remembering only the agents it still notifies", async () => {
-  const h = mountRewriteGate(() => ({
-    rewrite: { text: "Later @Honey", references: [first.pubkey] },
-  }));
-  h.setProfiles(
-    new Map([
-      [first.pubkey, { name: "Honey", isAgent: true }],
-      [second.pubkey, { name: "Honey", isAgent: true }],
-    ]),
+  let ada = "";
+  const h = await mountGatedComposer(
+    () => ({ rewrite: { text: "Later @Ada", references: [ada] } }),
+    { scheduled: true },
   );
-  h.pickPerson(first);
-  h.pickPerson(second);
-  await waitFor(() => expect(h.input().value).toMatch(/@Honey @Honey/));
-  await h.user.click(screen.getByRole("button", { name: "Schedule send" }));
-  await h.user.click((await screen.findAllByRole("menuitem"))[0] as Element);
-  await waitFor(() => expect(h.scheduledSends.schedule).toHaveBeenCalledOnce());
-  const scheduled = h.scheduledSends.schedule.mock.calls[0]?.[0];
-  expect(scheduled?.content).toBe("Later @Honey");
-  expect(scheduled?.tags).toContainEqual(["p", second.pubkey]);
-  expect(scheduled?.tags).toContainEqual(["mention", first.pubkey]);
-  expect(scheduled?.tags).not.toContainEqual(["p", first.pubkey]);
-  expect(h.messages.send).not.toHaveBeenCalled();
+  ada = h.ada.pubkey;
+  await h.tag();
+  await userEvent.click(screen.getByRole("button", { name: "Schedule send" }));
+  await userEvent.click((await screen.findAllByRole("menuitem"))[0] as Element);
+  await waitFor(() => expect(h.scheduledMessages()).toHaveLength(1));
+  const [scheduled] = h.scheduledMessages();
+  expect(scheduled?.content).toBe("Later @Ada");
+  expect(h.tagged(scheduled, "p")).toEqual([h.bea.pubkey]);
+  expect(h.tagged(scheduled, "mention")).toEqual([h.ada.pubkey]);
+  // Scheduled, not sent now.
+  expect(h.sent().filter((event) => event.kind === 9)).toEqual([]);
   // The next draft keeps the agent the rewrite still notifies, not the one it
   // quieted.
-  await waitFor(() => expect(h.input()).toHaveValue("@Honey "));
-  expect(
-    screen.getByRole("button", {
-      name: `Remove mention Honey ${second.pubkey}`,
-    }),
-  ).toBeVisible();
-  expect(
-    screen.queryByRole("button", {
-      name: `Remove mention Honey ${first.pubkey}`,
-    }),
-  ).toBeNull();
+  await waitFor(() => expect(h.input()).toHaveValue("@Bea "));
 });
 
 it("keeps a scheduled message being edited scheduled when a send gate rewrites it", async () => {
-  const h = mountRewriteGate((message) => ({
-    rewrite: {
-      text: message.text.replace("@.Quiet", "@Quiet"),
-      references: [],
-    },
-  }));
-  const at = Math.floor(Date.now() / 1000) + 3600;
-  act(() =>
-    requestScheduledEdit({
-      id: "a".repeat(32),
-      eventId: "e",
-      createdAt: at - 3600,
-      generation: 1,
-      state: "pending",
-      sendAt: at,
-      channelId: "channel",
-      message: {
-        id: "m",
-        pubkey: "p",
-        created_at: at,
-        kind: 9,
-        tags: [["h", "channel"]],
-        content: "Edited for @.Quiet",
-      },
-    }),
+  const h = await mountGatedComposer(
+    (message) =>
+      message.text.includes("@.Quiet")
+        ? {
+            rewrite: {
+              text: message.text.replace("@.Quiet", "@Quiet"),
+              references: [],
+            },
+          }
+        : false,
+    { scheduled: true },
   );
-  expect(screen.getByText(/Editing message scheduled for/)).toBeInTheDocument();
-  h.submit();
-  await waitFor(() => expect(h.scheduledSends.edit).toHaveBeenCalledOnce());
-  expect(h.scheduledSends.edit.mock.calls[0]?.[1]).toMatchObject({
-    kind: 9,
-    content: "Edited for @Quiet",
-  });
-  expect(h.messages.send).not.toHaveBeenCalled();
+  await userEvent.type(h.input(), "Later");
+  await userEvent.click(screen.getByRole("button", { name: "Schedule send" }));
+  await userEvent.click((await screen.findAllByRole("menuitem"))[0] as Element);
+  const schedules = () =>
+    h.owner.session.scheduledSends?.snapshot().schedules ?? [];
+  await waitFor(() => expect(schedules()).toHaveLength(1));
+  act(() => requestScheduledEdit(schedules()[0] as ScheduledSend));
+  expect(
+    await screen.findByText(/Editing message scheduled for/),
+  ).toBeInTheDocument();
+  fireEvent.input(h.input(), { target: { value: "Edited for @.Quiet" } });
+  await waitFor(() => expect(h.input()).toHaveValue("Edited for @.Quiet"));
+  fireEvent.submit(h.form());
+  await waitFor(() => expect(h.scheduledMessages()).toHaveLength(2));
+  expect(h.scheduledMessages()[1]?.content).toBe("Edited for @Quiet");
+  expect(h.sent().filter((event) => event.kind === 9)).toEqual([]);
 });
 
 function mountAccessory(component: ComponentType<ComposerAccessoryProps>) {
