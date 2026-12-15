@@ -1584,3 +1584,49 @@ it("projects confirmed synced teams through the real service without colliding w
     await h.context.fiber.dispose();
   }
 });
+
+it("offers a mentionable group by its handle, writing the handle that send turns into its g tag", async () => {
+  const h = fixture({ count: 2 });
+  const groups = [
+    {
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "Design crit",
+      handle: "design",
+      members: h.people.map((person) => person.pubkey),
+    },
+  ];
+  const ensure = vi.fn(async () => {});
+  Object.assign(h.session, {
+    groupMentions: {
+      available: true,
+      snapshot: () => ({ status: "ready", groups }),
+      subscribe: () => () => {},
+      ensure,
+    },
+  });
+  const view = inline(h.session);
+  await waitFor(() =>
+    expect(
+      view.result()?.items.find((item) => item.id === `group:${groups[0]?.id}`),
+    ).toMatchObject({
+      label: "@design",
+      detail: "Design crit · 2 people",
+      edit: { text: "@design" },
+    }),
+  );
+  expect(ensure).toHaveBeenCalled();
+  // A query that starts neither the handle nor the name offers no group.
+  view.view.rerender(
+    <MentionCompletion
+      {...view.props}
+      observation={{ revision: 2, text: "@zz", start: 3, end: 3 }}
+      query={{ start: 0, end: 3, query: "zz" }}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      view.result()?.items.some((item) => item.id.startsWith("group:")) ??
+        false,
+    ).toBe(false),
+  );
+});

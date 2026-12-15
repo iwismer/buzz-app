@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTeamMentions } from "./use-team-mentions";
+import { useGroupMentions } from "./use-group-mentions";
 import { MENTION_ROWS, useMentionChoices } from "./use-mention-choices";
 import type { ComposerCompletionProps } from "../../features/conversation/contracts";
 import type { ComposerSession } from "../../features/messages/composer-session";
@@ -100,6 +101,7 @@ export function MentionCompletion({
     query.query,
     model,
   );
+  const groups = useGroupMentions(session, query.query);
   const selected = useContext(SelectedMentionContext);
   const roster = useContext(DraftMentionRoster);
   const community = useContext(AgentsContext);
@@ -220,7 +222,9 @@ export function MentionCompletion({
           ...choices,
         ].flatMap((c) => [...c.aliases, c.label]),
       ) ||
-      (teams.names.length > 0 && matchesMentionQuery(query.query, teams.names));
+      (teams.names.length > 0 &&
+        matchesMentionQuery(query.query, teams.names)) ||
+      groups.length > 0;
     const matching = admitted ? choices : [];
     const matchingTeams = admitted ? teams.choices : [];
     const membershipMissing =
@@ -323,6 +327,21 @@ export function MentionCompletion({
           ? { text: `@${team.name}` }
           : { mentions: team.recipients },
       })),
+      // A mentionable group: its handle, which send turns into a `g` tag.
+      ...(admitted ? groups : []).map((group) => ({
+        id: `group:${group.id}`,
+        label: `@${group.handle}`,
+        detail: `${group.name} · ${group.members.length} ${
+          group.members.length === 1 ? "person" : "people"
+        }`,
+        preview: (
+          <TeamMentionAvatars
+            session={session}
+            recipients={group.members.map((pubkey) => ({ pubkey, name: "" }))}
+          />
+        ),
+        edit: { text: `@${group.handle}` },
+      })),
     ];
     const key = JSON.stringify([
       channelId,
@@ -344,7 +363,9 @@ export function MentionCompletion({
       matchingTeams,
       (team) => team.name,
       query.query,
-    ).map((row) => ("team" in row ? row.team.id : row.choice.recipient.pubkey));
+    )
+      .map((row) => ("team" in row ? row.team.id : row.choice.recipient.pubkey))
+      .concat((admitted ? groups : []).map((group) => `group:${group.id}`));
     const next = [...ids, ...ranked.filter((id) => !known.has(id))].slice(
       0,
       MENTION_ROWS,
@@ -463,6 +484,7 @@ export function MentionCompletion({
     memberKey,
     model,
     teams,
+    groups,
     profiles,
     list,
     agents,
