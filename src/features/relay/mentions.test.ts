@@ -11,7 +11,12 @@ import {
 import { localAgentsFixture } from "../agents/local-testing";
 import type { AgentInvocationIntent } from "../agents/session-admission";
 import { replyInvocationIntents } from "./messages";
-import { PublishRejected } from "./outbox";
+import {
+  PublishRejected,
+  type OutboxStorage,
+  type OutgoingEvent,
+} from "./outbox";
+import { signGroupMentions } from "./group-mentions";
 import { mentionConformance } from "../../bundled/mentions/mention-rules.conformance";
 import {
   flush,
@@ -43,6 +48,7 @@ function setup(
   /** Mentionable groups' current metadata and rosters, on a relay that
    * advertises group mentions. */
   groups?: RelayEvent[],
+  outboxStorage: OutboxStorage = { load: () => [], save: () => {} },
 ) {
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
   let live: LiveCallbacks | undefined;
@@ -116,7 +122,7 @@ function setup(
         : {}),
     },
     {
-      outboxStorage: { load: () => [], save: () => {} },
+      outboxStorage,
       ...(agents ? { agentChoices: agents } : {}),
       ...(ownerMentionStore ? { ownerMentionStore } : {}),
     },
@@ -871,54 +877,126 @@ it("raw outbox writes cannot bypass the pre-sign membership check", async () => 
   expect(h.publish).not.toHaveBeenCalled();
   expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("failed");
 });
-it("re-checks a queued message's groups at publication and fails it when one is no longer mentionable or passes 32 people", async () => {
+const group = (
+  id: string,
+  handle: string,
+  members: readonly string[],
+  mentionable = true,
+) => [
+  metadata(relay, id, handle, 1700000000, [
+    ["t", "group"],
+    ["handle", handle],
+    ...(mentionable ? [["mentionable"], ["t", "mentionable"]] : []),
+  ]),
+  roster(relay, id, members),
+];
+it("re-checks each queued group's id and the handle its chip showed at publication, and fails the message when either no longer holds", async () => {
   const groups: RelayEvent[] = [];
-  const design = (mentionable: boolean, members: readonly string[]) => {
-    groups.splice(
-      0,
-      groups.length,
-      metadata(relay, "g1", "Design", 1700000000, [
-        ["t", "group"],
-        ["handle", "design"],
-        ...(mentionable ? [["mentionable"], ["t", "mentionable"]] : []),
-      ]),
-      roster(relay, "g1", members),
-    );
-  };
+  const now = (...current: RelayEvent[][]) =>
+    groups.splice(0, groups.length, ...current.flat());
   const h = setup(false, false, undefined, undefined, groups);
   await h.members([viewer.pubkey, honey.pubkey]);
   assert.exists(h.session.outbox);
-  const send = () =>
+  const design = { id: "g1", handle: "design" };
+  const send = (chips: readonly { id: string; handle: string }[] = [design]) =>
     h.session.outbox?.send({
       kind: 9,
-      content: "@design",
+      // The text is never matched: Markdown may wrap the chip's handle.
+      content: "_@design_",
       tags: [
         ["h", "c"],
         ["p", honey.pubkey],
         ["g", "g1"],
       ],
+      groups: chips,
     });
-  design(true, [namesake.pubkey]);
-  send();
+  now(group("g1", "design", [namesake.pubkey]));
+  signGroupMentions([{ ...design, members: [namesake.pubkey] }], () =>
+    h.session.messages.send("c", "_@design_", [honey.pubkey]),
+  );
   await flush();
   expect(h.publish).toHaveBeenCalledOnce();
   expect(h.publish.mock.calls[0]?.[0].tags).toContainEqual(["g", "g1"]);
-  design(false, [namesake.pubkey]);
+  // Renamed to @crit since it was queued.
+  now(group("g1", "crit", [namesake.pubkey]));
+  send();
+  await flush();
+  // Another mentionable group took @design.
+  now(group("g1", "design", [namesake.pubkey]), group("g2", "design", []));
+  send();
+  await flush();
+  now(group("g1", "design", [namesake.pubkey], false));
   send();
   await flush();
   // Its members and the p tag together: 33 people.
-  design(
-    true,
-    Array.from({ length: 32 }, (_, n) => n.toString(16).padStart(64, "b")),
+  now(
+    group(
+      "g1",
+      "design",
+      Array.from({ length: 32 }, (_, n) => n.toString(16).padStart(64, "b")),
+    ),
   );
   send();
+  await flush();
+  // Without its chips, or with chips that aren't exactly its g tags.
+  now(group("g1", "design", [namesake.pubkey]), group("g2", "crit", []));
+  h.session.outbox.send({
+    kind: 9,
+    content: "@design",
+    tags: [
+      ["h", "c"],
+      ["g", "g1"],
+    ],
+  });
+  send([design, { id: "g2", handle: "crit" }]);
   await flush();
   expect(h.publish).toHaveBeenCalledOnce();
   expect(h.session.outbox?.snapshot().map((item) => item.delivery)).toEqual([
     "accepted",
-    "failed",
-    "failed",
+    ...Array(6).fill("failed"),
   ]);
+});
+it("keeps a queued message's group chips through a restart, and fails a restored message without them", async () => {
+  const groups = group("g1", "design", [namesake.pubkey]);
+  let saved: readonly OutgoingEvent[] = [];
+  const first = setup(false, false, undefined, undefined, groups, {
+    load: () => [],
+    save: (records) => {
+      saved = structuredClone(records);
+    },
+  });
+  await first.members([viewer.pubkey]);
+  first.publish.mockRejectedValueOnce(new PublishRejected("try again"));
+  const id = signGroupMentions(
+    [{ id: "g1", handle: "design", members: [namesake.pubkey] }],
+    () => first.session.messages.send("c", "@design"),
+  );
+  await vi.waitFor(() =>
+    expect(saved.find((item) => item.event.id === id)?.delivery).toBe("failed"),
+  );
+  const restart = (records: readonly OutgoingEvent[]) =>
+    setup(false, false, undefined, undefined, groups, {
+      load: () => structuredClone(records),
+      save: () => {},
+    });
+  const kept = restart(saved);
+  await kept.members([viewer.pubkey]);
+  await kept.session.outbox?.ready();
+  kept.session.messages.retry(id);
+  await vi.waitFor(() => expect(kept.publish).toHaveBeenCalledOnce());
+  expect(kept.publish.mock.calls[0]?.[0].id).toBe(id);
+
+  const stripped = restart(saved.map(({ groups: _groups, ...item }) => item));
+  await stripped.members([viewer.pubkey]);
+  await stripped.session.outbox?.ready();
+  stripped.session.messages.retry(id);
+  await vi.waitFor(() =>
+    expect(
+      stripped.session.outbox?.snapshot().find((item) => item.event.id === id)
+        ?.delivery,
+    ).toBe("failed"),
+  );
+  expect(stripped.publish).not.toHaveBeenCalled();
 });
 it("disposal during signing fences publication to a retired session", async () => {
   const h = setup();

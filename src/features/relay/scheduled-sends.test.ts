@@ -105,7 +105,11 @@ function makeHarness(
       signal: AbortSignal,
     ) => Promise<ScheduledSendLimits | undefined>;
     saved?: ScheduledSendsStorage;
-    sign?: (template: EventTemplate) => Promise<RelayEvent>;
+    sign?: (
+      template: EventTemplate,
+      signal: AbortSignal,
+      groups?: readonly { id: string; handle: string }[],
+    ) => Promise<RelayEvent>;
     publish?: (event: RelayEvent) => Promise<unknown>;
     query?: (filters: ReadFilter[]) => Promise<RelayEvent[]>;
     follow?: (
@@ -923,6 +927,63 @@ describe("NIP-SL status trust, NIP-11 refresh, live delivery & refusals", () => 
         ],
       }),
     ).rejects.toThrow("An edit can't move a scheduled message.");
+  });
+
+  it("checks a new message's group chips before signing it, and refuses to sign a scheduled group mention again", async () => {
+    const chips: (readonly unknown[] | undefined)[] = [];
+    const h = makeHarness({
+      sign: async (template, _signal, groups) => {
+        if (template.kind === 9) chips.push(groups);
+        return signAs(authorSk, template);
+      },
+    });
+    const design = [{ id: "g1", handle: "design" }];
+    await h.client.schedule(
+      {
+        kind: 9,
+        content: "@design",
+        tags: [
+          ["h", "c1"],
+          ["g", "g1"],
+        ],
+        groups: design,
+      },
+      nowSec() + 3600,
+    );
+    expect(chips).toEqual([design]);
+    const scheduled = openScheduledInstruction(
+      h.published.at(-1) as RelayEvent,
+      authorPk,
+    )?.message;
+    expect(scheduled?.tags).toContainEqual(["g", "g1"]);
+    expect(scheduled).not.toHaveProperty("groups");
+
+    const id = "a".repeat(32);
+    const inner = signAs(authorSk, {
+      kind: 9,
+      created_at: nowSec() + 3600,
+      content: "@design",
+      tags: [
+        ["h", "c1"],
+        ["g", "g1"],
+      ],
+    });
+    h.storedInstructions.set(id, makeInstruction(authorSk, id, 1, inner));
+    await h.client.refresh();
+    const published = h.published.length;
+    for (const change of [
+      () => h.client.reschedule(id, nowSec() + 7200),
+      () => h.client.sendNow(id),
+      () =>
+        h.client.edit(id, {
+          kind: 9,
+          content: "@design now",
+          tags: [["h", "c1"]],
+        }),
+    ])
+      await expect(change()).rejects.toThrow("mentions a group");
+    expect(h.published).toHaveLength(published);
+    expect(chips).toHaveLength(1);
   });
 
   it("keeps a scheduled message's mentions through a text-only edit and takes only its emoji from the new text", async () => {

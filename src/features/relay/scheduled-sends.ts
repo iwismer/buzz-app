@@ -5,7 +5,7 @@
 import type { EventTemplate } from "nostr-tools";
 import type { ReadFilter, RelayEvent } from "./events";
 import type { OwnFilter, OwnSink } from "./live";
-import { PublishRejected } from "./outbox";
+import { PublishRejected, type MentionedGroup } from "./outbox";
 import { retryRead } from "./read-retry";
 import { viewRevision, writeView } from "../../shared/view-state";
 import {
@@ -110,9 +110,13 @@ export type ScheduledSends = Readonly<{
   refresh(): Promise<void>;
   /** The connection came back: read again if anything was read before. */
   reconnected(): void;
-  /** Schedule an unsigned kind:9 template for `at`; resolves with its id. */
+  /** Schedule an unsigned kind:9 template for `at`; resolves with its id.
+   * `groups` are the composer's chips behind its `g` tags, checked before
+   * it is signed. */
   schedule(
-    template: Omit<EventTemplate, "created_at">,
+    template: Omit<EventTemplate, "created_at"> & {
+      groups?: readonly MentionedGroup[];
+    },
     at: number,
   ): Promise<string>;
   /** Replace the message with an unsigned kind:9 template for the same
@@ -323,7 +327,14 @@ export function createScheduledSends(options: {
   /** Re-read NIP-11 `send_later` limits (used when a status arrives signed by
    * a key other than `limits.relaySelf`, or when a lost descriptor returns). */
   readLimits?(signal: AbortSignal): Promise<ScheduledSendLimits | undefined>;
-  sign(template: EventTemplate, signal: AbortSignal): Promise<RelayEvent>;
+  /** `groups`: the composer's chips behind a new message's `g` tags. A
+   * stored message signed again (edited, rescheduled, sent now, scheduled
+   * again) has none. */
+  sign(
+    template: EventTemplate,
+    signal: AbortSignal,
+    groups?: readonly MentionedGroup[],
+  ): Promise<RelayEvent>;
   query(filters: ReadFilter[], signal: AbortSignal): Promise<RelayEvent[]>;
   /** The live-only own subscription a complete read opens and keeps while
    * sends remain pending; absent where the connection has none. */
@@ -1119,10 +1130,19 @@ export function createScheduledSends(options: {
     return run;
   }
 
-  const sign = (template: EventTemplate) => options.sign(template, signal);
+  const sign = (template: EventTemplate, groups?: readonly MentionedGroup[]) =>
+    options.sign(template, signal, groups);
   const requireAccepting = () => {
     if (descriptorLost || !currentLimits.accepting)
       throw new Error(REFUSALS.disabled);
+  };
+  /** A stored message's `g` tags were checked against the composer chips
+   * they came from, which it doesn't keep, so it can't be checked again. */
+  const refuseGroupMentions = (message: Pick<RelayEvent, "tags">) => {
+    if (message.tags.some(([name]) => name === "g"))
+      throw new Error(
+        "This scheduled message mentions a group, so it can’t be changed or scheduled again. Send a new message instead.",
+      );
   };
   const resign = (
     current: ScheduledSend,
@@ -1133,6 +1153,7 @@ export function createScheduledSends(options: {
     const message = current.message;
     if (!message)
       throw new Error("This scheduled message can't be changed here.");
+    refuseGroupMentions(message);
     return sign({
       kind: 9,
       created_at: at,
@@ -1397,6 +1418,7 @@ export function createScheduledSends(options: {
       const current = project(id);
       const message = current?.message;
       if (!message) throw new Error("This message is no longer available.");
+      refuseGroupMentions(message);
       // Its state may have changed since it was offered.
       if (!RECOVERABLE_STATES.includes(current.state))
         throw new ScheduleEnded("This message can't be scheduled again now.");
@@ -1456,7 +1478,8 @@ export function createScheduledSends(options: {
           `You can have up to ${currentLimits.maxPending} scheduled messages.`,
         );
       const id = randomD();
-      const message = await sign({ ...template, created_at: at });
+      const { groups, ...unsigned } = template;
+      const message = await sign({ ...unsigned, created_at: at }, groups);
       await write(id, { d: id, generation: 1, createdAt: now(), message });
       return id;
     },

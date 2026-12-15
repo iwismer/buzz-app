@@ -113,7 +113,9 @@ it("checks chosen groups with an exact read and returns their current members", 
       { id: "a", handle: "design" },
       { id: "a", handle: "design" },
     ]),
-  ).resolves.toEqual([{ id: "a", members: [member(1), member(2)] }]);
+  ).resolves.toEqual([
+    { id: "a", handle: "design", members: [member(1), member(2)] },
+  ]);
 });
 
 it("refuses a group whose read fails or finds no metadata or roster, that is no longer mentionable, changed handle, or shares its handle", async () => {

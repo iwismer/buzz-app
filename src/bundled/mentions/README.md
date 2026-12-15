@@ -577,7 +577,9 @@ handle, no other group's handle continues it, and no known person, agent or
 team has or continues that name. Typed `@handle` text that wasn't chosen stays
 text, as an unchosen name does (§3, §5). Editing a chip's text turns it back
 into text. An edit, of a sent or a scheduled message, keeps the message's `g`
-tags as it keeps its `p` tags, so it offers and selects no group.
+tags as it keeps its `p` tags, so it offers and selects no group. A scheduled
+message keeps no chips, so one that mentions a group can't be edited,
+rescheduled, sent now or scheduled again.
 
 A writer:
 
@@ -590,7 +592,10 @@ A writer:
   no longer mentionable or has another handle, or when another mentionable
   group the read finds shares its handle;
 - MUST check a message's groups again the same way when it publishes later
-  (queued, retried or restored), and fail it as a failed `p` check does;
+  (queued, retried or restored), and fail it as a failed `p` check does: the
+  client keeps each chip's group id and handle with the queued message and
+  re-checks both before it publishes, never the handle in the text, and fails
+  a message whose `g` tags don't match the chips it kept;
 - MUST count the union of its `p` recipients and the current members of every
   mentioned group, without duplicates, toward the 32-recipient limit, and
   reject the message instead of dropping a group; and

@@ -2,6 +2,7 @@ import {
   checkGroupMentions,
   checkRecipientLimit,
   createGroupMentions,
+  GroupMentionError,
 } from "./group-mentions";
 import { threadReference } from "./thread-reference";
 import type { LocalAgentSource } from "../agents/local-activity";
@@ -172,6 +173,7 @@ import {
   browserOutboxStorage,
   createOutbox,
   PublishDeferred,
+  type MentionedGroup,
   type OutboxStorage,
   type OutgoingEvent,
 } from "./outbox";
@@ -544,7 +546,7 @@ export function createRelaySession(
               if (ready && event.kind === 9 && !waits) hearStarting(event, id);
               return ready;
             },
-            preparePublish: async (event, signal, waits) => {
+            preparePublish: async (event, signal, waits, groups) => {
               validateChannelWrite(event);
               workflows.validate(event);
               if (event.kind === 40100) {
@@ -558,6 +560,7 @@ export function createRelaySession(
                 event,
                 signal,
                 waits,
+                groups,
               );
               return () => {
                 validateChannelWrite(event);
@@ -2441,6 +2444,7 @@ export function createRelaySession(
     event: RelayEvent,
     signal: AbortSignal,
     waits: boolean,
+    groups: readonly MentionedGroup[] | undefined,
   ) {
     if (
       event.kind !== 9 ||
@@ -2461,7 +2465,7 @@ export function createRelaySession(
               : "Mention rejected before dispatch",
           );
     try {
-      await preflightMentions(event, signal, waits);
+      await preflightMentions(event, groups, signal, waits);
     } catch (error) {
       throw rejected(error);
     }
@@ -2486,18 +2490,23 @@ export function createRelaySession(
    * background lane, where it never delays what a person is waiting for. */
   async function preflightMentions(
     event: EventData,
+    groups: readonly MentionedGroup[] | undefined,
     signal?: AbortSignal,
     waits = false,
   ) {
     await preflightPeople(event, signal, waits);
-    await preflightGroups(event, signal, waits);
+    await preflightGroups(event, groups, signal, waits);
   }
   /** A message's mentioned groups, however it reached the outbox (a send, a
-   * retry, a restored queue): each still a mentionable group, read fresh
-   * from the relay, and its current members with the `p` tags within the 32
-   * a message may notify. */
+   * retry, a restored queue): each `g` tag one of the composer's chips, kept
+   * with the message (`groups`), whose group still carries that chip's
+   * handle, which no other mentionable group shares, read fresh from the
+   * relay; and its current members with the `p` tags within the 32 a message
+   * may notify. A message without its chips can't prove which handle each
+   * `g` tag was sent under, so it is refused. */
   async function preflightGroups(
     event: EventData,
+    groups: readonly MentionedGroup[] | undefined,
     signal?: AbortSignal,
     waits = false,
   ) {
@@ -2508,6 +2517,16 @@ export function createRelaySession(
       ),
     ];
     if (!ids.length) return;
+    const chosen = new Set(groups?.map((group) => group.id));
+    if (
+      !groups?.length ||
+      chosen.size !== groups.length ||
+      chosen.size !== ids.length ||
+      ids.some((id) => !chosen.has(id))
+    )
+      throw new GroupMentionError(
+        "This message's group mentions can't be checked. Send it again from the composer.",
+      );
     const read = channels.queries.readGroupMentions;
     if (!read) throw new Error("Group mentions aren't available here");
     const found = await read(ids, {
@@ -2523,10 +2542,7 @@ export function createRelaySession(
     signal?.throwIfAborted();
     checkRecipientLimit(
       event.tags.flatMap(([name, key]) => (name === "p" && key ? [key] : [])),
-      checkGroupMentions(
-        ids.map((id) => ({ id })),
-        found,
-      ),
+      checkGroupMentions(groups, found),
     );
   }
   async function preflightPeople(
@@ -2712,12 +2728,13 @@ export function createRelaySession(
             : {}),
           // A scheduled message gets the outbox's pre-sign checks; the relay
           // checks again at release.
-          sign: async (template, signal) => {
+          sign: async (template, signal, groups) => {
             if (template.kind === 9) {
               validateChannelWrite(template);
               validateNewRecipients(template);
               await preflightMentions(
                 { ...template, id: "", pubkey: transport.viewer },
+                groups,
                 signal,
               );
             }

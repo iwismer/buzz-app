@@ -43,6 +43,35 @@ function recoveryValue(value: OutboxRecovery | undefined) {
     throw new Error("Invalid outbox recovery state");
   return Object.freeze({ key: value.key, value: value.value });
 }
+/** A group a message mentions, as its composer chip carried it: the group's
+ * id and the handle the chip showed. */
+export type MentionedGroup = Readonly<{ id: string; handle: string }>;
+/** The most groups one entry may carry: each mentioned group has at least
+ * one member, and a message notifies at most 32 people. */
+const MAX_MENTIONED_GROUPS = 32;
+/** `value` as frozen mentioned groups, or undefined when it isn't a list of
+ * them. */
+function mentionedGroups(
+  value: unknown,
+): readonly MentionedGroup[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_MENTIONED_GROUPS)
+    return undefined;
+  const groups: MentionedGroup[] = [];
+  for (const item of value as unknown[]) {
+    const { id, handle } = (item ?? {}) as Partial<MentionedGroup>;
+    if (
+      typeof id !== "string" ||
+      !id ||
+      id.length > 200 ||
+      typeof handle !== "string" ||
+      !handle ||
+      handle.length > 200
+    )
+      return undefined;
+    groups.push(Object.freeze({ id, handle }));
+  }
+  return freezeArray(groups);
+}
 export type OutgoingEvent = Readonly<{
   event: EventData;
   signed?: RelayEvent;
@@ -59,6 +88,9 @@ export type OutgoingEvent = Readonly<{
   waits?: true;
   /** Local turn authorization, saved with the send for retry. */
   missingFolderFallback?: MissingFolderFallback;
+  /** The groups its `g` tags name, as the composer's chips carried them, so
+   * every publication checks each id still has that handle. */
+  groups?: readonly MentionedGroup[];
   delivery: Delivery;
   error?: string | undefined;
   /** The relay refused the last attempt, rather than it failing on this
@@ -69,6 +101,8 @@ type OutboxInput = Pick<EventTemplate, "kind" | "content" | "tags"> & {
   /** NIP-AP: created_at of the newest observed head this event replaces. On
    * an edit (40003): the newest observed edit of its target it must follow. */
   supersedes?: number;
+  /** The composer's group chips behind the event's `g` tags. */
+  groups?: readonly MentionedGroup[];
 };
 type Replacement = {
   input(): OutboxInput | undefined;
@@ -397,11 +431,13 @@ export function createOutbox(
     /** Read-only pre-dispatch work under the attempt deadline. The returned
      * synchronous check runs with no await between it and publisher entry.
      * `waits` is true for a `sendWaiting` event, which repeats this work and
-     * the check whenever either throws `PublishDeferred`. */
+     * the check whenever either throws `PublishDeferred`. `groups` is the
+     * entry's own (`OutgoingEvent.groups`). */
     preparePublish?: (
       event: RelayEvent,
       signal: AbortSignal,
       waits: boolean,
+      groups: readonly MentionedGroup[] | undefined,
     ) => Promise<(() => void) | undefined>;
     /** Work a signed event waits for before it publishes, such as its
      * channel's creation. A held event takes no delivery slot, and its
@@ -450,6 +486,7 @@ export function createOutbox(
           (item.missingFolderFallback
             ? byteSize(item.missingFolderFallback) + 32
             : 0) +
+          (item.groups ? byteSize(item.groups) + 12 : 0) +
           LIFECYCLE_BYTES;
         sizes.set(item, size);
       }
@@ -792,6 +829,7 @@ export function createOutbox(
       : item.event;
     if (!event || event.pubkey !== viewer || getEventHash(event) !== event.id)
       throw new Error("Saved outbox event is invalid");
+    const groups = mentionedGroups(item.groups);
     return Object.freeze({
       event: Object.freeze({
         ...event,
@@ -812,6 +850,8 @@ export function createOutbox(
             ),
           }
         : {}),
+      // Malformed groups are dropped: their message then can't publish.
+      ...(groups?.length ? { groups } : {}),
       delivery:
         item.delivery === "seen" && signed
           ? "seen"
@@ -1073,7 +1113,10 @@ export function createOutbox(
       const prepare = () =>
         preparePublish
           ? profiling.measureAsync("send.prepare", id, () =>
-              Promise.race([preparePublish(signed, signal, waits), aborted]),
+              Promise.race([
+                preparePublish(signed, signal, waits, record?.groups),
+                aborted,
+              ]),
             )
           : undefined;
       const receipt = await answered(async () => {
@@ -1238,7 +1281,7 @@ export function createOutbox(
   };
   /** Persist replacement intent and retire its verified predecessor in one save. */
   function enqueue(
-    { supersedes, ...input }: OutboxInput,
+    { supersedes, groups: chosen, ...input }: OutboxInput,
     recovery?: OutboxRecovery,
     active?: () => boolean,
     {
@@ -1277,6 +1320,9 @@ export function createOutbox(
     if (closed) throw abortError();
     if (storageError) throw new Error(storageError);
     const savedRecovery = recoveryValue(recovery);
+    const groups = chosen === undefined ? undefined : mentionedGroups(chosen);
+    if (chosen !== undefined && !groups)
+      throw new Error("This message has an invalid group mention.");
     if (
       savedRecovery &&
       (!hydrated ||
@@ -1405,6 +1451,7 @@ export function createOutbox(
       ...(hold ? { held: true as const } : {}),
       ...(waits ? { waits } : {}),
       ...(fallback ? { missingFolderFallback: fallback } : {}),
+      ...(groups?.length ? { groups } : {}),
     });
     admit([...kept, operation], event.kind);
     if (active) admissionGates.set(event.id, active);

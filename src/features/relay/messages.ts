@@ -24,7 +24,12 @@ import { threadExcerpt } from "../markdown/plain-text";
 import { reactionTarget as reactionTargetId } from "./reaction-target";
 import { safeMessageUrl } from "./message-content";
 import type { EventData } from "./events";
-import type { Outbox, OutboxRecovery, OutgoingEvent } from "./outbox";
+import type {
+  MentionedGroup,
+  Outbox,
+  OutboxRecovery,
+  OutgoingEvent,
+} from "./outbox";
 import { signedMessageTokenTags } from "../messages/message-tokens";
 import { checkRecipientLimit, signedGroupMentions } from "./group-mentions";
 import { canClaimThreadTitle } from "../messages/thread-title-line";
@@ -143,14 +148,24 @@ export function createMessages(
   };
   /** `g` tags for the groups the composer chose and checked, signed with
    * `signGroupMentions`; never from the text. Everyone in them counts toward
-   * the 32 people a message may notify, with its `p` recipients. */
-  const groupTags = (pubkeys: readonly string[]) => {
+   * the 32 people a message may notify, with its `p` recipients. `groups`
+   * keeps each chip's id and handle with the message, for the outbox to
+   * check again before every publication. */
+  const groupMentions = (
+    pubkeys: readonly string[],
+  ): { tags: string[][]; groups?: readonly MentionedGroup[] } => {
     const groups = signedGroupMentions();
-    if (!groups.length) return [];
+    if (!groups.length) return { tags: [] };
     if (!mentionableGroups)
       throw new Error("This relay doesn't support group mentions.");
     checkRecipientLimit(pubkeys, groups);
-    return groups.map((group) => ["g", group.id]);
+    return {
+      tags: groups.map((group) => ["g", group.id]),
+      groups: groups.map(({ id, handle }) => {
+        if (!handle) throw new Error("A group mention is missing its handle.");
+        return { id, handle };
+      }),
+    };
   };
   const mentionTags = (channelId: string, pubkeys: readonly string[]) => {
     if (
@@ -527,19 +542,22 @@ export function createMessages(
     if (!channelId) throw new Error("A channel is required");
     const message = attachmentMessage(content, attachments, relayOrigin);
     const people = withDmAgents(channelId, mentions);
+    const recipients = mentionTags(channelId, people);
+    const mentioned = groupMentions(people);
     return {
       kind: 9,
       content: text(message.content),
       tags: [
         ["h", channelId],
-        ...mentionTags(channelId, people),
-        ...groupTags(people),
+        ...recipients,
+        ...mentioned.tags,
         ...referenceTags(references),
         ...pickTags(channelId, mentions, picks),
         ...emojiTags(content),
         ...message.tags,
         ...signedMessageTokenTags(),
       ],
+      ...(mentioned.groups ? { groups: mentioned.groups } : {}),
     };
   };
   const replyTemplate = (
@@ -569,6 +587,7 @@ export function createMessages(
       channelId,
       withDmAgents(channelId, mentions),
     );
+    const mentioned = groupMentions(recipients.map(([, key]) => key as string));
     return {
       kind: 9,
       content: text(message.content),
@@ -578,7 +597,7 @@ export function createMessages(
         ["e", parentId, "", "reply"],
         ...(broadcast ? [["broadcast", "1"]] : []),
         ...recipients,
-        ...groupTags(recipients.map(([, key]) => key as string)),
+        ...mentioned.tags,
         ...invocationTags(channelId, rootId, parentId, recipients),
         ...referenceTags(references),
         ...pickTags(channelId, mentions, picks),
@@ -587,6 +606,7 @@ export function createMessages(
         ...message.tags,
         ...signedMessageTokenTags(),
       ],
+      ...(mentioned.groups ? { groups: mentioned.groups } : {}),
     };
   };
   // Every message row asks which unconfirmed reaction operations name it.
@@ -709,6 +729,7 @@ export function createMessages(
       },
     ) {
       const event = prepareForward(channelId, row, authorName, note);
+      let groups: readonly MentionedGroup[] | undefined;
       if (options) {
         const root = options.rootId;
         const parent = options.parentId ?? root;
@@ -737,6 +758,10 @@ export function createMessages(
           channelId,
           withDmAgents(channelId, options.mentions ?? []),
         );
+        const mentioned = groupMentions(
+          recipients.map(([, key]) => key as string),
+        );
+        groups = mentioned.groups;
         event.tags = [
           ...event.tags.filter(([tag]) => tag !== "p" && tag !== "mention"),
           ...(root && parent
@@ -746,7 +771,7 @@ export function createMessages(
               ]
             : []),
           ...recipients,
-          ...groupTags(recipients.map(([, key]) => key as string)),
+          ...mentioned.tags,
           ...(root && parent
             ? invocationTags(channelId, root, parent, recipients)
             : []),
@@ -761,7 +786,10 @@ export function createMessages(
             "This message is too long to forward. Shorten your note and try again.",
           );
       }
-      return writer(9, channelId).send(event, ...(recovery ? [recovery] : []));
+      return writer(9, channelId).send(
+        groups ? { ...event, groups } : event,
+        ...(recovery ? [recovery] : []),
+      );
     },
     /** Copy an authored reply as a fresh top-level event, preserving its displayed semantics. */
     sendToChannel(row: ChannelMessage, root?: ChannelMessage) {

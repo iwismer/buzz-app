@@ -56,9 +56,10 @@ export function unambiguousGroups(
 }
 
 /** A group a message mentions, as checked against the relay just before
- * send: its id and its current members. */
+ * send: its id, the handle its chip showed, and its current members. */
 export type VerifiedGroupMention = Readonly<{
   id: string;
+  handle?: string;
   members: readonly string[];
 }>;
 
@@ -154,7 +155,11 @@ export function checkGroupMentions(
       throw new GroupMentionError(
         "Couldn't check the groups you mentioned. Your draft is kept; try again.",
       );
-    return Object.freeze({ id, members: rosterKeys(roster) });
+    return Object.freeze({
+      id,
+      ...(handle !== undefined ? { handle } : {}),
+      members: rosterKeys(roster),
+    });
   });
 }
 
