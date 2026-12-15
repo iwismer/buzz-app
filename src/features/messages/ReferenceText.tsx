@@ -154,7 +154,9 @@ export function ProfileMention({
     <Mention
       type={onOpen ? "button" : undefined}
       className={styles.link}
-      data-mention-kind={agent ? "agent" : "person"}
+      data-mention-kind={
+        target.startsWith("buzz:group:") ? "group" : agent ? "agent" : "person"
+      }
       data-mention-self={key && key === viewer ? "" : undefined}
       data-mention-reference={reference ? "" : undefined}
       title={reference ? `${label} wasn't notified` : undefined}

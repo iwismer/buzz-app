@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  groupMentionTarget,
   profileMentionParts,
   renderedProfileMentionParts,
 } from "./profile-mentions";
@@ -491,4 +492,26 @@ it("binds frozen labels by their own names, not a live renamed profile", () => {
   expect(parts("@Kai Rivers", "Kai Rivers")).toEqual([
     { text: "@Kai Rivers", target: profileTarget(mic) },
   ]);
+});
+
+it("binds a mentioned group's handle to the group, and leaves other handles text", () => {
+  const group = "33333333-3333-4333-8333-333333333333";
+  const groupHandles = new Map([[group, "design"]]);
+  const bound = profileMentionParts(
+    {
+      ...row,
+      mentions: [],
+      content: "@design and @designers, cc @ops",
+      groupHandles,
+    },
+    profiles,
+  );
+  expect(bound).toEqual([
+    { text: "@design", target: groupMentionTarget(group) },
+    { text: " and @designers, cc @ops" },
+  ]);
+  // Without the reader knowing the group, its handle stays text.
+  expect(
+    profileMentionParts({ ...row, mentions: [], content: "@design" }, profiles),
+  ).toEqual([{ text: "@design" }]);
 });
