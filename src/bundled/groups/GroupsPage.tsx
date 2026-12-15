@@ -1293,6 +1293,13 @@ function MentionsDialog({
       if (!details.snapshot(id)) {
         const current = await details.load(id).catch(() => undefined);
         if (current) reseed(current);
+        else {
+          // Never leave the let-go values ready to save.
+          setBase(undefined);
+          setLoadError(
+            "The group's settings couldn't load. Close and try again.",
+          );
+        }
       }
       setPending(false);
     }
