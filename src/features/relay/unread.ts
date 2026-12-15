@@ -1010,7 +1010,7 @@ export function createUnread({
   function mentionsViewer(event: RelayEvent): boolean {
     const tagged = (name: string, value: string) =>
       event.tags.some((tag) => tag[0] === name && tag[1] === value);
-    if (!tagged("p", viewer)) return false;
+    if (!tagged("p", viewer)) return inMentionedGroup(event);
     // The relay also p-tags the workflow owner for attribution. Only trusted
     // kind-9 workflow output may disambiguate that tag; ordinary senders cannot
     // use workflow metadata to suppress a mention. Other recipients keep p-tag
@@ -1024,6 +1024,17 @@ export function createUnread({
     )
       return tagged("buzz:workflow-mention", viewer);
     return true;
+  }
+  /** A `g` tag naming a group the viewer is in mentions the viewer, like a
+   * `p` tag does (Mentionable groups). The relay accepts `g` only for
+   * mentionable groups, so the tag itself needs no further gate. */
+  function inMentionedGroup(event: RelayEvent): boolean {
+    if (event.pubkey === viewer) return false;
+    return event.tags.some((tag) => {
+      if (tag.length !== 2 || tag[0] !== "g" || !tag[1]) return false;
+      const group = channels.get?.(tag[1]);
+      return group?.channelType === "group" && !!group.viewerMembership?.joined;
+    });
   }
   function markReferenced(event: RelayEvent) {
     for (const [name, id] of event.tags)

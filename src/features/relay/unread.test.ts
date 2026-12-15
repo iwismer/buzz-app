@@ -1908,6 +1908,23 @@ it("previews a details message by its brief in activity and the Inbox", () => {
   expect(previews.join()).not.toContain("Appendix marker.");
 });
 
+it("counts a g tag naming a group the viewer is in as a mention, and no other group's", async () => {
+  const h = setup();
+  h.grant("room");
+  h.grant("team");
+  h.emit([metadata(h.relay, "team", "Team", 11, [["t", "group"]])]);
+  h.emit([metadata(h.relay, "other", "Other", 11, [["t", "group"]])]);
+  const mine = message(h.alice, "room", "@team look", 20, [["g", "team"]]);
+  const theirs = message(h.alice, "room", "@other look", 21, [["g", "other"]]);
+  const own = message(h.viewer, "room", "@team mine", 22, [["g", "team"]]);
+  h.emit([mine, theirs, own]);
+  expect(
+    h.session.unread
+      .activity("room")
+      .mentions?.map(({ messageId }) => messageId),
+  ).toEqual([mine.id]);
+});
+
 it("lists a top-level mention that cites or quotes a message, and keeps the snapshot through an unrelated publish", () => {
   const h = setup();
   h.grant("room");
