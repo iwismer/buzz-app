@@ -109,7 +109,7 @@ if that desktop app is up and running.
   who's in it, and the group page names whom to ask to join. Groups hold people
   only, not agents, and never appear in the channel list. The relay must
   support them. Where the relay supports mentioning groups, owners and admins
-  can open **Mentions** from the group's ⋯ menu to let anyone mention the
+  can open **Mention settings** from the group's ⋯ menu to let anyone mention the
   group and to set the handle people use, such as `@design-team`.
 - **Canvas**: shared Markdown notes for a channel.
 - **Memory**: an agent's own notes, shown in its **Memory** tab. For an agent
