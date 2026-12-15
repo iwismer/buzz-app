@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import type { ChannelSummary } from "./contracts";
+import type { ChannelSummary, GroupMentionReads } from "./contracts";
+import type { RelayEvent } from "./events";
 import {
   createGroupMentions,
   GROUP_DIRECTORY_FRESH_MS,
@@ -60,50 +61,102 @@ it("is unavailable without the relay's support", async () => {
   expect(mentions.snapshot().groups).toEqual([]);
 });
 
-function checked(
-  listed: readonly ChannelSummary[],
-  fresh: readonly ChannelSummary[] | Error,
-) {
-  const directory = createGroupMentions(async () => listed);
-  const findGroups = vi.fn(async () => {
-    if (fresh instanceof Error) throw fresh;
-    return fresh;
+const relay = "r".repeat(64);
+/** Relay-signed group metadata: mentionable with `handle` unless `off`. */
+const metadata = (
+  id: string,
+  handle: string,
+  { at = 1, eventId = `m-${id}-${handle}`, off = false } = {},
+) =>
+  ({
+    id: eventId,
+    kind: 39000,
+    pubkey: relay,
+    created_at: at,
+    content: "",
+    sig: "",
+    tags: [
+      ["d", id],
+      ["t", "group"],
+      ["handle", handle],
+      ...(off ? [] : [["mentionable"], ["t", "mentionable"]]),
+    ],
+  }) as unknown as RelayEvent;
+const roster = (id: string, members: readonly string[]) =>
+  ({
+    id: `r-${id}`,
+    kind: 39002,
+    pubkey: relay,
+    created_at: 1,
+    content: "",
+    sig: "",
+    tags: [["d", id], ...members.map((key) => ["p", key])],
+  }) as unknown as RelayEvent;
+const member = (n: number) => n.toString(16).padStart(64, "a");
+
+function checked(found: GroupMentionReads | Error) {
+  const read = vi.fn(async () => {
+    if (found instanceof Error) throw found;
+    return found;
   });
   return (chips: readonly { id: string; handle: string }[]) =>
-    verifyGroupMentions(chips, { findGroups, directory });
+    verifyGroupMentions(chips, { read });
 }
 
 it("checks chosen groups with an exact read and returns their current members", async () => {
-  const verify = checked(
-    [group("a", "design")],
-    [group("a", "design", { members: ["x", "y"] })],
-  );
+  const verify = checked({
+    metadata: [metadata("a", "design")],
+    rosters: [roster("a", [member(1), member(2)])],
+  });
   await expect(
     verify([
       { id: "a", handle: "design" },
       { id: "a", handle: "design" },
     ]),
-  ).resolves.toEqual([{ id: "a", members: ["x", "y"] }]);
+  ).resolves.toEqual([{ id: "a", members: [member(1), member(2)] }]);
 });
 
-it("refuses a group whose read fails, that is no longer mentionable, changed handle, or shares its handle", async () => {
+it("refuses a group whose read fails or finds no metadata or roster, that is no longer mentionable, changed handle, or shares its handle", async () => {
   const chip = [{ id: "a", handle: "design" }];
-  await expect(
-    checked([group("a", "design")], new Error("offline"))(chip),
-  ).rejects.toThrow("Couldn't check the groups you mentioned.");
-  await expect(
-    checked(
-      [group("a", "design")],
-      [(({ mentionable: _off, ...rest }) => rest)(group("a", "design"))],
-    )(chip),
-  ).rejects.toThrow("@design is no longer a group you can mention.");
-  await expect(
-    checked([group("a", "design")], [group("a", "crit")])(chip),
-  ).rejects.toThrow("@design is no longer a group you can mention.");
-  await expect(
-    checked(
-      [group("a", "design"), group("b", "design")],
-      [group("a", "design")],
-    )(chip),
-  ).rejects.toThrow("@design no longer names just one group.");
+  const members = [roster("a", [member(1)])];
+  const cases: [GroupMentionReads | Error, string][] = [
+    [new Error("offline"), "Couldn't check the groups you mentioned."],
+    [
+      { metadata: [metadata("a", "design")], rosters: [] },
+      "Couldn't check the groups you mentioned.",
+    ],
+    [
+      { metadata: [], rosters: members },
+      "@design is no longer a group you can mention.",
+    ],
+    [
+      { metadata: [metadata("a", "design", { off: true })], rosters: members },
+      "@design is no longer a group you can mention.",
+    ],
+    [
+      { metadata: [metadata("a", "crit")], rosters: members },
+      "@design is no longer a group you can mention.",
+    ],
+    // Renamed in the same second: the later event by the replaceable tie
+    // break (lower id) is the current one.
+    [
+      {
+        metadata: [
+          metadata("a", "design", { eventId: "b" }),
+          metadata("a", "crit", { eventId: "a" }),
+        ],
+        rosters: members,
+      },
+      "@design is no longer a group you can mention.",
+    ],
+    [
+      {
+        metadata: [metadata("a", "design"), metadata("b", "design")],
+        rosters: members,
+      },
+      "@design no longer names just one group.",
+    ],
+  ];
+  for (const [found, refusal] of cases)
+    await expect(checked(found)(chip)).rejects.toThrow(refusal);
 });

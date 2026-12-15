@@ -160,6 +160,7 @@ import { fullSession, type ComposerSession } from "./composer-session";
 import { useOutsideGroupMembers } from "./useOutsideGroupMembers";
 import {
   signGroupMentions,
+  checkRecipientLimit,
   verifyGroupMentions,
   type VerifiedGroupMention,
 } from "../relay/group-mentions";
@@ -4129,17 +4130,13 @@ function Composer({
         setSending(true);
         setError(undefined);
         groups = await verifyGroupMentions(captured.groups, {
-          findGroups: fullSession(session)?.channels.findGroups,
-          directory: session.groupMentions,
+          read: fullSession(session)?.channels.readGroupMentions,
           signal: attempt.signal,
         });
-        const notified = new Set(capturedRecipients.map((p) => p.pubkey));
-        for (const group of groups)
-          for (const member of group.members) notified.add(member);
-        if (notified.size > 32)
-          throw new Error(
-            "A message can notify at most 32 people, counting everyone in the groups it mentions.",
-          );
+        checkRecipientLimit(
+          capturedRecipients.map((p) => p.pubkey),
+          groups,
+        );
         if (valueRef.current !== captured) return;
       }
       if (submission) {

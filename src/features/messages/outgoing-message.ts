@@ -116,8 +116,7 @@ export async function publishOutgoing(
   });
   const groups = chips.length
     ? await verifyGroupMentions(chips, {
-        findGroups: session.channels.findGroups,
-        directory: session.groupMentions,
+        read: session.channels.readGroupMentions,
       })
     : [];
   const signed = groups.length

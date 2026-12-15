@@ -1,4 +1,13 @@
-import type { ChannelReadOptions, ChannelSummary } from "./contracts";
+import { groupHandle, groupMentionable } from "./channel-details-protocol";
+import { exactLifecycleTag } from "./channel-lifecycle-protocol";
+import type {
+  ChannelQueries,
+  ChannelReadOptions,
+  ChannelSummary,
+  GroupMentionReads,
+} from "./contracts";
+import { rosterKeys } from "./discovery";
+import { newer, type RelayEvent, tag } from "./events";
 
 /** A group anyone may mention, as the picker offers it. */
 export type MentionableGroup = Readonly<{
@@ -57,7 +66,8 @@ let signing: readonly VerifiedGroupMention[] = [];
 /** Host composers only: the first message `send`, `reply`, `forward` or
  * template that `publish` makes synchronously carries a `g` tag for each of
  * these groups. A message made any other way carries none: `g` tags come
- * only from group chips the composer checked. */
+ * only from group chips the composer checked. Throws when `publish` made no
+ * message that took them, so they are never dropped unnoticed. */
 export function signGroupMentions<T>(
   groups: readonly VerifiedGroupMention[],
   publish: () => T,
@@ -65,7 +75,10 @@ export function signGroupMentions<T>(
   const previous = signing;
   signing = groups;
   try {
-    return publish();
+    const result = publish();
+    if (groups.length && signing === groups)
+      throw new Error("The groups you mentioned weren't sent.");
+    return result;
   } finally {
     signing = previous;
   }
@@ -82,71 +95,117 @@ export function signedGroupMentions() {
 export class GroupMentionError extends Error {}
 
 /**
- * Checks the groups a draft's chips name against the relay just before send:
- * an exact read of each group's current metadata and members, and a fresh
- * directory read for handles. Each must still be a mentionable group with the
- * chip's handle, a handle no other mentionable group shares. Throws a
- * `GroupMentionError` when a read fails or a group no longer qualifies.
+ * Checks groups against `found`, the relay's strong exact reads of their
+ * relay-signed metadata and rosters, never what the session holds. Each must
+ * still be an unarchived mentionable group with a roster, and where a chip
+ * names a handle, still carry it, with no other mentionable group the read
+ * found carrying it too. Throws a `GroupMentionError` when one doesn't.
+ *
+ * The relay stores a unique handle when a group turns mentionable, so a shared
+ * handle is a leftover the read can show but not rule out: a group past the
+ * mentionable read's one page is never refused for being missing from it.
  */
-export async function verifyGroupMentions(
-  chips: readonly Readonly<{ id: string; handle: string }>[],
-  {
-    findGroups,
-    directory,
-    signal,
-  }: {
-    findGroups:
-      | ((
-          options?: ChannelReadOptions & { ids?: readonly string[] },
-        ) => Promise<readonly ChannelSummary[]>)
-      | undefined;
-    directory: Pick<GroupMentions, "ensure" | "snapshot"> | undefined;
-    signal?: AbortSignal;
-  },
-): Promise<readonly VerifiedGroupMention[]> {
+export function checkGroupMentions(
+  chips: readonly Readonly<{ id: string; handle?: string }>[],
+  found: GroupMentionReads,
+): readonly VerifiedGroupMention[] {
+  // The latest event per group, ties broken as every replaceable read is.
+  const latest = (events: readonly RelayEvent[], kind: number) => {
+    const byGroup = new Map<string, RelayEvent>();
+    for (const event of events) {
+      const id = tag(event, "d");
+      if (event.kind === kind && id)
+        byGroup.set(id, newer(byGroup.get(id), event));
+    }
+    return byGroup;
+  };
+  const metadata = latest(found.metadata, 39000);
+  const rosters = latest(found.rosters, 39002);
+  const handleOf = (event: RelayEvent) =>
+    tag(event, "t") === "group" &&
+    groupMentionable(event) &&
+    exactLifecycleTag(event, "archived") !== "true"
+      ? groupHandle(event)
+      : undefined;
   const chosen = [...new Map(chips.map((chip) => [chip.id, chip])).values()];
-  if (!chosen.length) return [];
-  if (!findGroups || !directory)
-    throw new GroupMentionError(
-      "Group mentions aren't available here. Remove them to send.",
-    );
-  const unreadable = () =>
-    new GroupMentionError(
-      "Couldn't check the groups you mentioned. Your draft is kept; try again.",
-    );
-  let fresh: readonly ChannelSummary[];
-  try {
-    [fresh] = await Promise.all([
-      findGroups({
-        ids: chosen.map((chip) => chip.id),
-        ...(signal ? { signal } : {}),
-      }),
-      directory.ensure(true),
-    ]);
-  } catch {
-    signal?.throwIfAborted();
-    throw unreadable();
-  }
-  signal?.throwIfAborted();
-  const listed = directory.snapshot();
-  if (listed.status !== "ready") throw unreadable();
-  return chosen.map((chip) => {
-    const group = fresh.find((item) => item.id === chip.id);
-    if (!group?.mentionable || group.handle !== chip.handle)
+  return chosen.map(({ id, handle }) => {
+    const named = handle ? `@${handle}` : "A group you mentioned";
+    const current = metadata.get(id);
+    const now = current && handleOf(current);
+    if (!now || (handle !== undefined && now !== handle))
       throw new GroupMentionError(
-        `@${chip.handle} is no longer a group you can mention. Remove it to send.`,
+        `${named} is no longer a group you can mention. Remove it to send.`,
       );
     if (
-      !listed.groups.some(
-        (item) => item.id === chip.id && item.handle === chip.handle,
+      handle !== undefined &&
+      [...metadata].some(
+        ([other, event]) =>
+          other !== id && handleOf(event)?.toLowerCase() === handle,
       )
     )
       throw new GroupMentionError(
-        `@${chip.handle} no longer names just one group. Remove it to send.`,
+        `${named} no longer names just one group. Remove it to send.`,
       );
-    if (!group.members) throw unreadable();
-    return Object.freeze({ id: group.id, members: group.members });
+    const roster = rosters.get(id);
+    if (!roster)
+      throw new GroupMentionError(
+        "Couldn't check the groups you mentioned. Your draft is kept; try again.",
+      );
+    return Object.freeze({ id, members: rosterKeys(roster) });
   });
+}
+
+/** Reads the groups a draft's chips name from the relay just before send
+ * and checks them (`checkGroupMentions`). Throws a `GroupMentionError` when
+ * the read fails or a group no longer qualifies. */
+export async function verifyGroupMentions(
+  chips: readonly Readonly<{ id: string; handle: string }>[],
+  {
+    read,
+    signal,
+  }: {
+    read: ChannelQueries["readGroupMentions"];
+    signal?: AbortSignal;
+  },
+): Promise<readonly VerifiedGroupMention[]> {
+  if (!chips.length) return [];
+  if (!read)
+    throw new GroupMentionError(
+      "Group mentions aren't available here. Remove them to send.",
+    );
+  let found: GroupMentionReads;
+  try {
+    found = await read(
+      [...new Set(chips.map((chip) => chip.id))],
+      signal ? { signal } : undefined,
+    );
+  } catch {
+    signal?.throwIfAborted();
+    throw new GroupMentionError(
+      "Couldn't check the groups you mentioned. Your draft is kept; try again.",
+    );
+  }
+  signal?.throwIfAborted();
+  return checkGroupMentions(chips, found);
+}
+
+/** The most people a message may notify: its `p` tags and the current
+ * members of every group it mentions, each counted once. */
+export const MESSAGE_RECIPIENT_LIMIT = 32;
+
+/** Throws when `recipients` and the groups' members together pass
+ * `MESSAGE_RECIPIENT_LIMIT`. */
+export function checkRecipientLimit(
+  recipients: readonly string[],
+  groups: readonly VerifiedGroupMention[],
+) {
+  const notified = new Set(recipients);
+  for (const group of groups)
+    for (const member of group.members) notified.add(member);
+  if (notified.size > MESSAGE_RECIPIENT_LIMIT)
+    throw new GroupMentionError(
+      "A message can notify at most 32 people, counting everyone in the groups it mentions.",
+    );
 }
 
 /** How long a directory read stays fresh enough that opening a composer

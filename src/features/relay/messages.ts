@@ -26,7 +26,7 @@ import { safeMessageUrl } from "./message-content";
 import type { EventData } from "./events";
 import type { Outbox, OutboxRecovery, OutgoingEvent } from "./outbox";
 import { signedMessageTokenTags } from "../messages/message-tokens";
-import { signedGroupMentions } from "./group-mentions";
+import { checkRecipientLimit, signedGroupMentions } from "./group-mentions";
 import { canClaimThreadTitle } from "../messages/thread-title-line";
 import type { AgentInvocationIntent } from "../agents/session-admission";
 import { PIN_KIND, UNPIN_KIND } from "./pins";
@@ -149,13 +149,7 @@ export function createMessages(
     if (!groups.length) return [];
     if (!mentionableGroups)
       throw new Error("This relay doesn't support group mentions.");
-    const recipients = new Set(pubkeys);
-    for (const group of groups)
-      for (const member of group.members) recipients.add(member);
-    if (recipients.size > 32)
-      throw new Error(
-        "A message can notify at most 32 people, counting everyone in the groups it mentions.",
-      );
+    checkRecipientLimit(pubkeys, groups);
     return groups.map((group) => ["g", group.id]);
   };
   const mentionTags = (channelId: string, pubkeys: readonly string[]) => {

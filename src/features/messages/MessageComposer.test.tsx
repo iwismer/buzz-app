@@ -125,6 +125,7 @@ import type { RelayEvent } from "../relay/events";
 import type {
   ChannelMessage,
   ChannelSummary,
+  GroupMentionReads,
   Profile,
 } from "../relay/contracts";
 import {
@@ -19055,7 +19056,38 @@ function groupChips(fresh: () => Promise<readonly ChannelSummary[]>) {
   const empty: [] = [];
   const none = { snapshot: () => empty, subscribe: () => () => {} };
   const h = mount();
-  const findGroups = vi.fn(fresh);
+  // The relay's signed metadata and roster for each group `fresh` finds.
+  const findGroups = vi.fn(
+    async (_ids: readonly string[]): Promise<GroupMentionReads> => {
+      const found = await fresh();
+      const signed = (kind: number, group: ChannelSummary, tags: string[][]) =>
+        ({
+          id: `${kind}-${group.id}`,
+          kind,
+          pubkey: "r".repeat(64),
+          created_at: 1,
+          content: "",
+          sig: "",
+          tags: [["d", group.id], ...tags],
+        }) as unknown as RelayEvent;
+      return {
+        metadata: found.map((group) =>
+          signed(39000, group, [
+            ["t", "group"],
+            ...(group.handle ? [["handle", group.handle]] : []),
+            ...(group.mentionable ? [["mentionable"]] : []),
+          ]),
+        ),
+        rosters: found.map((group) =>
+          signed(
+            39002,
+            group,
+            (group.members ?? []).map((key) => ["p", key]),
+          ),
+        ),
+      };
+    },
+  );
   h.retarget({
     extensions: {
       tools: none,
@@ -19071,7 +19103,10 @@ function groupChips(fresh: () => Promise<readonly ChannelSummary[]>) {
         subscribe: () => () => {},
         ensure: async () => {},
       },
-      channels: { ...h.session.channels, findGroups },
+      channels: {
+        ...h.session.channels,
+        readGroupMentions: findGroups,
+      },
     } as unknown as RelaySession,
   });
   let signed: readonly VerifiedGroupMention[] = [];
@@ -19122,9 +19157,7 @@ it("sends a picked group as one chip whose group is checked and signed, without 
   ).toHaveTextContent(/^@design$/);
   g.h.submit();
   await waitFor(() => expect(g.h.messages.send).toHaveBeenCalledTimes(1));
-  expect(g.findGroups).toHaveBeenCalledWith(
-    expect.objectContaining({ ids: [g.id] }),
-  );
+  expect(g.findGroups).toHaveBeenCalledWith([g.id], expect.anything());
   expect(g.h.messages.send.mock.calls[0]?.slice(1, 3)).toEqual([
     "Look @design ",
     [],
