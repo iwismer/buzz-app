@@ -76,8 +76,11 @@ export function signGroupMentions<T>(
   signing = groups;
   try {
     const result = publish();
+    // A send path that built its message without taking the groups is a
+    // bug. The message is already out, so say so instead of throwing: a
+    // throw here would make the caller send it again.
     if (groups.length && signing === groups)
-      throw new Error("The groups you mentioned weren't sent.");
+      console.error("Group mentions were not added to the sent message.");
     return result;
   } finally {
     signing = previous;
