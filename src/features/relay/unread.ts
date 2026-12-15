@@ -1032,7 +1032,14 @@ export function createUnread({
       tagged("buzz:workflow", "true") &&
       tagged("buzz:workflow-owner", viewer)
     )
-      return tagged("buzz:workflow-mention", viewer) ? "direct" : undefined;
+      // The owner tag is attribution: without a workflow mention, the
+      // message reaches the owner as it reaches any other member, so a group
+      // it names still mentions them.
+      return tagged("buzz:workflow-mention", viewer)
+        ? "direct"
+        : inMentionedGroup(event)
+          ? "group"
+          : undefined;
     return "direct";
   }
   /** A `g` tag naming a group the viewer is in mentions the viewer, like a

@@ -1955,6 +1955,46 @@ it("counts a g tag naming a group the viewer is in as a mention, and no other gr
   );
 });
 
+it("counts a workflow message naming the viewer only as its owner as a mention of a group it names", () => {
+  const h = setup({}, true, undefined, false, {
+    groups: true,
+    mentionableGroups: true,
+  });
+  h.grant("room");
+  h.grant("team");
+  h.emit([
+    metadata(h.relay, "team", "Team", 11, [
+      ["t", "group"],
+      ["handle", "team"],
+      ["mentionable"],
+    ]),
+  ]);
+  const workflow = (at: number, extra: string[][]) =>
+    signed(h.relay, {
+      kind: 9,
+      created_at: at,
+      content: "Workflow output",
+      tags: [
+        ["h", "room"],
+        ["p", h.viewer.pubkey],
+        ["buzz:workflow", "true"],
+        ["buzz:workflow-owner", h.viewer.pubkey],
+        ...extra,
+      ],
+    });
+  // The owner tag is attribution: the group still reaches the owner.
+  const grouped = workflow(20, [["g", "team"]]);
+  const plain = workflow(21, []);
+  h.emit([grouped, plain]);
+  expect(h.session.unread.attention("room", grouped.id)).toMatchObject({
+    mentioned: true,
+    viaGroup: true,
+  });
+  expect(h.session.unread.attention("room", plain.id).mentioned).toBe(
+    undefined,
+  );
+});
+
 it("counts a g mention indexed before the viewer's group roster once it arrives", () => {
   const h = setup({}, true, undefined, false, {
     groups: true,
