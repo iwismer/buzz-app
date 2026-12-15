@@ -25,6 +25,18 @@ import {
   type ScheduledSendLimits,
 } from "./scheduled-sends-protocol";
 
+/** A stored message keeps its `g` tags through an edit, reschedule or
+ * restore, as it keeps its `p` tags. It doesn't keep the chips, so each
+ * group is checked again by id: still mentionable, with its current
+ * members. */
+export function keptGroups(message: Pick<RelayEvent, "tags">): KeptGroup[] {
+  return [
+    ...new Set(
+      message.tags.flatMap(([name, id]) => (name === "g" && id ? [id] : [])),
+    ),
+  ].map((id) => ({ id }));
+}
+
 export {
   SCHEDULE_ALT,
   SCHEDULE_KIND,
@@ -1136,15 +1148,7 @@ export function createScheduledSends(options: {
     if (descriptorLost || !currentLimits.accepting)
       throw new Error(REFUSALS.disabled);
   };
-  /** A stored message keeps its `g` tags through an edit or reschedule, as
-   * it keeps its `p` tags. It doesn't keep the chips, so each group is
-   * checked again by id: still mentionable, with its current members. */
-  const keptGroups = (message: Pick<RelayEvent, "tags">): KeptGroup[] =>
-    [
-      ...new Set(
-        message.tags.flatMap(([name, id]) => (name === "g" && id ? [id] : [])),
-      ),
-    ].map((id) => ({ id }));
+
   const resign = (
     current: ScheduledSend,
     at: number,

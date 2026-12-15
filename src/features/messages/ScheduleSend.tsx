@@ -11,6 +11,7 @@ import type {
   ScheduledSendReason,
   ScheduledSends,
 } from "../relay/scheduled-sends";
+import { keptGroups } from "../relay/scheduled-sends";
 import { writeClipboardText } from "../../shared/clipboard";
 import { formatTime } from "../../shared/datetime";
 import {
@@ -844,6 +845,11 @@ function ScheduledRow({
                   kind: 9,
                   content: message.content,
                   tags: message.tags.map((tag) => [...tag]),
+                  // It keeps its groups, checked again by id, as an edit
+                  // keeps them.
+                  ...(keptGroups(message).length
+                    ? { groups: keptGroups(message) }
+                    : {}),
                 },
                 Math.max(sendAt, nowSeconds() + 60),
               )
