@@ -102,6 +102,11 @@ export function createMessages(
   ) => Promise<
     { row: ChannelMessage; events: readonly EventData[] } | undefined
   >,
+  /** The mentionable groups a message's text names by `@handle`
+   * (Mentionable groups). Absent where the relay doesn't support them. */
+  groupMentions?: (
+    content: string,
+  ) => readonly { id: string; members: readonly string[] }[],
 ) {
   const writer = (
     kind: number,
@@ -136,6 +141,20 @@ export function createMessages(
     const value = content.trim();
     if (!value) throw new Error("Message is empty");
     return value;
+  };
+  /** `g` tags for the groups `content` mentions. Everyone in them counts
+   * toward the 32 people a message may notify, with its `p` recipients. */
+  const groupTags = (content: string, pubkeys: readonly string[]) => {
+    const groups = groupMentions?.(content) ?? [];
+    if (!groups.length) return [];
+    const recipients = new Set(pubkeys);
+    for (const group of groups)
+      for (const member of group.members) recipients.add(member);
+    if (recipients.size > 32)
+      throw new Error(
+        "A message can notify at most 32 people, counting everyone in the groups it mentions.",
+      );
+    return groups.map((group) => ["g", group.id]);
   };
   const mentionTags = (channelId: string, pubkeys: readonly string[]) => {
     if (
@@ -511,12 +530,14 @@ export function createMessages(
   ) => {
     if (!channelId) throw new Error("A channel is required");
     const message = attachmentMessage(content, attachments, relayOrigin);
+    const people = withDmAgents(channelId, mentions);
     return {
       kind: 9,
       content: text(message.content),
       tags: [
         ["h", channelId],
-        ...mentionTags(channelId, withDmAgents(channelId, mentions)),
+        ...mentionTags(channelId, people),
+        ...groupTags(content, people),
         ...referenceTags(references),
         ...pickTags(channelId, mentions, picks),
         ...emojiTags(content),
@@ -561,6 +582,10 @@ export function createMessages(
         ["e", parentId, "", "reply"],
         ...(broadcast ? [["broadcast", "1"]] : []),
         ...recipients,
+        ...groupTags(
+          content,
+          recipients.map(([, key]) => key as string),
+        ),
         ...invocationTags(channelId, rootId, parentId, recipients),
         ...referenceTags(references),
         ...pickTags(channelId, mentions, picks),

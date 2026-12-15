@@ -47,6 +47,11 @@ export type ComposerSession = Pick<
   > &
     Partial<Pick<RelaySession["channels"], "subscribeWindow" | "window">>;
   profiles: RelaySession["profiles"];
+  /** Mentionable groups the composer reads so send can resolve `@handle`. */
+  groupMentions?: Pick<
+    RelaySession["groupMentions"],
+    "available" | "snapshot" | "subscribe" | "ensure"
+  >;
   /** GIF search in this session's community; absent where the host has none. */
   gifs?: import("../relay/gifs").CommunityGifs | undefined;
   emoji: Pick<

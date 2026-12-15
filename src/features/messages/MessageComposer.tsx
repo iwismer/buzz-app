@@ -821,6 +821,12 @@ function Composer({
       live.current = false;
     };
   }, []);
+  // A mentionable group's `@handle` becomes a `g` tag at send, from the
+  // groups read so far: read them once while a composer is open.
+  const groupMentions = session?.groupMentions;
+  useEffect(() => {
+    if (!disabled) void groupMentions?.ensure();
+  }, [groupMentions, disabled]);
   const mentionRoster = useContext(DraftMentionRoster)?.recipients;
   const fixedDm = useContext(FixedDirectMessage);
   // A pending mention settles after later renders; admit it against the roster then.
