@@ -4257,6 +4257,31 @@ function Composer({
         tuned = Object.keys(sentPicks).length > 0;
         next = nextDraft();
       };
+      // The toolbar keeps whoever heard this message for the follow-up; a
+      // reference named only this message.
+      const heard = () =>
+        capturedRecipients.filter((person) =>
+          recipients.includes(person.pubkey),
+        );
+      // Swaps a follow-up set before a late rewrite for the rewritten one,
+      // unless the viewer has changed it since.
+      const refollow = (
+        shown: MentionDraft,
+        toolbar: readonly MentionRecipient[],
+      ) => {
+        if (!live.current) return;
+        if (JSON.stringify(valueRef.current) === JSON.stringify(shown)) {
+          valueRef.current = next;
+          updateDraft(next);
+          input.current?.reset(next);
+        }
+        if (routing)
+          setRouted((current) =>
+            JSON.stringify(current) === JSON.stringify(toolbar)
+              ? heard()
+              : current,
+          );
+      };
       const linkedChats = chatLinkIds(
         content,
         channels(),
@@ -4634,8 +4659,14 @@ function Composer({
           },
           capturedAttachments,
           async (uploaded) => {
+            const shown = next;
+            const toolbar = heard();
             // Report a synchronous publication before the new row can render.
             const result = publish(uploaded);
+            // The gates answer only now, after the hand-off set the follow-up.
+            // One that quieted someone leaves them in it; replace it while
+            // the composer still shows it untouched.
+            if (next !== shown) refollow(shown, toolbar);
             const sent = typeof result === "string" ? result : await result;
             if (sent) {
               pending.sent = sent;
@@ -4767,14 +4798,8 @@ function Composer({
         JSON.stringify(followUp) !== JSON.stringify(valueRef.current);
       valueRef.current = followUp;
       updateDraft(followUp);
-      // The toolbar keeps whoever heard this message for the follow-up; a
-      // reference named only this message.
       if (routing) {
-        setRouted(
-          capturedRecipients.filter((person) =>
-            recipients.includes(person.pubkey),
-          ),
-        );
+        setRouted(heard());
         setReplacedKey(undefined);
         keepPick(null);
       }

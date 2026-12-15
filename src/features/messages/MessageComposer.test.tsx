@@ -22651,6 +22651,69 @@ it("sends a send gate's rewrite down the composer's own path, notifying only who
   expect(h.messages.send).toHaveBeenCalledOnce();
 });
 
+it("drops an agent a send gate quieted from the follow-up of a send with a file", async () => {
+  const [ada, bea] = [keypair(), keypair()];
+  const agent = (key: ReturnType<typeof keypair>, name: string) =>
+    signed(key, {
+      kind: 0,
+      content: JSON.stringify({ name, is_agent: true }),
+      tags: [],
+    });
+  const none = { snapshot: () => [], subscribe: () => () => {} };
+  const tools: readonly Contribution<ComposerTool>[] = [
+    {
+      id: "fixture",
+      key: "test/fixture",
+      pluginId: "test",
+      revision: "1",
+      title: "Fixture tools",
+      component: (props: ComposerToolProps) => (
+        <button
+          type="button"
+          onClick={() => {
+            props.insertMention({ pubkey: ada.pubkey, name: "Ada" });
+            props.insertMention({ pubkey: bea.pubkey, name: "Bea" });
+          }}
+        >
+          Ada and Bea
+        </button>
+      ),
+    },
+  ];
+  const gate = {
+    id: "gate",
+    key: "test/gate",
+    pluginId: "test",
+    revision: "1",
+    hold: (message: OutgoingMessage) => ({
+      rewrite: { text: message.text, references: [ada.pubkey] },
+    }),
+  };
+  const h = await mountUploadComposer({
+    members: [ada.pubkey, bea.pubkey],
+    profiles: [agent(ada, "Ada"), agent(bea, "Bea")],
+    extensions: {
+      tools: { snapshot: () => tools, subscribe: () => () => {} },
+      inline: none,
+      sendGates: { ...none, snapshot: () => [gate] },
+    },
+  });
+  await act(() => h.owner.session.profiles.ensure([ada.pubkey, bea.pubkey]));
+  attachByPaste(h.input(), attachmentFile());
+  await userEvent.click(screen.getByRole("button", { name: "Ada and Bea" }));
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+  // The gate answers once the file is up, after the follow-up was set.
+  await act(async () => {
+    h.uploadCalls[0]?.result.resolve(uploadDescriptor());
+  });
+  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+  expect(
+    h.publish.mock.calls[0]?.[0].tags.filter(([name]) => name === "p"),
+  ).toEqual([["p", bea.pubkey]]);
+  await waitFor(() => expect(h.input()).toHaveValue("@Bea "));
+});
+
 it("chains send gates' rewrites, so a later gate rewrites the earlier result and never re-notifies anyone", async () => {
   const quiet = "c".repeat(64);
   const offered: OutgoingMessage[] = [];
