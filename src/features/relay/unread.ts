@@ -129,6 +129,9 @@ export type MessageAttention = Readonly<{
   category?: "mention" | "direct" | "thread";
   /** The event mentions the viewer, excluding trusted workflow-owner attribution. */
   mentioned?: boolean;
+  /** With `mentioned`: only a group the viewer is in is mentioned; no `p` tag
+   * names the viewer. */
+  viaGroup?: true;
   rootId?: string;
   /** The event is a thread reply, even while its root is unknown. */
   reply?: true;
@@ -167,6 +170,8 @@ export type MentionActivityItem = Readonly<{
   workflowOwnerId?: string | undefined;
   createdAt: number;
   preview: string;
+  /** It mentions only a group the viewer is in, not the viewer. */
+  viaGroup?: true;
 }>;
 export type ThreadActivitySnapshot = Readonly<{
   channelId: string;
@@ -777,6 +782,8 @@ export function createUnread({
     /** The reply's canonical marked root, which explicit follows key on. */
     threadRootId: string | undefined;
     mentioned: boolean;
+    /** `mentioned` only through a group the viewer is in. */
+    viaGroup: boolean;
     broadcast: boolean;
     /** Signed `audience=agents`: coordination between agents, which people
      * see quietly. It never counts or earns attention. */
@@ -852,7 +859,7 @@ export function createUnread({
     const entry = byId.get(event.id);
     return entry
       ? !agentMention(entry)
-      : !(mentionsViewer(event) && relayedAuthor(event));
+      : !(viewerMention(event) && relayedAuthor(event));
   }
   /** For a message its signer, the viewer or a teammate, relayed for their
    * verified agent in a quiet-agent conversation, the agent. Elsewhere a
@@ -1007,10 +1014,13 @@ export function createUnread({
   let failures = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const membershipListeners = new Set<() => void>();
-  function mentionsViewer(event: RelayEvent): boolean {
+  /** How the event mentions the viewer: directly by a `p` tag, or only
+   * through a group they're in. */
+  function viewerMention(event: RelayEvent): "direct" | "group" | undefined {
     const tagged = (name: string, value: string) =>
       event.tags.some((tag) => tag[0] === name && tag[1] === value);
-    if (!tagged("p", viewer)) return inMentionedGroup(event);
+    if (!tagged("p", viewer))
+      return inMentionedGroup(event) ? "group" : undefined;
     // The relay also p-tags the workflow owner for attribution. Only trusted
     // kind-9 workflow output may disambiguate that tag; ordinary senders cannot
     // use workflow metadata to suppress a mention. Other recipients keep p-tag
@@ -1022,8 +1032,8 @@ export function createUnread({
       tagged("buzz:workflow", "true") &&
       tagged("buzz:workflow-owner", viewer)
     )
-      return tagged("buzz:workflow-mention", viewer);
-    return true;
+      return tagged("buzz:workflow-mention", viewer) ? "direct" : undefined;
+    return "direct";
   }
   /** A `g` tag naming a group the viewer is in mentions the viewer, like a
    * `p` tag does (Mentionable groups). The relay accepts `g` only for
@@ -1060,13 +1070,15 @@ export function createUnread({
       }
     }
     const rows = byChannel.get(channel) ?? [];
+    const mention = viewerMention(event);
     const entry: Evidence = {
       event,
       channelId: channel,
       rootId: parentId ? rootId : undefined,
       parentId,
       threadRootId: reference?.rootId,
-      mentioned: mentionsViewer(event),
+      mentioned: !!mention,
+      viaGroup: mention === "group",
       broadcast: event.tags.some(
         ([name, value]) => name === "broadcast" && value === "1",
       ),
@@ -1605,7 +1617,7 @@ export function createUnread({
       ...(kind ? { category: kind } : {}),
       ...(pending ? { pending: true } : {}),
       ...(entry.mentioned && (!entry.agentQuiet || kind)
-        ? { mentioned: true }
+        ? { mentioned: true, ...(entry.viaGroup ? { viaGroup: true } : {}) }
         : {}),
       ...(entry.rootId ? { rootId: entry.rootId } : {}),
       ...(entry.parentId ? { reply: true as const } : {}),
@@ -1797,6 +1809,7 @@ export function createUnread({
               workflowOwnerId: workflowOwner(event, workflowAuthority),
               createdAt: event.created_at,
               preview: previewOf(event),
+              ...(evidence.viaGroup ? { viaGroup: true as const } : {}),
             }),
           );
         continue;
@@ -1825,6 +1838,7 @@ export function createUnread({
               workflowOwnerId: workflowOwner(event, workflowAuthority),
               createdAt: event.created_at,
               preview,
+              ...(evidence.viaGroup ? { viaGroup: true as const } : {}),
             })
           : current?.mention;
       const marks = {

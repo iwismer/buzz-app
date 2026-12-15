@@ -1928,16 +1928,31 @@ it("counts a g tag naming a group the viewer is in as a mention, and no other gr
   const mine = message(h.alice, "room", "@team look", 20, [["g", "team"]]);
   const theirs = message(h.alice, "room", "@other look", 21, [["g", "other"]]);
   const own = message(h.viewer, "room", "@team mine", 22, [["g", "team"]]);
+  // Naming the viewer too makes it a direct mention.
+  const both = message(h.alice, "room", "@team @viewer", 23, [
+    ["g", "team"],
+    ["p", h.viewer.pubkey],
+  ]);
   expect(h.session.channels.get?.("team")).toMatchObject({
     handle: "team",
     mentionable: true,
   });
-  h.emit([mine, theirs, own]);
+  h.emit([mine, theirs, own, both]);
   expect(
     h.session.unread
       .activity("room")
-      .mentions?.map(({ messageId }) => messageId),
-  ).toEqual([mine.id]);
+      .mentions?.map(({ messageId, viaGroup }) => [messageId, viaGroup]),
+  ).toEqual([
+    [both.id, undefined],
+    [mine.id, true],
+  ]);
+  expect(h.session.unread.attention("room", mine.id)).toMatchObject({
+    mentioned: true,
+    viaGroup: true,
+  });
+  expect(h.session.unread.attention("room", both.id)).not.toHaveProperty(
+    "viaGroup",
+  );
 });
 
 it("counts a g mention indexed before the viewer's group roster once it arrives", () => {

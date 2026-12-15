@@ -2347,7 +2347,9 @@ export function SearchResults({
         detailIconLabel: "Mention",
         detail: mention.preview.trim()
           ? `${authorName(mention, channel)}: ${mention.preview}`
-          : `${authorName(mention, channel)} mentioned you`,
+          : mention.viaGroup
+            ? `${authorName(mention, channel)} mentioned a group you're in`
+            : `${authorName(mention, channel)} mentioned you`,
       }),
       ...(tag && { trailing: <Badge size="xs">{tag}</Badge> }),
     };

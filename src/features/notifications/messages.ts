@@ -344,6 +344,7 @@ export function bindMessageNotifications(
                   .channels.find((item) => item.id === message.channelId)
                   ?.members ?? [],
               ),
+              attention.viaGroup,
             ),
         );
       }
