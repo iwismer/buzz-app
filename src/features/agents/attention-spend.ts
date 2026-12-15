@@ -195,11 +195,15 @@ export function attentionWakes(
 ) {
   const prefix = wakePrefix(agent);
   const lifecycle = `${prefix}activity:`;
+  const wakeDay = (key: string) => {
+    if (!key.startsWith(prefix)) return undefined;
+    const day = key.slice(prefix.length);
+    return /^\d{1,9}$/.test(day) ? Number(day) : undefined;
+  };
   const days = () =>
     storage.keys().flatMap((key) => {
-      if (!key.startsWith(prefix)) return [];
-      const day = key.slice(prefix.length);
-      return /^\d{1,9}$/.test(day) ? [{ key, day: Number(day) }] : [];
+      const day = wakeDay(key);
+      return day === undefined ? [] : [{ key, day }];
     });
   const began = () => {
     const at = Number(storage.get(beganKey(agent)));
@@ -275,8 +279,8 @@ export function attentionWakes(
       }
       const handedOff = new Set(
         Object.entries(saved).flatMap(([key, value]) => {
-          const day = key.slice(prefix.length);
-          return /^\d{1,9}$/.test(day) && Number(day) >= firstDay
+          const day = wakeDay(key);
+          return day !== undefined && day >= firstDay
             ? read(value).flatMap(([, , wake]) => (wake ? [wake] : []))
             : [];
         }),

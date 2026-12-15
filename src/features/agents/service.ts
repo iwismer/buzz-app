@@ -6636,15 +6636,17 @@ export class AgentsService extends Service implements Agents {
           signal,
         );
         await this.leaveAttention(binding, pubkey, signal);
-        if (!deleting && member.key === pubkey)
-          await removeAttentionWakes(this.storage, member.key);
-        if (deleting && member.key === pubkey) {
-          // Home can reconnect while another community's departure awaits,
-          // before its new coordinator is up.
-          const config = this.communityConfigs.get(binding.origin);
-          if (config) await config.remove(pubkey, signal);
-          else if (Object.keys(this.configBinding(member)).length)
-            throw new Error("Its home's config coordinator isn't up");
+        if (member.key === pubkey) {
+          if (deleting) {
+            // Home can reconnect while another community's departure awaits,
+            // before its new coordinator is up.
+            const config = this.communityConfigs.get(binding.origin);
+            if (config) await config.remove(pubkey, signal);
+            else if (Object.keys(this.configBinding(member)).length)
+              throw new Error("Its home's config coordinator isn't up");
+          } else {
+            await removeAttentionWakes(this.storage, member.key);
+          }
         }
       } catch (error) {
         console.warn(
