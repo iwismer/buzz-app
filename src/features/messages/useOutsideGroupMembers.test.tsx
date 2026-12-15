@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import type { ComposerSession } from "./composer-session";
 import { useOutsideGroupMembers } from "./useOutsideGroupMembers";
 
 afterEach(cleanup);
 
 const key = (n: number) => n.toString(16).padStart(64, "0");
+const viewer = key(1);
 const directory = {
   status: "ready",
   groups: [
@@ -25,35 +28,95 @@ const directory = {
     },
   ],
 };
-const list = {
-  status: "ready",
-  channels: [{ id: "room", name: "Room", members: [key(1)] }],
-};
-const session = {
-  groupMentions: {
-    available: true,
-    snapshot: () => directory,
-    subscribe: () => () => {},
-    ensure: async () => {},
-  },
-  channels: {
-    list: () => list,
-    subscribeList: () => () => {},
-    get: () => undefined,
-  },
-} as unknown as ComposerSession;
 
-function Strip({ text }: { text: string }) {
-  return useOutsideGroupMembers({ session, channelId: "room", text });
+function setup(canAdd = true) {
+  const list = {
+    status: "ready",
+    channels: [
+      {
+        id: "room",
+        name: "room",
+        channelType: "stream",
+        members: [viewer],
+        viewerMembership: { pubkey: viewer, joined: true },
+      },
+    ],
+  };
+  const add = vi.fn(async () => {});
+  const session = {
+    viewer,
+    outbox: { supports: () => canAdd },
+    memberAdditions: { add },
+    groupMentions: {
+      available: true,
+      snapshot: () => directory,
+      subscribe: () => () => {},
+      ensure: async () => {},
+    },
+    channels: {
+      list: () => list,
+      subscribeList: () => () => {},
+      get: () => undefined,
+    },
+  } as unknown as ComposerSession;
+  let api!: ReturnType<typeof useOutsideGroupMembers>;
+  function Strip({ text }: { text: string }) {
+    api = useOutsideGroupMembers({
+      session,
+      channelId: "room",
+      channelName: "room",
+      text,
+      sending: false,
+      focusComposer() {},
+    });
+    return api.strip;
+  }
+  const view = render(
+    <ToastProvider>
+      <Strip text="@design and @ops, look" />
+    </ToastProvider>,
+  );
+  return { add, view, api: () => api, Strip };
 }
 
-it("names each mentioned group with people outside the channel, and how many", () => {
-  const { rerender } = render(<Strip text="@design and @ops, look" />);
+it("names a mentioned group's people outside the channel, and adds them before send only when switched on", async () => {
+  const user = userEvent.setup();
+  const h = setup();
   expect(screen.getByRole("group")).toHaveTextContent(
     "2 people in @design aren't in this channel and won't be notified.",
   );
   // Everyone in @ops is here, so it gets no row.
   expect(screen.getAllByText(/won't be notified/)).toHaveLength(1);
-  rerender(<Strip text="no groups here" />);
-  expect(screen.queryByRole("group")).toBeNull();
+  // Off by default: send adds nobody.
+  await act(() => h.api().prepare(new AbortController().signal, () => true));
+  expect(h.add).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByRole("switch", {
+      name: "Add the people in @design when I send",
+    }),
+  );
+  expect(screen.getByRole("group")).toHaveTextContent(
+    "2 people in @design will be added to this channel when you send.",
+  );
+  await act(() => h.api().prepare(new AbortController().signal, () => true));
+  expect(h.add.mock.calls).toEqual([
+    ["room", key(2)],
+    ["room", key(3)],
+  ]);
+});
+
+it("keeps the draft when an addition fails, and offers no switch to someone who can't add members", async () => {
+  const user = userEvent.setup();
+  const h = setup();
+  h.add.mockRejectedValueOnce(new Error("Not allowed."));
+  await user.click(screen.getByRole("switch"));
+  await expect(
+    h.api().prepare(new AbortController().signal, () => true),
+  ).rejects.toThrow("Couldn't add 1 person: Not allowed. Your draft is kept.");
+  cleanup();
+  setup(false);
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.getByRole("group")).toHaveTextContent(
+    "You can't add members here.",
+  );
 });

@@ -112,8 +112,8 @@ if that desktop app is up and running.
   can open **Mention settings** from the group's ⋯ menu to let anyone mention the
   group and to set the handle people use, such as `@design-team`. Anyone can
   then type `@design-team` in a message, or pick it from the @ suggestions, to
-  notify everyone in the group who can read the channel; the composer says how
-  many of its people aren't in the channel.
+  notify everyone in the group. People in the group who aren't in the channel
+  aren't notified unless you turn on **Add when I send** above the composer.
 - **Canvas**: shared Markdown notes for a channel.
 - **Memory**: an agent's own notes, shown in its **Memory** tab. For an agent
   that runs on this device, you can edit, add or delete entries there

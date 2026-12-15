@@ -1576,7 +1576,12 @@ function Composer({
   const outsideGroups = useOutsideGroupMembers({
     session,
     channelId,
+    channelName,
     text: value.text,
+    sending: sending || admitting,
+    focusComposer: () => {
+      if (permitted.current) input.current?.focus();
+    },
   });
   const oldAgents = useOldAgentMentions(agents, () => {
     if (permitted.current) input.current?.focus();
@@ -2334,6 +2339,7 @@ function Composer({
     setAlsoSendToChannel(false);
     // A replaced draft keeps none of the outside-mention switches.
     outside.reset();
+    outsideGroups.reset();
     completion.invalidate();
     setLinkEdit(null);
     restoreSelection.current = undefined;
@@ -4199,6 +4205,13 @@ function Composer({
             announceAdded = decision.announce;
             releaseAdded = decision.release;
           }
+          // Mentioned groups' missing people switched on join before send,
+          // as switched-on people do.
+          if (outsideGroups.adding) {
+            setSending(true);
+            setError(undefined);
+            await outsideGroups.prepare(attempt.signal, current);
+          }
           recipients = recipients.filter((key) => !references.includes(key));
         }
       }
@@ -5064,7 +5077,7 @@ function Composer({
         )}
       <ComposerDockSlot dockRef={composerView ? dockRef : undefined}>
         {active && !editing.target && !submission ? outside.strip : null}
-        {active && !editing.target && !submission ? outsideGroups : null}
+        {active && !editing.target && !submission ? outsideGroups.strip : null}
         {active && outsidePlace !== "channel" ? (
           <OutsideReferenceNotice people={namedOnly} place={outsidePlace} />
         ) : null}

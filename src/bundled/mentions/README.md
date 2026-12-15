@@ -590,8 +590,14 @@ A reader:
   that group and the handle names it unambiguously; otherwise the text stays
   text.
 
-Group members who aren't in the channel can't read the message and aren't
-notified; the composer says how many there are.
+Group members who aren't in the channel are handled as people outside the
+channel are (§7). A client shows one row per mentioned group that has any: it
+names the group and how many of its people aren't in the channel, and says
+they won't be notified. Where the viewer can add members, the row has an "Add
+when I send" switch, off by default. With it on, the client adds those people
+at send, waits for the relay to confirm each membership, and only then sends;
+a failed addition keeps the draft. With it off, or where the viewer can't add
+members, they aren't added and aren't notified.
 
 ## Conformance fixtures
 
