@@ -7,6 +7,8 @@ import type { RelayReader } from "./reader";
 import { freezeArray } from "../../shared/freeze-array.ts";
 
 const mentionKinds = [9, 40002];
+/** Groups per `#g` read; a viewer in more reads only these. */
+const MAX_GROUP_FILTER = 100;
 const cursorOf = (event: RelayEvent) => ({
   until: event.created_at,
   before_id: event.id,
@@ -73,7 +75,14 @@ export function createInboxFeed({
   // Metadata can hide a row without revoking access. Settle its overlays before
   // later ordinary metadata can reveal the retained mention.
   const admitted = (event: RelayEvent) => {
-    if (!event.tags.some(([name, value]) => name === "p" && value === viewer))
+    const groups = channels.viewerGroups?.() ?? [];
+    if (
+      !event.tags.some(
+        ([name, value]) =>
+          (name === "p" && value === viewer) ||
+          (name === "g" && !!value && groups.includes(value)),
+      )
+    )
       return false;
     const hs = event.tags.filter(([name]) => name === "h");
     return (
@@ -158,20 +167,33 @@ export function createInboxFeed({
           "#p": [viewer],
           limit: 50,
         };
-        const mentions = await addressedRead(
-          mentionFilter,
-          owned.signal,
-          (events) => {
-            if (closed || generation !== epoch || owned.signal.aborted) return;
-            const ids = project(events).map((event) => event.id);
-            if (ids.length)
-              publish({
-                incomplete: freezeArray([
-                  ...new Set([...snapshot.incomplete, ...ids]),
-                ]),
-              });
-          },
-        );
+        const pending = (events: readonly RelayEvent[]) => {
+          if (closed || generation !== epoch || owned.signal.aborted) return;
+          const ids = project(events).map((event) => event.id);
+          if (ids.length)
+            publish({
+              incomplete: freezeArray([
+                ...new Set([...snapshot.incomplete, ...ids]),
+              ]),
+            });
+        };
+        const mentions = [
+          ...(await addressedRead(mentionFilter, owned.signal, pending)),
+        ];
+        // Mentions of the groups the viewer is in, at parity with `#p`.
+        const groups = channels.viewerGroups?.() ?? [];
+        if (groups.length && !(closed || generation !== epoch))
+          mentions.push(
+            ...(await addressedRead(
+              {
+                kinds: mentionKinds,
+                "#g": groups.slice(0, MAX_GROUP_FILTER),
+                limit: 50,
+              },
+              owned.signal,
+              pending,
+            )),
+          );
         if (closed || generation !== epoch) return;
         // Retry older failed targets even when newer addressed rows pushed them
         // beyond the latest page; never clear an unchecked exact ID.

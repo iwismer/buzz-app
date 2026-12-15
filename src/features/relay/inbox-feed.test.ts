@@ -26,7 +26,7 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-function setup(attributed = false) {
+function setup(attributed = false, mentionableGroups = false) {
   const viewer = keypair(),
     relay = keypair(),
     alice = keypair();
@@ -45,6 +45,9 @@ function setup(attributed = false) {
     viewer: viewer.pubkey,
     relayAuthor: relay.pubkey,
     ...(attributed ? { archiveAuthority: relay.pubkey } : {}),
+    ...(mentionableGroups
+      ? { groups: true as const, mentionableGroups: true as const }
+      : {}),
     query,
     media: () => undefined,
     subscribe(callbacks) {
@@ -104,6 +107,41 @@ it("reads addressed history independently of the retained unread window, never a
   ]);
   expect(h.query.mock.calls[0]?.[0]).toEqual([
     { kinds: [40002, 9], "#p": [h.viewer.pubkey], limit: 50 },
+  ]);
+});
+it("reads mentions of the viewer's groups beside its own, where the relay advertises group mentions", async () => {
+  const h = setup(false, true);
+  h.admit([h.viewer.pubkey, h.alice.pubkey]);
+  const team = "33333333-3333-4333-8333-333333333333";
+  h.live.receive([
+    signed(h.relay, {
+      kind: 39002,
+      content: "",
+      created_at: 10,
+      tags: [
+        ["d", team],
+        ["t", "group"],
+        ["p", h.viewer.pubkey],
+      ],
+    }),
+    metadata(h.relay, team, "Team", 10, [["t", "group"]]),
+  ]);
+  const grouped = message(h.alice, "room", "@team look", 20, [["g", team]]);
+  const elsewhere = message(h.alice, "room", "@other", 21, [
+    ["g", "44444444-4444-4444-8444-444444444444"],
+  ]);
+  const work = h.session.inboxFeed.ensure();
+  (await take(h, 9)).resolve([]);
+  const groupRead = await take(h, 9);
+  groupRead.resolve([grouped, elsewhere]);
+  await work;
+  expect(
+    h.query.mock.calls.some(([filters]) =>
+      filters.some((filter) => filter["#g"]?.includes(team)),
+    ),
+  ).toBe(true);
+  expect(h.session.unread.inbox().items.map((item) => item.messageId)).toEqual([
+    grouped.id,
   ]);
 });
 it("reconciles live addressed updates and drops membership-revoked history before listeners", async () => {

@@ -376,6 +376,9 @@ export interface ChannelQueries {
   findGroups?(
     options?: ChannelReadOptions & { ids?: readonly string[] },
   ): Promise<readonly ChannelSummary[]>;
+  /** Ids of the groups the viewer is in, from what discovery holds. Present
+   * only where the relay advertises `buzz-mentionable-groups`. */
+  viewerGroups?(): readonly string[];
   /** Synchronous: the last `searchPublic` answer's channels, or its latest
    * `progress` rows while its read goes on, that still match `query` and are
    * still open previews. Keeps rows while the next search runs, even across

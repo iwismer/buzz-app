@@ -739,6 +739,13 @@ export class DiscoveryState {
   /** The channel list. System channels (NIP-CL) hold app data and groups
    * hold people, not conversation: they stay readable through get() but never
    * list here. */
+  /** Groups the viewer is in: readable, never listed. */
+  viewerGroups(readable: readonly ChannelSummary[] = this.readable()) {
+    return readable.filter(
+      (channel) =>
+        channel.channelType === "group" && !!channel.viewerMembership?.joined,
+    );
+  }
   channels(
     readable: readonly ChannelSummary[] = this.readable(),
   ): ChannelSummary[] {
