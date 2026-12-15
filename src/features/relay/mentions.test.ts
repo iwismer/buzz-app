@@ -40,6 +40,9 @@ function setup(
   withLive = false,
   agents?: ReturnType<typeof localAgentsFixture>,
   ownerMentionStore?: ReturnType<typeof createOwnerMentionStore>,
+  /** Mentionable groups' current metadata and rosters, on a relay that
+   * advertises group mentions. */
+  groups?: RelayEvent[],
 ) {
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
   let live: LiveCallbacks | undefined;
@@ -61,7 +64,25 @@ function setup(
     {
       ...wire.transport,
       ...(agents ? { scope: "https://relay.example.test" } : {}),
+      ...(groups
+        ? { groups: true as const, mentionableGroups: true as const }
+        : {}),
       query: (filters, ...args) => {
+        // Send's group check: strong exact reads of the named groups.
+        if (
+          groups &&
+          filters.every(
+            (filter) =>
+              filter.consistency === "strong" &&
+              !filter["#d"]?.includes("c") &&
+              filter.kinds?.some((kind) => kind === 39000 || kind === 39002),
+          )
+        )
+          return Promise.resolve(
+            groups.filter((event) =>
+              filters.some((filter) => filter.kinds?.includes(event.kind)),
+            ),
+          );
         if (
           !holdRoster &&
           filters[0]?.authors?.[0] === relay.pubkey &&
@@ -849,6 +870,55 @@ it("raw outbox writes cannot bypass the pre-sign membership check", async () => 
   expect(h.sign).not.toHaveBeenCalled();
   expect(h.publish).not.toHaveBeenCalled();
   expect(h.session.outbox?.snapshot()[0]?.delivery).toBe("failed");
+});
+it("re-checks a queued message's groups at publication and fails it when one is no longer mentionable or passes 32 people", async () => {
+  const groups: RelayEvent[] = [];
+  const design = (mentionable: boolean, members: readonly string[]) => {
+    groups.splice(
+      0,
+      groups.length,
+      metadata(relay, "g1", "Design", 1700000000, [
+        ["t", "group"],
+        ["handle", "design"],
+        ...(mentionable ? [["mentionable"], ["t", "mentionable"]] : []),
+      ]),
+      roster(relay, "g1", members),
+    );
+  };
+  const h = setup(false, false, undefined, undefined, groups);
+  await h.members([viewer.pubkey, honey.pubkey]);
+  assert.exists(h.session.outbox);
+  const send = () =>
+    h.session.outbox?.send({
+      kind: 9,
+      content: "@design",
+      tags: [
+        ["h", "c"],
+        ["p", honey.pubkey],
+        ["g", "g1"],
+      ],
+    });
+  design(true, [namesake.pubkey]);
+  send();
+  await flush();
+  expect(h.publish).toHaveBeenCalledOnce();
+  expect(h.publish.mock.calls[0]?.[0].tags).toContainEqual(["g", "g1"]);
+  design(false, [namesake.pubkey]);
+  send();
+  await flush();
+  // Its members and the p tag together: 33 people.
+  design(
+    true,
+    Array.from({ length: 32 }, (_, n) => n.toString(16).padStart(64, "b")),
+  );
+  send();
+  await flush();
+  expect(h.publish).toHaveBeenCalledOnce();
+  expect(h.session.outbox?.snapshot().map((item) => item.delivery)).toEqual([
+    "accepted",
+    "failed",
+    "failed",
+  ]);
 });
 it("disposal during signing fences publication to a retired session", async () => {
   const h = setup();

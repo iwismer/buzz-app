@@ -1,4 +1,8 @@
-import { createGroupMentions } from "./group-mentions";
+import {
+  checkGroupMentions,
+  checkRecipientLimit,
+  createGroupMentions,
+} from "./group-mentions";
 import { threadReference } from "./thread-reference";
 import type { LocalAgentSource } from "../agents/local-activity";
 // FOUNDATION: One relay session owns reads, local intent, delivery and shared views.
@@ -2438,7 +2442,11 @@ export function createRelaySession(
     signal: AbortSignal,
     waits: boolean,
   ) {
-    if (event.kind !== 9 || !event.tags.some(([name]) => name === "p")) return;
+    if (
+      event.kind !== 9 ||
+      !event.tags.some(([name]) => name === "p" || name === "g")
+    )
+      return;
     // A stream may have missed membership changes. Neither AUTH nor a cached
     // roster proves freshness; each attempt prepares outside the dispatch phase.
     const generation = liveGeneration;
@@ -2477,6 +2485,51 @@ export function createRelaySession(
   /** `waits`: a failed read has no answer yet, and the read takes the
    * background lane, where it never delays what a person is waiting for. */
   async function preflightMentions(
+    event: EventData,
+    signal?: AbortSignal,
+    waits = false,
+  ) {
+    await preflightPeople(event, signal, waits);
+    await preflightGroups(event, signal, waits);
+  }
+  /** A message's mentioned groups, however it reached the outbox (a send, a
+   * retry, a restored queue): each still a mentionable group, read fresh
+   * from the relay, and its current members with the `p` tags within the 32
+   * a message may notify. */
+  async function preflightGroups(
+    event: EventData,
+    signal?: AbortSignal,
+    waits = false,
+  ) {
+    if (event.kind !== 9) return;
+    const ids = [
+      ...new Set(
+        event.tags.flatMap(([name, id]) => (name === "g" && id ? [id] : [])),
+      ),
+    ];
+    if (!ids.length) return;
+    const read = channels.queries.readGroupMentions;
+    if (!read) throw new Error("Group mentions aren't available here");
+    const found = await read(ids, {
+      ...(signal ? { signal } : {}),
+      priority: waits ? "background" : "foreground",
+    }).catch((error: unknown) => {
+      if (!waits || closed || signal?.aborted || !isTransientFailure(error))
+        throw error;
+      throw new PublishDeferred(
+        error instanceof Error ? error.message : "Relay read failed",
+      );
+    });
+    signal?.throwIfAborted();
+    checkRecipientLimit(
+      event.tags.flatMap(([name, key]) => (name === "p" && key ? [key] : [])),
+      checkGroupMentions(
+        ids.map((id) => ({ id })),
+        found,
+      ),
+    );
+  }
+  async function preflightPeople(
     event: EventData,
     signal?: AbortSignal,
     waits = false,
