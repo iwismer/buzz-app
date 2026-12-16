@@ -380,6 +380,7 @@ it("every bundled completion provider declares the style it is drawn in", () => 
   expect(styles).toEqual({
     "buzz.emoji/typeahead": "emoji",
     "buzz.mentions/typeahead": "mention",
+    "buzz.mentions/quiet": "mention",
     "buzz.mentions/folders": "mention",
     "buzz.mentions/skills": "mention",
     "buzz.channels/channel-typeahead": "channel",

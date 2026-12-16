@@ -1,5 +1,5 @@
-import { MentionCompletion } from "./MentionCompletion";
-import { mentionQuery } from "./mention-query";
+import { MentionCompletion, QuietMentionCompletion } from "./MentionCompletion";
+import { mentionQuery, quietMentionQuery } from "./mention-query";
 import type { PluginModule } from "../../plugins/api";
 import { MENTION_END_KEYS } from "../../features/messages/mention-draft";
 import { MentionPicker } from "./MentionPicker";
@@ -14,8 +14,18 @@ export const apply: PluginModule["apply"] = (ctx) => {
     order: -10,
     endKeys: MENTION_END_KEYS,
     style: "mention",
-    match: ({ text, start }) => mentionQuery(text, start),
+    match: ({ text, start }) =>
+      quietMentionQuery(text, start) ? null : mentionQuery(text, start),
     component: MentionCompletion,
+  });
+  ctx.conversation.registerCompletion({
+    id: "quiet",
+    title: "Quiet mention",
+    order: -10,
+    endKeys: MENTION_END_KEYS,
+    style: "mention",
+    match: ({ text, start }) => quietMentionQuery(text, start),
+    component: QuietMentionCompletion,
   });
   ctx.conversation.registerCompletion({
     id: "folders",

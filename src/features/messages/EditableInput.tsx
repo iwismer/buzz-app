@@ -1004,7 +1004,7 @@ export function EditableInput({
         for (const token of next.tokens) {
           if (
             token.node.attrs.recipient
-              ? safe.recipients.some(
+              ? [...safe.recipients, ...(safe.quiet ?? [])].some(
                   (item) =>
                     item.start === token.start && item.end === token.end,
                 )

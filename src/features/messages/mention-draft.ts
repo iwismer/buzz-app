@@ -12,6 +12,10 @@ export type MentionRecipient = Readonly<{
   explicit?: true;
   /** The chooser offered this recipient as an agent. */
   agent?: true;
+  /** Typed with `@.`: the message names them without notifying them, as a
+   * reference. A quiet span is kept in the draft's `quiet`, never in its
+   * `recipients`. */
+  quiet?: true;
 }>;
 export type DraftRecipient = MentionRecipient &
   Readonly<{ start: number; end: number }>;
@@ -35,12 +39,14 @@ export function editorMention({
   pubkey,
   name,
   agent,
+  quiet,
 }: MentionRecipient): MentionRecipient {
   return {
     pubkey,
     name,
     ...(humanMentionSelection ? { explicit: true } : {}),
     ...(agent === true ? { agent } : {}),
+    ...(quiet === true ? { quiet } : {}),
   };
 }
 
@@ -63,6 +69,9 @@ export type MentionDraft = {
   /** GIF image Markdown staged in the attachment row; sent after the caption. */
   gifs?: readonly string[];
   recipients: readonly DraftRecipient[];
+  /** People named with `@.`: sent as references, so the message names them
+   * without notifying them. Never recipients. */
+  quiet?: readonly DraftRecipient[];
   /** Projection of the live document only; `mentionDraft()` never restores one. */
   pending?: readonly PendingMention[];
   document?: ComposerSnapshot;
@@ -114,27 +123,30 @@ export function mentionDraft(value: unknown): MentionDraft {
   if (!value || typeof value !== "object") return { text: "", recipients: [] };
   const record = value as Record<string, unknown>;
   const doc = readComposerSnapshot(record.document);
-  const { text, recipients, document } = doc
+  const { text, recipients, quiet, document } = doc
     ? projectComposerDocument(doc).draft
     : record;
   if (typeof text !== "string") return { text: "", recipients: [] };
-  const safe = Array.isArray(recipients)
-    ? recipients.filter(
-        (item): item is DraftRecipient =>
-          !!item &&
-          typeof item === "object" &&
-          typeof item.pubkey === "string" &&
-          /^[0-9a-f]{64}$/.test(item.pubkey) &&
-          typeof item.name === "string" &&
-          !!item.name.trim() &&
-          Number.isInteger(item.start) &&
-          Number.isInteger(item.end) &&
-          item.start >= 0 &&
-          item.end <= text.length &&
-          text.slice(item.start, item.end) === `@${item.name}` &&
-          mentionBoundary(text, item.end),
-      )
-    : [];
+  const spans = (list: unknown) =>
+    Array.isArray(list)
+      ? list.filter(
+          (item): item is DraftRecipient =>
+            !!item &&
+            typeof item === "object" &&
+            typeof item.pubkey === "string" &&
+            /^[0-9a-f]{64}$/.test(item.pubkey) &&
+            typeof item.name === "string" &&
+            !!item.name.trim() &&
+            Number.isInteger(item.start) &&
+            Number.isInteger(item.end) &&
+            item.start >= 0 &&
+            item.end <= text.length &&
+            text.slice(item.start, item.end) === `@${item.name}` &&
+            mentionBoundary(text, item.end),
+        )
+      : [];
+  const safe = spans(recipients).filter((item) => item.quiet !== true);
+  const named = spans(quiet).filter((item) => item.quiet === true);
   // Drafts saved before the rename keep their cards under `sessionCards`.
   const cards = Array.isArray(record.chatCards)
     ? record.chatCards
@@ -171,6 +183,17 @@ export function mentionDraft(value: unknown): MentionDraft {
         ...(explicit === true ? { explicit } : {}),
         ...(agent === true ? { agent } : {}),
       })),
+    ...(named.length
+      ? {
+          quiet: named.slice(0, 32).map(({ pubkey, name, start, end }) => ({
+            pubkey,
+            name,
+            start,
+            end,
+            quiet: true as const,
+          })),
+        }
+      : {}),
   };
 }
 /** What counts as a draft everywhere: text, an attached chat or GIF, or `files`.

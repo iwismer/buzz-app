@@ -206,6 +206,7 @@ export const composerSchema = new Schema<
         name: {},
         explicit: { default: null },
         agent: { default: null },
+        quiet: { default: null },
       },
       inclusive: false,
       toDOM: () => ["span", { spellcheck: "false" }, 0],
@@ -304,8 +305,12 @@ export function readComposerDocument(
     const content = (node: EditorNode, position: number): EditorNode => {
       const start = source.source(position),
         end = source.source(position + node.nodeSize);
-      const valid = (identity: { pubkey: string; name: string }) =>
-        draft.recipients.some(
+      const valid = (identity: {
+        pubkey: string;
+        name: string;
+        quiet?: true | null;
+      }) =>
+        (identity.quiet === true ? (draft.quiet ?? []) : draft.recipients).some(
           (item) =>
             item.pubkey === identity.pubkey &&
             item.name === identity.name &&
@@ -376,7 +381,7 @@ export function readComposerDocument(
           source: draft.text.slice(token.start, token.end),
           editAsText: !!token.editAsText,
           recipient:
-            draft.recipients.find(
+            [...draft.recipients, ...(draft.quiet ?? [])].find(
               (item) => item.start === token.start && item.end === token.end,
             ) ?? null,
         }),
@@ -505,6 +510,7 @@ function project(doc: EditorNode) {
   let hasBlock = false;
   const positions = new Array<number>(doc.content.size + 1).fill(0);
   const recipients: DraftRecipient[] = [];
+  const quiet: DraftRecipient[] = [];
   const pending: PendingMention[] = [];
   const carets: number[] = [];
   const blocks: { from: number; to: number; start: number; code: boolean }[] =
@@ -564,20 +570,23 @@ function project(doc: EditorNode) {
     }
     const identity = composerSchema.marks.recipient.isInSet(node.marks);
     if (identity) {
-      const previous = recipients.at(-1);
+      // A quiet name is a reference, kept apart from the recipients.
+      const spans = identity.attrs.quiet === true ? quiet : recipients;
+      const previous = spans.at(-1);
       if (
         previous?.end === start &&
         previous.pubkey === identity.attrs.pubkey &&
         !!previous.explicit === (identity.attrs.explicit === true) &&
         !!previous.agent === (identity.attrs.agent === true)
       )
-        recipients[recipients.length - 1] = { ...previous, end: text.length };
+        spans[spans.length - 1] = { ...previous, end: text.length };
       else
-        recipients.push({
+        spans.push({
           pubkey: identity.attrs.pubkey,
           name: identity.attrs.name,
           ...(identity.attrs.explicit === true ? { explicit: true } : {}),
           ...(identity.attrs.agent === true ? { agent: true } : {}),
+          ...(identity.attrs.quiet === true ? { quiet: true } : {}),
           start,
           end: text.length,
         });
@@ -592,7 +601,11 @@ function project(doc: EditorNode) {
         editAsText: node.attrs.editAsText,
       });
       if (node.attrs.recipient)
-        recipients.push({ ...node.attrs.recipient, start, end: text.length });
+        (node.attrs.recipient.quiet === true ? quiet : recipients).push({
+          ...node.attrs.recipient,
+          start,
+          end: text.length,
+        });
       if (node.attrs.pending)
         pending.push({ ...node.attrs.pending, start, end: text.length });
     }
@@ -604,6 +617,7 @@ function project(doc: EditorNode) {
     draft: {
       text,
       recipients,
+      ...(quiet.length ? { quiet } : {}),
       ...(pending.length ? { pending } : {}),
       document: { version: 1, content: doc.toJSON() },
     } satisfies MentionDraft,

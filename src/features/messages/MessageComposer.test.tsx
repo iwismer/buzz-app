@@ -12110,6 +12110,96 @@ const pasteText = (input: ComposerInputElement, text: string, html = "") =>
     });
   });
 
+/** The bundled mentions plugin's own completions, `@name` and `@.name`. */
+async function bundledMentionCompletions() {
+  const { apply } = await import("../../bundled/mentions");
+  const completions: Contribution<ComposerCompletion>[] = [];
+  apply({
+    conversation: {
+      registerCompletion: (completion: ComposerCompletion & { id: string }) => {
+        const entry = {
+          ...completion,
+          key: `buzz.mentions/${completion.id}`,
+          pluginId: "buzz.mentions",
+          revision: "1",
+        };
+        bundledContribution(entry);
+        completions.push(entry);
+      },
+      registerTool: () => {},
+    },
+  } as never);
+  return { snapshot: () => completions, subscribe: () => () => {} };
+}
+
+async function mountQuietMentions(
+  people: Record<string, ReturnType<typeof keypair>>,
+  options: Parameters<typeof mountUploadComposer>[0] = {},
+) {
+  const empty: [] = [];
+  const none = { snapshot: () => empty, subscribe: () => () => {} };
+  const h = await mountUploadComposer({
+    members: Object.values(people).map((person) => person.pubkey),
+    profiles: Object.entries(people).map(([name, key]) =>
+      signed(key, { kind: 0, content: JSON.stringify({ name }), tags: [] }),
+    ),
+    extensions: {
+      tools: none,
+      inline: none,
+      completions: await bundledMentionCompletions(),
+    },
+    ...options,
+  });
+  await act(() =>
+    h.owner.session.profiles.ensure(
+      Object.values(people).map((person) => person.pubkey),
+    ),
+  );
+  return h;
+}
+
+it("sends a name picked after @. as a mention tag without a p tag, beside a notified mention", async () => {
+  const honey = keypair(),
+    bea = keypair();
+  const h = await mountQuietMentions({ Honey: honey, Bea: bea });
+  const user = userEvent.setup();
+  await user.type(h.input(), "Ask @.Be");
+  await user.click(
+    await screen.findByRole("option", { name: /Bea.*won't be notified/ }),
+  );
+  expect(
+    within(h.input()).getByRole("img", {
+      name: "Person Bea, won't be notified",
+    }),
+  ).toBeVisible();
+  await user.keyboard("about @Ho");
+  await user.click(await screen.findByRole("option", { name: /^Honey/ }));
+  await user.keyboard("today");
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+  const event = h.publish.mock.calls[0]?.[0] as RelayEvent;
+  expect(event.content).toBe("Ask @Bea about @Honey today");
+  expect(event.tags.filter(([name]) => name === "p")).toEqual([
+    ["p", honey.pubkey],
+  ]);
+  expect(event.tags.filter(([name]) => name === "mention")).toEqual([
+    ["mention", bea.pubkey],
+  ]);
+});
+
+it("doesn't offer a one-to-one DM's other member after @., since every message there notifies them", async () => {
+  const honey = keypair();
+  const h = await mountQuietMentions({ Honey: honey }, { sourcePrivacy: "dm" });
+  const user = userEvent.setup();
+  await user.type(h.input(), "@Ho");
+  expect(await screen.findByRole("option", { name: /^Honey/ })).toBeVisible();
+  await user.clear(h.input());
+  await user.type(h.input(), "@.Ho");
+  await waitFor(() =>
+    expect(screen.queryByRole("option", { name: /Honey/ })).toBeNull(),
+  );
+});
+
 it("notifies a pasted identity link for a member under their current name, not an unknown key", () => {
   const h = mount();
   h.setProfiles(new Map([[first.pubkey, { name: "Honey Bee" }]]));

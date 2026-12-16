@@ -227,6 +227,7 @@ it.each([
     ).toEqual([
       "buzz.emoji/typeahead",
       "buzz.mentions/typeahead",
+      "buzz.mentions/quiet",
       "buzz.mentions/folders",
       "buzz.mentions/skills",
     ]);

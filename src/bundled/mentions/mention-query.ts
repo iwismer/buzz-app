@@ -19,6 +19,15 @@ export function mentionQuery(text: string, caret: number) {
   return { start, end: caret, query };
 }
 
+/** `@.name`: a name to mention without notifying them. The query is the
+ * name after the dot; the range still starts at the `@`. */
+export function quietMentionQuery(text: string, caret: number) {
+  const match = mentionQuery(text, caret);
+  return match?.query.startsWith(".")
+    ? { ...match, query: match.query.slice(1) }
+    : null;
+}
+
 /** A query Space may hold as a pending mention: a name still being typed.
  * Trailing space or punctuation says the user has moved on to prose. */
 export function pendingMentionQuery(query: string) {

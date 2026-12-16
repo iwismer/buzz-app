@@ -143,6 +143,19 @@ for a prefix of the query already answers it (section 6). An `@` inside a mentio
 that the user already selected, or that is pending (section 5), including one
 that has extended over the words typed after it, does not open a query.
 
+### Quiet mentions (desktop behavior)
+
+A query that starts with `.` (`@.name`) asks for a name that won't be notified.
+The query is the text after the dot, matched and ordered as in sections 3 and
+4. The chooser leaves out the viewer, teams, and a one-to-one DM's other
+member, who gets every message there anyway. Each row says it won't be
+notified. A pick, or Space or closing punctuation after an exact, unique name
+(section 5), inserts a dashed chip; Space never holds a pending name. The
+message names that key as a reference (section 8), unless it also mentions the
+same key normally. Sending refuses a quiet name for a DM's other member, for an
+agent the Solo toolbar sends the message to, past 32 references, and in a new
+conversation's first message. A follow-up draft never carries quiet names.
+
 ## 3. Matching (normative)
 
 Normalize the query and each name the same way. For each code point, apply

@@ -63,6 +63,7 @@ import {
   pastedMentionRecipient,
 } from "./mention-admission";
 import { rememberMention } from "./mention-history";
+import { quietRefusal } from "./quiet-mentions";
 import {
   composerChips,
   readComposerSnapshot,
@@ -2787,13 +2788,22 @@ function Composer({
       recipient = undefined;
       terminator = undefined;
     }
-    if (recipient && !admits()(recipient.pubkey)) {
+    // A quiet name is a reference: anyone may be named, no one is notified.
+    if (recipient?.quiet && (valueRef.current.quiet?.length ?? 0) >= 32) {
+      setError("Quiet mention: at most 32 people per message.");
+      return false;
+    }
+    if (recipient && !recipient.quiet && !admits()(recipient.pubkey)) {
       setError(
         "This recipient is no longer available. Remove it or refresh choices.",
       );
       return false;
     }
-    if (recipient && valueRef.current.recipients.length >= 32) {
+    if (
+      recipient &&
+      !recipient.quiet &&
+      valueRef.current.recipients.length >= 32
+    ) {
       setError("Choose at most 32 recipients");
       return false;
     }
@@ -2804,7 +2814,8 @@ function Composer({
       setError("Message is too long to insert text");
       return false;
     }
-    if (recipient) rememberMention(session, channelId, recipient.pubkey);
+    if (recipient && !recipient.quiet)
+      rememberMention(session, channelId, recipient.pubkey);
     setError(undefined);
     return inserted;
   }
@@ -4101,6 +4112,25 @@ function Composer({
         throw new Error(
           "Only your available agents can be mentioned in Solo chats. Remove the unavailable recipient and retry.",
         );
+      // Names typed with `@.` go out as references, so none may be someone
+      // the message notifies whatever its tags say.
+      const quietNamed = captured.quiet ?? [];
+      const quietRefused = quietRefusal(quietNamed, {
+        partner:
+          dmMembers?.length === 2
+            ? dmMembers.find((key) => key !== session.viewer)
+            : undefined,
+        ...(routing
+          ? { toolbar: capturedRecipients.map((person) => person.pubkey) }
+          : {}),
+      });
+      if (quietRefused) throw new Error(quietRefused);
+      // A new conversation's first message is sent by its creator, which
+      // tags only the people it starts the conversation with.
+      if (submission && quietNamed.length)
+        throw new Error(
+          "Quiet mention: not available in a new conversation's first message.",
+        );
       if (submission) {
         // SoloDraft filters the captured choices against its final recipient set.
         submission.submit(
@@ -4206,6 +4236,18 @@ function Composer({
           recipients = recipients.filter((key) => !references.includes(key));
         }
       }
+      // A quiet name is a reference, unless the message also tags them: a
+      // key in both lists is addressed (mentions README §8).
+      references = [
+        ...new Set([
+          ...references,
+          ...quietNamed
+            .map((person) => person.pubkey)
+            .filter((key) => !recipients.includes(key)),
+        ]),
+      ];
+      if (references.length > 32)
+        throw new Error("Quiet mention: at most 32 people per message.");
       attempt.signal.throwIfAborted();
       if (sendingFiles().some((item) => item.status === "error")) return;
       if (

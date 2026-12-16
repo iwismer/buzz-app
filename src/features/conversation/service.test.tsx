@@ -698,7 +698,7 @@ it("makes a supplement only through registerCompletionSupplement", async () => {
 });
 it.each([
   [emoji, ["typeahead"]],
-  [mentions, ["typeahead", "folders", "skills"]],
+  [mentions, ["typeahead", "quiet", "folders", "skills"]],
 ])(
   "bundled plugin registers its own completion providers",
   async (module, ids) => {
