@@ -1995,51 +1995,31 @@ it("counts a workflow message naming the viewer only as its owner as a mention o
   );
 });
 
-it("counts a g mention indexed before the viewer's group roster once it arrives", async () => {
+it("counts a g mention indexed before the viewer's group roster once it arrives", () => {
   const h = setup({}, true, undefined, false, {
     groups: true,
     mentionableGroups: true,
   });
   h.grant("room");
-  // Live: within the window a live alert waits.
   const now = Math.floor(Date.now() / 1000);
   const early = message(h.alice, "room", "@team look", now, [["g", "team"]]);
   const elsewhere = message(h.alice, "room", "@ops look", now, [["g", "ops"]]);
   // History never waits on a roster.
   const old = message(h.alice, "room", "@ops old", 20, [["g", "ops"]]);
-  // A reply in someone else's known conversation waits too.
-  const topic = message(h.alice, "room", "Topic", now - 1);
-  const reply = message(h.alice, "room", "@team see", now, [
-    ["g", "team"],
-    ["e", topic.id, "", "reply"],
-  ]);
-  h.emit([topic]);
-  h.emit([early, elsewhere, old, reply]);
-  expect(h.session.unread.attention("room", old.id)).not.toHaveProperty(
-    "category",
-  );
+  h.emit([early, elsewhere, old]);
   const mentions = () =>
     h.session.unread
       .activity("room")
       .mentions?.map(({ messageId }) => messageId) ?? [];
   expect(mentions()).toEqual([]);
-  // A live alert waits on the rosters rather than dropping the mention.
-  // Once the reply's conversation is known, it waits on the roster too.
-  await vi.waitFor(() =>
-    expect(h.session.unread.attention("room", reply.id).category).toBe(
-      "mention",
-    ),
-  );
-  for (const id of [early.id, elsewhere.id, reply.id])
+  // Live, each says its group hasn't settled, for alerts to wait on.
+  for (const id of [early.id, elsewhere.id])
     expect(h.session.unread.attention("room", id)).toMatchObject({
-      status: "unknown",
-      category: "mention",
-      pending: true,
+      groupPending: true,
     });
-  expect(h.session.unread.attention("room", reply.id)).toMatchObject({
-    rootId: topic.id,
-    reply: true,
-  });
+  expect(h.session.unread.attention("room", old.id)).not.toHaveProperty(
+    "groupPending",
+  );
   // A group is never a listed channel, so only its roster changes here.
   h.emit([
     roster(h.relay, "team", [h.viewer.pubkey], 11),
@@ -2048,27 +2028,18 @@ it("counts a g mention indexed before the viewer's group roster once it arrives"
       ["handle", "team"],
       ["mentionable"],
     ]),
-    roster(h.relay, "ops", [h.alice.pubkey], 11),
-    metadata(h.relay, "ops", "Ops", 11, [
-      ["t", "group"],
-      ["handle", "ops"],
-      ["mentionable"],
-    ]),
   ]);
-  expect(h.session.unread.attention("room", reply.id)).toMatchObject({
-    status: "eligible",
-    category: "mention",
-    rootId: topic.id,
-  });
-  expect(h.session.unread.attention("room", early.id)).toMatchObject({
+  expect(mentions()).toEqual([early.id]);
+  const settled = h.session.unread.attention("room", early.id);
+  expect(settled).toMatchObject({
     status: "eligible",
     category: "mention",
     viaGroup: true,
   });
-  // A group the viewer isn't in never becomes theirs: it never counts, and
-  // its live alert waits out the window without alerting.
-  expect(h.session.unread.attention("room", elsewhere.id).status).not.toBe(
-    "eligible",
+  expect(settled).not.toHaveProperty("groupPending");
+  // A group the viewer isn't in never becomes theirs.
+  expect(h.session.unread.attention("room", elsewhere.id)).not.toHaveProperty(
+    "category",
   );
 });
 

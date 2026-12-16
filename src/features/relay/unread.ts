@@ -143,9 +143,9 @@ export type MessageAttention = Readonly<{
    * viewer relayed it for an agent whose attestation may still verify, which
    * would make it that agent's counted mention. */
   pending?: boolean;
-  /** With `pending` and no category: a group the event names hasn't loaded
-   * yet, so once its lookup ends it may be a mention rather than thread
-   * attention. */
+  /** A group the event names hasn't loaded yet, and nothing else mentions
+   * the viewer: once the group's roster arrives it may be a mention, whatever
+   * category it has now. Holds only within a live alert's window. */
   groupPending?: true;
   unread: boolean;
   viewing: boolean;
@@ -1063,7 +1063,7 @@ export function createUnread({
     });
   }
   /** A `g` tag names a group whose roster hasn't arrived, so whether it
-   * mentions the viewer is still unknown. A group the viewer isn't in may
+   * mentions the viewer is still unknown (any message, any category). A group the viewer isn't in may
    * never arrive, so this holds only within a live alert's window. */
   function groupUnsettled(event: RelayEvent): boolean {
     if (event.pubkey === viewer || !channels.viewerGroups) return false;
@@ -1619,23 +1619,9 @@ export function createUnread({
     // ineligible to thread attention, but its unread state never waits.
     const open = undecided(entry, dm);
     if (open) want(entry, dm);
-    // A live group mention can arrive before the viewer's group rosters:
-    // it waits on them, as a relayed mention waits on its attestation, and
-    // the roster settles it either way. A reply still being looked up
-    // waits on that lookup first.
-    const groupWait = !kind && groupUnsettled(event);
-    if (groupWait && !open)
-      return Object.freeze({
-        status: "unknown",
-        category: "mention",
-        pending: true,
-        mentioned: true,
-        viaGroup: true,
-        ...(entry.rootId ? { rootId: entry.rootId } : {}),
-        ...(entry.parentId ? { reply: true as const } : {}),
-        unread: false,
-        viewing: false,
-      });
+    // A live message can name a group before the viewer's group rosters
+    // arrive; the roster decides whether it mentions them.
+    const groupPending = !entry.mentioned && groupUnsettled(event);
     const pending =
       open &&
       lookups.get(conversationKey(channelId, entry.parentId ?? ""))?.done ===
@@ -1662,7 +1648,7 @@ export function createUnread({
           : "ineligible",
       ...(kind ? { category: kind } : {}),
       ...(pending ? { pending: true } : {}),
-      ...(pending && groupWait ? { groupPending: true as const } : {}),
+      ...(groupPending ? { groupPending: true as const } : {}),
       ...(entry.mentioned && (!entry.agentQuiet || kind)
         ? { mentioned: true, ...(entry.viaGroup ? { viaGroup: true } : {}) }
         : {}),

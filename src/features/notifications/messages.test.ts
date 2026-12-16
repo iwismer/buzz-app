@@ -1160,9 +1160,13 @@ it.each([true, false])(
   },
 );
 
-it.each([true, false])(
-  "a live group reply waits for its lookup and the roster, then alerts as a mention with thread alerts off (member=%s)",
-  async (member) => {
+it.each(
+  (["top-level", "unknown reply", "known reply", "dm"] as const).flatMap(
+    (shape) => [true, false].map((member) => [shape, member] as const),
+  ),
+)(
+  "a live message naming a group whose roster hasn't arrived alerts once, as the roster decides, with thread alerts off (%s, member=%s)",
+  async (shape, member) => {
     vi.spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
     const h = await setup(
       undefined,
@@ -1179,30 +1183,52 @@ it.each([true, false])(
         thread: false,
       },
     });
-    // Someone else's conversation, from before the window.
-    const parent = message(h.peer, "room", "old", 1_700_000_000);
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const base = h.query.getMockImplementation();
-    h.query.mockImplementation(async (filters, ...rest) => {
-      if (filters[0]?.ids?.includes(parent.id)) {
-        await held;
-        return [parent];
-      }
-      return (await base?.(filters, ...rest)) ?? [];
-    });
-    const reply = message(h.peer, "room", "@team see", 1_780_000_000, [
-      ["e", parent.id, "", "reply"],
+    if (shape === "dm")
+      h.emit([
+        signed(h.relay, {
+          kind: 39000,
+          content: JSON.stringify({ name: "dm", channel_type: "dm" }),
+          tags: [
+            ["d", "room"],
+            ["name", "dm"],
+            ["t", "dm"],
+          ],
+          // Newer than the stream metadata the harness starts with.
+          created_at: 1_700_000_001,
+        }),
+      ]);
+    // The viewer's own conversation is thread attention; someone else's,
+    // from before the window, is looked up.
+    const parent =
+      shape === "known reply"
+        ? message(h.viewer, "room", "mine", 1_779_999_990)
+        : message(h.peer, "room", "old", 1_700_000_000);
+    let release = () => {};
+    if (shape === "unknown reply") {
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const base = h.query.getMockImplementation();
+      h.query.mockImplementation(async (filters, ...rest) => {
+        if (filters[0]?.ids?.includes(parent.id)) {
+          await held;
+          return [parent];
+        }
+        return (await base?.(filters, ...rest)) ?? [];
+      });
+    }
+    if (shape === "known reply") h.emit([parent], "replay");
+    const reply = shape === "known reply" || shape === "unknown reply";
+    const live = message(h.peer, "room", "@team see", 1_780_000_000, [
+      ...(reply ? [["e", parent.id, "", "reply"]] : []),
       ["g", "team"],
     ]);
-    h.emit([reply], "live");
+    h.emit([live], "live");
     await flush();
-    expect(h.show).not.toHaveBeenCalled();
     release();
     await flush();
-    expect(h.show).not.toHaveBeenCalled();
+    // A DM alerts as a direct message; anything else waits for the roster.
+    if (shape !== "dm") expect(h.show).not.toHaveBeenCalled();
     h.emit(
       [
         roster(h.relay, "team", member ? [h.viewer.pubkey] : [h.peer.pubkey]),
@@ -1215,13 +1241,12 @@ it.each([true, false])(
       "live",
     );
     await flush();
-    if (member) {
+    if (member || shape === "dm")
       await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+    await flush();
+    expect(h.show).toHaveBeenCalledTimes(member || shape === "dm" ? 1 : 0);
+    if (member && shape !== "dm")
       expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned");
-    } else {
-      await flush();
-      expect(h.show).not.toHaveBeenCalled();
-    }
   },
 );
 

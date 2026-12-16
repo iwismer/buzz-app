@@ -178,19 +178,21 @@ export function bindMessageNotifications(
         // mention of the viewer it still counts.
         if (owned.quietAgentIncoming(message, !!attention.mentioned)) continue;
         // A reply whose conversation lookup is pending may become thread
-        // attention; admission waits until the lookup decides it. One that
-        // also names a group not loaded yet may instead become a mention:
-        // a candidate waits for each, and each applies its own preference
-        // once the category is known.
-        const categories = attention.category
+        // attention; admission waits until the lookup decides it.
+        const known = attention.category
           ? [attention.category]
           : attention.pending
-            ? [
-                "thread" as const,
-                ...(attention.groupPending ? ["mention" as const] : []),
-              ]
+            ? ["thread" as const]
             : [];
+        // A message naming a group whose roster hasn't arrived may also be a
+        // mention, whatever else it is: a mention candidate waits for the
+        // roster beside the others. Each applies its own preference, and the
+        // first to alert claims the message, so it alerts once.
+        const held = !!attention.groupPending && !known.includes("mention");
+        const categories = held ? [...known, "mention" as const] : known;
+        let claimed: string | undefined;
         for (const category of categories) {
+          const waitsForGroup = held && category === "mention";
           const soloReply =
             category === "mention"
               ? localSoloAgentReply(
@@ -201,7 +203,9 @@ export function bindMessageNotifications(
               : undefined;
           if (
             !category ||
-            (attention.status !== "eligible" && !attention.pending) ||
+            (!waitsForGroup &&
+              attention.status !== "eligible" &&
+              !attention.pending) ||
             soloReply === "reply"
           )
             continue;
@@ -231,10 +235,9 @@ export function bindMessageNotifications(
             category,
             labels[category],
             {
-              sourceKey:
-                category === "mention" && !attention.category
-                  ? `${message.messageId}:mention`
-                  : message.messageId,
+              sourceKey: waitsForGroup
+                ? `${message.messageId}:mention`
+                : message.messageId,
               target: {
                 version: 1,
                 kind: "conversation",
@@ -270,6 +273,9 @@ export function bindMessageNotifications(
                 message.channelId,
                 message.messageId,
               );
+              if (claimed && claimed !== category) return false;
+              // The group's roster decides this candidate.
+              if (waitsForGroup && attention.groupPending) return "wait";
               if (
                 attention.status === "ineligible" ||
                 owned.quietAgentIncoming(message, !!attention.mentioned)
@@ -347,7 +353,10 @@ export function bindMessageNotifications(
               // The open view's reading dwell can mark the row read before
               // presentation settles. With Notify while viewing, that read must
               // not cancel the alert; a read row no longer in view stays quiet.
-              return attention.unread || (whileViewing && attention.viewing);
+              const alerts =
+                attention.unread || (whileViewing && attention.viewing);
+              if (alerts) claimed ??= category;
+              return alerts && claimed === category;
             },
             () =>
               messageNotificationText(
