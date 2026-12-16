@@ -93,9 +93,11 @@ export type SendGateRules = Readonly<{
   /** A send must notify someone (a Solo chat with only agents): no rewrite
    * may quiet its last recipient. */
   needsRecipient?: boolean;
-  /** The send keeps the audience it was saved with (a scheduled edit): no
-   * rewrite may change its references. */
-  fixedAudience?: boolean;
+  /** The send keeps the audience it was saved with (a scheduled edit),
+   * `quiet` being who the saved message names without notifying: a rewrite
+   * may name quietly only someone already quiet there, and may not stop
+   * naming them. */
+  savedAudience?: Readonly<{ quiet: readonly string[] }>;
 }>;
 
 /** Why `rewrite`, turning `before` into `after`, breaks `rules`. */
@@ -112,9 +114,15 @@ function brokenRule(
     !after.recipients.length
   )
     return "A send gate can't quiet every agent a message to only agents addresses.";
+  const saved = rules.savedAudience;
   if (
-    rules.fixedAudience &&
-    JSON.stringify(after.references) !== JSON.stringify(before.references)
+    saved &&
+    (after.references.some(
+      (key) => !before.references.includes(key) && !saved.quiet.includes(key),
+    ) ||
+      before.references.some(
+        (key) => !after.references.includes(key) && saved.quiet.includes(key),
+      ))
   )
     return "A send gate can't change who a scheduled message notifies.";
   return undefined;

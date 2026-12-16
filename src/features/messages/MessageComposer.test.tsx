@@ -22953,19 +22953,18 @@ it("schedules a send gate's rewrite instead of sending it now, remembering only 
 });
 
 it("keeps a scheduled message being edited scheduled, notifying whom it did, when a send gate rewrites it", async () => {
-  let quiet: string[] | undefined;
+  // The gate always quiets everyone in `quiet`.
+  let quiet: string[] = [];
   const h = await mountGatedComposer(
-    (message) =>
-      message.text.includes("@.Quiet")
-        ? {
-            rewrite: {
-              text: message.text.replace("@.Quiet", "@Quiet"),
-              references: quiet ?? message.references,
-            },
-          }
-        : false,
+    (message) => ({
+      rewrite: {
+        text: message.text.replace("@.Quiet", "@Quiet"),
+        references: [...new Set([...message.references, ...quiet])],
+      },
+    }),
     { scheduled: true },
   );
+  quiet = [h.ada.pubkey];
   await h.tag();
   await userEvent.type(h.input(), "Later");
   await userEvent.click(screen.getByRole("button", { name: "Schedule send" }));
@@ -22980,17 +22979,20 @@ it("keeps a scheduled message being edited scheduled, notifying whom it did, whe
   fireEvent.input(h.input(), { target: { value: "Edited for @.Quiet" } });
   await waitFor(() => expect(h.input()).toHaveValue("Edited for @.Quiet"));
   fireEvent.submit(h.form());
+  // Quieting Ada again is no change: the saved message already names them
+  // without notifying them.
   await waitFor(() => expect(h.scheduledMessages()).toHaveLength(2));
   const [first, edited] = h.scheduledMessages();
   expect(edited?.content).toBe("Edited for @Quiet");
-  expect(h.tagged(first, "p")).toEqual([h.ada.pubkey, h.bea.pubkey]);
-  expect(h.tagged(edited, "p")).toEqual([h.ada.pubkey, h.bea.pubkey]);
-  expect(h.tagged(edited, "mention")).toEqual(h.tagged(first, "mention"));
+  expect(h.tagged(first, "p")).toEqual([h.bea.pubkey]);
+  expect(h.tagged(first, "mention")).toEqual([h.ada.pubkey]);
+  expect(h.tagged(edited, "p")).toEqual([h.bea.pubkey]);
+  expect(h.tagged(edited, "mention")).toEqual([h.ada.pubkey]);
   expect(h.sent().filter((event) => event.kind === 9)).toEqual([]);
 
-  // The edit keeps who the message notifies, so a rewrite that would change
-  // it is refused, and the edit stays in the composer.
-  quiet = [h.ada.pubkey];
+  // Quieting Bea, whom the saved message notifies, would change who it
+  // notifies: refused, and the edit stays in the composer.
+  quiet = [h.ada.pubkey, h.bea.pubkey];
   act(() => requestScheduledEdit(schedules()[0] as ScheduledSend));
   fireEvent.input(h.input(), { target: { value: "Again for @.Quiet" } });
   await waitFor(() => expect(h.input()).toHaveValue("Again for @.Quiet"));

@@ -4541,6 +4541,21 @@ function Composer({
         revision: savedRevision,
         retirementCursor,
       };
+      // Who the scheduled message being edited names without notifying.
+      const savedAudience = (id: string) => {
+        const tags: readonly (readonly string[])[] =
+          fullSession(session)
+            ?.scheduledSends?.snapshot()
+            .schedules.find((item) => item.id === id)?.message?.tags ?? [];
+        const notified = new Set(
+          tags.filter(([name]) => name === "p").map(([, key]) => key),
+        );
+        return {
+          quiet: tags
+            .filter(([name, key]) => name === "mention" && !notified.has(key))
+            .map(([, key]) => key ?? ""),
+        };
+      };
       // What this conversation requires of who the send notifies.
       const gateRules = (
         profiles: ReturnType<typeof session.profiles.snapshot>,
@@ -4559,7 +4574,7 @@ function Composer({
               profiles,
               knownAgentPubkeys(profiles, session.agentChoices.snapshot()),
             ),
-          fixedAudience: !!replaced,
+          ...(replaced ? { savedAudience: savedAudience(replaced.id) } : {}),
         };
       };
       const publish = (

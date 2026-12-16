@@ -632,8 +632,9 @@ export type ComposerDefault = Readonly<{
  * asked: one that references the agent in a one-to-one DM (every message
  * there notifies it, so it can't be named without being notified); one that
  * quiets every agent a message in a Solo chat of only agents goes to; and,
- * while a scheduled message is being edited, one that changes its
- * `references` (the edit keeps whom the scheduled message notifies). A gate
+ * while a scheduled message is being edited, one that quiets someone the
+ * saved message notifies or stops naming someone it names quietly (the edit
+ * keeps whom the scheduled message notifies). A gate
  * that keeps a rewritten message leaves the composer's next draft and
  * agents to those the rewrite still notifies. Check
  * `conversation.sendGateRewrites === true` before answering `{ rewrite }`:
