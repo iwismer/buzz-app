@@ -10,7 +10,13 @@ import {
 import type { Agent, RegisteredAgentType, SessionUsage } from "./service";
 import { standaloneSessions } from "./standalone-sessions";
 import { fileStore } from "./state";
-import { localStore, WAKES_PREFIX, writeRecord } from "./store";
+import {
+  localStore,
+  recordKey,
+  recordText,
+  WAKES_PREFIX,
+  writeRecord,
+} from "./store";
 
 const AGENT = "a".repeat(64);
 const OTHER = "b".repeat(64);
@@ -173,6 +179,56 @@ it("keeps another copy's removal and records handoffs across restart, then expir
       expect.stringContaining(`${WAKES_PREFIX}${AGENT}:activity:`),
     ]),
   );
+});
+
+it("records a legacy local watch fire before handoff and drops it after a Stable rewrite", async () => {
+  const storage = memory();
+  const key = recordKey(AGENT);
+  const watch = {
+    slug: "watch/asks",
+    modifiedAt: 0,
+    value: {
+      type: "event",
+      interest_id: "triage",
+      channels: "all",
+      kinds: [],
+      since: 0,
+      enabled: true,
+    },
+  } as const;
+  const record = {
+    pubkey: AGENT,
+    attention: { [watch.slug]: watch },
+    config: {},
+  };
+  const stable = recordText(record);
+  await storage.set(key, stable);
+  const wakes = attentionWakes(storage, AGENT, () => NOW);
+  await wakes.activity(watch, { event: "fired", wake: "before-rewrite" });
+  expect(await wakes.recentActivity()).toMatchObject([
+    { event: "fired", id: "asks", started_turn: false },
+  ]);
+  const enabled = { ...record, attentionEnabled: true };
+  await writeRecord(storage, enabled);
+  expect(await wakes.recentActivity()).toMatchObject([
+    { event: "fired", id: "asks", started_turn: false },
+  ]);
+
+  // Stable can rewrite the exact same settings without retaining the marker.
+  await storage.set(key, recordText(enabled));
+  expect(await wakes.recentActivity()).toEqual([]);
+  await Promise.all([
+    writeRecord(storage, record),
+    wakes.activity(watch, { event: "fired", wake: "after-rewrite" }),
+  ]);
+  expect(await wakes.recentActivity()).toMatchObject([
+    { event: "fired", id: "asks", started_turn: false },
+  ]);
+
+  await storage.set(key, null);
+  await wakes.activity(watch, { event: "fired", wake: "after-leaving" });
+  expect(storage.get(key)).toBeNull();
+  expect(await wakes.recentActivity()).toEqual([]);
 });
 
 it("costs the turns each watch ran on its own, under the watch they ran for", async () => {

@@ -264,7 +264,10 @@ export function attentionWakes(
         };
         writers.set(storage, writer);
         await queueActivity(writer, agent, async () => {
-          const generation = await readAttentionGeneration(storage, agent);
+          const generation = await (!storage.readEntry &&
+          storage.ensureLocalAttentionGeneration
+            ? storage.ensureLocalAttentionGeneration(agent)
+            : readAttentionGeneration(storage, agent));
           if (generation === undefined) return;
           const key = attentionActivityKey(
             agent,

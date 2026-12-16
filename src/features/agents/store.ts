@@ -35,6 +35,9 @@ export type AgentStore = Readonly<{
   read(key: string): Promise<string | null>;
   /** A saved value and the identity of the write that put it there. */
   readEntry?(key: string): Promise<AgentStateEntry | null>;
+  /** Adds the history marker to an existing localStorage record. This adapter
+   * reads saved values directly in get() and saves immediately in set(). */
+  ensureLocalAttentionGeneration?(agent: AgentKey): Promise<string | undefined>;
   /** Reads saved entries under a prefix without changing this program's copy. */
   scan(prefix: string): Promise<Record<string, string>>;
   /** Saves `value` under `key`; null removes the key. */
@@ -75,6 +78,18 @@ export function localStore(
       ).filter((key): key is string => key !== null),
     get: (key: string) => storage.getItem(key),
     read: async (key: string) => storage.getItem(key),
+    ensureLocalAttentionGeneration: async (agent: AgentKey) => {
+      const key = recordKey(agent);
+      // Read the current settings and add only the marker in the same
+      // synchronous operation, without saving a cached membership snapshot.
+      const record = parsed(storage.getItem(key)) as AgentRecord | null;
+      if (!AGENT_KEY.test(agent) || record?.pubkey !== agent) return undefined;
+      const saved = savedActivityGeneration(record);
+      if (saved !== undefined) return saved;
+      const activityGeneration = crypto.randomUUID();
+      storage.setItem(key, JSON.stringify({ ...record, activityGeneration }));
+      return activityGeneration;
+    },
     scan: async (prefix: string) =>
       Object.fromEntries(
         Array.from({ length: storage.length }, (_, index) => storage.key(index))
@@ -579,15 +594,21 @@ function skippedValue(
 export async function writeRecord(storage: AgentStore, record: AgentRecord) {
   const key = recordKey(record.pubkey);
   const cached = storage.get(key);
+  const cachedGeneration = savedActivityGeneration(parsed(cached));
   // Compare using this copy's marker. A no-op must leave another copy's
   // newer settings or deletion alone, even if its marker has changed.
-  if (cached === recordText(record, savedActivityGeneration(cached))) return;
-  const generation = await readAttentionGeneration(storage, record.pubkey);
+  if (cached === recordText(record, cachedGeneration)) return;
+  // Keep local reads and writes together so a lifecycle event cannot install
+  // a marker between them and have this save replace it.
+  const generation =
+    !storage.readEntry && storage.ensureLocalAttentionGeneration
+      ? cachedGeneration
+      : await readAttentionGeneration(storage, record.pubkey);
   await storage.set(key, recordText(record, generation ?? crypto.randomUUID()));
 }
 
-function savedActivityGeneration(text: string | null): string | undefined {
-  const generation = (parsed(text) as { activityGeneration?: unknown } | null)
+function savedActivityGeneration(record: unknown): string | undefined {
+  const generation = (record as { activityGeneration?: unknown } | null)
     ?.activityGeneration;
   return typeof generation === "string" && /^[0-9a-f-]{1,64}$/.test(generation)
     ? generation
@@ -606,7 +627,7 @@ export async function readAttentionGeneration(
     entry === undefined ? await storage.read(key) : (entry?.value ?? null);
   // Before Beta's next settings save, label new entries by the file that
   // Stable left. Beta's save carries that generation through its replacement.
-  return savedActivityGeneration(saved) ?? entry?.version ?? undefined;
+  return savedActivityGeneration(parsed(saved)) ?? entry?.version ?? undefined;
 }
 
 /** Replaces or deletes (`value: null`) one attention object, after validating it
