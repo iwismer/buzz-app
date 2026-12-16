@@ -130,15 +130,15 @@ it("refuses a group whose read fails or finds no metadata or roster, that is no 
     ],
     [
       { metadata: [], rosters: members },
-      "@design is no longer a group you can mention.",
+      "@design is no longer a group you can mention",
     ],
     [
       { metadata: [metadata("a", "design", { off: true })], rosters: members },
-      "@design is no longer a group you can mention.",
+      "@design is no longer a group you can mention",
     ],
     [
       { metadata: [metadata("a", "crit")], rosters: members },
-      "@design is no longer a group you can mention.",
+      "@design is no longer a group you can mention",
     ],
     // Renamed in the same second: the later event by the replaceable tie
     // break (lower id) is the current one.
@@ -150,21 +150,21 @@ it("refuses a group whose read fails or finds no metadata or roster, that is no 
         ],
         rosters: members,
       },
-      "@design is no longer a group you can mention.",
+      "@design is no longer a group you can mention",
     ],
     [
       {
         metadata: [metadata("a", "design"), metadata("b", "design")],
         rosters: members,
       },
-      "@design no longer names just one group.",
+      "@design now names more than one group",
     ],
   ];
   for (const [found, refusal] of cases)
     await expect(checked(found)(chip)).rejects.toThrow(refusal);
 });
 
-it("names every group that is no longer mentionable, and no group for any other refusal", async () => {
+it("names every group that is no longer mentionable or now shares its handle, and no group for any other refusal", async () => {
   const refusal = (promise: Promise<unknown>) =>
     promise.then(
       () => undefined,
@@ -184,6 +184,15 @@ it("names every group that is no longer mentionable, and no group for any other 
   expect(stale?.stale).toEqual([
     { id: "a", handle: "design" },
     { id: "b", handle: "crit" },
+  ]);
+  const shared = await refusal(
+    checked({
+      metadata: [metadata("a", "design"), metadata("b", "design")],
+      rosters: [roster("a", [member(1)])],
+    })([{ id: "a", handle: "design" }]),
+  );
+  expect(shared?.stale).toEqual([
+    { id: "a", handle: "design", reason: "shared" },
   ]);
   const unread = await refusal(
     checked(new Error("offline"))([{ id: "a", handle: "design" }]),

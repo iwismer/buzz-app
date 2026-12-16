@@ -366,6 +366,10 @@ function staleGroupsMessage(stale: readonly StaleGroupMention[]) {
   const named = stale.map((group) =>
     group.handle ? `@${group.handle}` : "A group you mentioned",
   );
+  if (stale.every((group) => group.reason === "shared"))
+    return named.length === 1
+      ? `${named[0]} now names more than one group, so it's now plain text. Send again to send it without notifying a group.`
+      : `${named.join(", ")} now name more than one group each, so they're now plain text. Send again to send them without notifying a group.`;
   return named.length === 1
     ? `${named[0]} is no longer a group you can mention, so it's now plain text. Send again to send it without notifying the group.`
     : `${named.join(", ")} are no longer groups you can mention, so they're now plain text. Send again to send them without notifying the groups.`;

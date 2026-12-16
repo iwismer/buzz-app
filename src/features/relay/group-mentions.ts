@@ -97,7 +97,12 @@ export function signedGroupMentions() {
 
 /** A group a send refused because it is no longer one anyone may mention:
  * its id, and the handle its chip showed. */
-export type StaleGroupMention = Readonly<{ id: string; handle?: string }>;
+export type StaleGroupMention = Readonly<{
+  id: string;
+  handle?: string;
+  /** `shared`: its handle now names more than one mentionable group. */
+  reason?: "shared";
+}>;
 
 /** Group refusals a send shows as they are, keeping the draft. `stale` lists
  * the groups refused for no longer being mentionable, if that is why. */
@@ -153,23 +158,34 @@ export function checkGroupMentions(
   const [first] = stale;
   if (first)
     throw new GroupMentionError(
-      `${first.handle ? `@${first.handle}` : "A group you mentioned"} is no longer a group you can mention. Remove it to send.`,
+      `${first.handle ? `@${first.handle}` : "A group this message mentioned"} is no longer a group you can mention, so it wasn't sent.`,
       stale.map(({ id, handle }) =>
         Object.freeze({ id, ...(handle !== undefined ? { handle } : {}) }),
       ),
     );
-  return chosen.map(({ id, handle }) => {
-    const named = handle ? `@${handle}` : "A group you mentioned";
-    if (
+  // A handle another mentionable group now carries names neither: like a
+  // group that stopped being mentionable, its chip can only become text.
+  const shared = chosen.filter(
+    ({ id, handle }) =>
       handle !== undefined &&
       [...metadata].some(
         ([other, event]) =>
           other !== id && handleOf(event)?.toLowerCase() === handle,
-      )
-    )
-      throw new GroupMentionError(
-        `${named} no longer names just one group. Remove it to send.`,
-      );
+      ),
+  );
+  const [firstShared] = shared;
+  if (firstShared)
+    throw new GroupMentionError(
+      `@${firstShared.handle} now names more than one group, so it wasn't sent.`,
+      shared.map(({ id, handle }) =>
+        Object.freeze({
+          id,
+          ...(handle !== undefined ? { handle } : {}),
+          reason: "shared" as const,
+        }),
+      ),
+    );
+  return chosen.map(({ id, handle }) => {
     const roster = rosters.get(id);
     if (!roster)
       throw new GroupMentionError(
