@@ -371,7 +371,7 @@ describe("reminder writes and reconciliation", () => {
       notBefore: 500,
       note: "  Call back\nafter lunch ",
     });
-    await h.model.capability.edit("r1", { note: " " });
+    await h.model.capability.edit("r1", { notBefore: undefined, note: " " });
     expect(h.signed).toEqual([
       {
         d: "r1",
@@ -397,10 +397,13 @@ describe("reminder writes and reconciliation", () => {
     const h = harness();
     await h.model.capability.refresh();
     const id = await h.model.capability.create(undefined, 400, "Buy milk");
-    await expect(h.model.capability.edit(id, { note: "" })).rejects.toThrow(
-      "needs a message or a note",
-    );
-    await h.model.capability.edit(id, { note: "Buy oat milk" });
+    await expect(
+      h.model.capability.edit(id, { notBefore: undefined, note: "" }),
+    ).rejects.toThrow("needs a message or a note");
+    await h.model.capability.edit(id, {
+      notBefore: undefined,
+      note: "Buy oat milk",
+    });
     expect(h.signed).toHaveLength(2);
     expect(
       h.model.capability.snapshot().reminders.find((r) => r.id === id),

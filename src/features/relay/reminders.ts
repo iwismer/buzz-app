@@ -82,14 +82,15 @@ export type Reminders = Readonly<{
     guard?: WriteGuard,
   ): Promise<void>;
   /** Makes a reminder pending with this due time (undated when undefined)
-   * and note, in one write. A blank note removes it, except that an item
-   * without a message keeps needing one. It keeps its label, read when the
-   * write runs, so one filed meanwhile stays. */
+   * and note, in one write; both are required, since each replaces the
+   * item's own. A blank note removes it, except that an item without a
+   * message keeps needing one. It keeps its label, read when the write runs,
+   * so one filed meanwhile stays. */
   edit(
     id: string,
     change: Readonly<{
-      notBefore?: number | undefined;
-      note?: string | undefined;
+      notBefore: number | undefined;
+      note: string | undefined;
     }>,
     guard?: WriteGuard,
   ): Promise<void>;

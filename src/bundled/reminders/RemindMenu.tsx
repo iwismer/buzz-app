@@ -43,7 +43,7 @@ async function changeForMessage(
   const update = (id: string) =>
     note === undefined
       ? reminders.snooze(id, notBefore)
-      : reminders.edit(id, change);
+      : reminders.edit(id, { notBefore, note });
   const state = reminders.snapshot();
   const saved = savedForMessages(state).get(message.id);
   const closed = closedForMessage(state, message.id);
