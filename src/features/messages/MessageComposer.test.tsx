@@ -19156,6 +19156,23 @@ function groupChips(
       });
       fireEvent.keyDown(h.input(), { key: "Enter" });
     },
+    /** Types `@` and `query` after the draft and picks `person`. */
+    async mention(query: string, person: MentionRecipient) {
+      h.input().focus();
+      await h.user.keyboard(`@${query}`);
+      act(() => {
+        publishes.at(-1)?.({
+          items: [
+            {
+              id: person.pubkey,
+              label: `@${person.name}`,
+              edit: { mention: person },
+            },
+          ],
+        } as unknown as CompletionResult);
+      });
+      fireEvent.keyDown(h.input(), { key: "Enter" });
+    },
   };
 }
 const designGroup = (members: readonly string[]): ChannelSummary => ({
@@ -19226,6 +19243,53 @@ it("refuses to send a group chip it can't check, or whose current members pass 3
     "A message can notify at most 32 people, counting everyone in the groups it mentions.",
   );
   expect(over.h.messages.send).not.toHaveBeenCalled();
+});
+
+it("counts only notified people toward 32: an outside person left as a reference doesn't push a full group over", async () => {
+  const full = Array.from({ length: 32 }, (_, n) =>
+    n.toString(16).padStart(64, "c"),
+  );
+  const add = vi.fn(async () => {});
+  const g = groupChips(async () => [designGroup(full)], { add });
+  g.pick("Look @des");
+  await g.mention("Hon", first);
+  // Switched off, Honey goes out as a reference and notifies no one.
+  expect(
+    await screen.findByRole("switch", { name: "Add Honey when I send" }),
+  ).not.toBeChecked();
+  g.h.submit();
+  await waitFor(() => expect(g.h.messages.send).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(add).not.toHaveBeenCalled();
+  expect(g.h.messages.send.mock.calls[0]?.[2]).toEqual([]);
+  expect(g.h.messages.send.mock.calls[0]?.at(-1)).toEqual([first.pubkey]);
+  expect(g.signed()).toEqual([
+    {
+      id: g.id,
+      handle: "design",
+      members: expect.arrayContaining(full),
+    },
+  ]);
+  expect(g.signed()[0]?.members).toHaveLength(32);
+});
+
+it("refuses a full group plus an outside person switched on before adding anyone", async () => {
+  const full = Array.from({ length: 32 }, (_, n) =>
+    n.toString(16).padStart(64, "c"),
+  );
+  const add = vi.fn(async () => {});
+  const g = groupChips(async () => [designGroup(full)], { add });
+  g.pick("Look @des");
+  await g.mention("Hon", first);
+  fireEvent.click(
+    await screen.findByRole("switch", { name: "Add Honey when I send" }),
+  );
+  g.h.submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "A message can notify at most 32 people, counting everyone in the groups it mentions.",
+  );
+  expect(add).not.toHaveBeenCalled();
+  expect(g.h.messages.send).not.toHaveBeenCalled();
 });
 
 it("turns a group that stopped being mentionable into text at send, keeping the draft, and the next send carries no group", async () => {

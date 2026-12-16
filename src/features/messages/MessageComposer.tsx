@@ -4137,8 +4137,8 @@ function Composer({
           "Only your available agents can be mentioned in Solo chats. Remove the unavailable recipient and retry.",
         );
       // Each group chip is checked against the relay now: still a mentionable
-      // group with that handle, named by no other, and its current members
-      // count with the recipients toward the 32 a message may notify.
+      // group with that handle, named by no other. Its current members count
+      // toward the 32 a message may notify once recipients are resolved.
       let groups: readonly VerifiedGroupMention[] = [];
       if (captured.groups?.length) {
         if (submission)
@@ -4151,10 +4151,6 @@ function Composer({
           read: fullSession(session)?.channels.readGroupMentions,
           signal: attempt.signal,
         });
-        checkRecipientLimit(
-          capturedRecipients.map((p) => p.pubkey),
-          groups,
-        );
         if (valueRef.current !== captured) return;
       }
       if (submission) {
@@ -4229,7 +4225,30 @@ function Composer({
           const dm = channel.channelType === "dm";
           const addsAgents =
             dm && directMessageAddsAgents(session, channel, fixedDm);
-          if (bring.length && (!dm || addsAgents)) {
+          const bringsAgents = bring.length > 0 && (!dm || addsAgents);
+          // Who the message notifies is known before anyone joins: refuse a
+          // send over the limit while no one has been added for it.
+          if (groups.length) {
+            // Switches stay as decided while the decision is read.
+            setSending(true);
+            setError(undefined);
+            const brought = new Set(
+              bringsAgents ? bring.map((agent) => agent.pubkey) : [],
+            );
+            const kept = await outside.references(
+              named.filter(
+                (person) =>
+                  !channel.members?.includes(person.pubkey) &&
+                  !brought.has(person.pubkey),
+              ),
+              attempt.signal,
+            );
+            checkRecipientLimit(
+              recipients.filter((key) => !kept.includes(key)),
+              groups,
+            );
+          }
+          if (bringsAgents) {
             setSending(true);
             setError(undefined);
             const brought = await bringing.prepare(
@@ -4270,6 +4289,9 @@ function Composer({
           recipients = recipients.filter((key) => !references.includes(key));
         }
       }
+      // Again once references drop out (a reference notifies no one), for
+      // the paths that add no one before this.
+      if (groups.length) checkRecipientLimit(recipients, groups);
       attempt.signal.throwIfAborted();
       if (sendingFiles().some((item) => item.status === "error")) return;
       if (
