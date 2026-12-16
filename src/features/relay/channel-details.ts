@@ -5,6 +5,7 @@ import type { ChannelQueries, ChannelSummary } from "./contracts";
 import { retryRead } from "./read-retry";
 import type { RelayWriter } from "./transport";
 import type { RelayEvent } from "./events";
+import { decidedFrom, type HeldAnswer } from "./held-answer";
 import { PublishRejected } from "./outbox";
 import { lifecycleChannelId } from "./channel-lifecycle-protocol";
 import {
@@ -94,6 +95,7 @@ export function createChannelDetails({
   viewer,
   relayAuthor,
   rosterSigner,
+  held,
   canAccess,
   acceptDiscovery,
 }: {
@@ -110,6 +112,9 @@ export function createChannelDetails({
   rosterSigner?:
     | ((id: string, signal?: AbortSignal) => Promise<string>)
     | undefined;
+  /** What discovery holds for a channel's roster, to decide from after a
+   * response was applied; without it the response itself decides. */
+  held?: HeldAnswer | undefined;
   canAccess(id: string): boolean;
   acceptDiscovery(events: readonly RelayEvent[]): void;
 }) {
@@ -200,7 +205,13 @@ export function createChannelDetails({
     assertAccess(id);
     if (events.some((event) => ![39000, 39001, 39002].includes(event.kind)))
       throw new Error("Unexpected channel details response.");
-    return detailsSettings(events, id, viewer, relayAuthor, signer);
+    return detailsSettings(
+      decidedFrom(held, acceptDiscovery, id, signer, events),
+      id,
+      viewer,
+      relayAuthor,
+      signer,
+    );
   }
   async function confirm(
     id: string,

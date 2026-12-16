@@ -1777,6 +1777,17 @@ export function createRelaySession(
   // has no signer yet, and these report the change as unconfirmed.
   const rosterSigner = (id: string, signal?: AbortSignal) =>
     settledSigner(id, signal, false);
+  // What discovery holds for a channel's roster after a response was applied,
+  // for the readers that decide from it.
+  // Only where a channel can have an authority: elsewhere the response a read
+  // returns is the relay's own list, and what it says is applied as before.
+  const nipMa = transport?.membershipAuthority === true;
+  const heldRoster = (id: string) => {
+    const answer = channels.queries.membership?.(id);
+    return answer
+      ? { status: answer.status, roster: channels.appliedRoster(id) }
+      : undefined;
+  };
   const details = createChannelDetails({
     reader: transport && !options.cachedOnly ? requests.reader : undefined,
     writer: transport?.channelDetails,
@@ -1784,6 +1795,7 @@ export function createRelaySession(
     viewer: transport?.viewer ?? "",
     relayAuthor: transport?.relayAuthor ?? "",
     rosterSigner,
+    held: nipMa ? heldRoster : undefined,
     canAccess: (id) => !closed && channels.canParticipate(id),
     acceptDiscovery: (events) => channels.acceptDiscovery(events),
   });
@@ -1793,6 +1805,7 @@ export function createRelaySession(
     viewer: transport?.viewer ?? "",
     relayAuthor: transport?.relayAuthor ?? "",
     rosterSigner,
+    held: nipMa ? heldRoster : undefined,
     canAccess: (id) => !closed && channels.canParticipate(id),
     acceptDiscovery: (events) => channels.acceptDiscovery(events),
     removed: (id) => {
@@ -1807,6 +1820,7 @@ export function createRelaySession(
     viewer: transport?.viewer ?? "",
     relayAuthor: transport?.relayAuthor ?? "",
     rosterSigner,
+    held: nipMa ? heldRoster : undefined,
     canAccess: (id) =>
       !closed && !revoking && !cacheClearing && canReadRemote(id),
     acceptDiscovery: (events) => channels.acceptDiscovery(events),

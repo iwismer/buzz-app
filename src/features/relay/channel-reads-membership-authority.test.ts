@@ -247,3 +247,115 @@ it("joins when the next authority's list doesn't list the viewer, though the old
     owner.dispose();
   }
 });
+
+// A response is applied before anything is decided from it, and what is decided
+// reads what discovery took. A roster it refused (the wrong community, say) is
+// unconfirmed, never a "yes" that suppresses a join or grants a permission.
+const COMMUNITY = "55555555-5555-4555-8555-555555555555";
+const OTHER_COMMUNITY = "66666666-6666-4666-8666-666666666666";
+const channelMetadata = (extra: readonly string[][] = []) =>
+  metadata(relay, id, "open", 1_700_000_050, [
+    ["public"],
+    ["t", "stream"],
+    ["membership_authority", authority.pubkey],
+    ["community", COMMUNITY],
+    ...extra,
+  ]);
+const communityRoster = (
+  created_at: number,
+  community: string,
+  members: readonly [string, string][],
+) =>
+  signed(authority, {
+    kind: 39002,
+    content: "",
+    created_at,
+    tags: [
+      ["d", id],
+      ["t", "stream"],
+      ["P", authority.pubkey],
+      ["community", community],
+      ["p", authority.pubkey, "", "owner"],
+      ...members.map(([key, role]) => ["p", key, "", role]),
+    ],
+  });
+
+it("joins when the only list naming the viewer is one discovery refused", async () => {
+  let served: RelayEvent[] = [channelMetadata()];
+  const sign = vi.fn(async (template: Parameters<typeof signed>[1]) =>
+    signed(viewer, template),
+  );
+  const publish = vi.fn(async () => {});
+  const owner = createRelaySession({
+    viewer: viewer.pubkey,
+    relayAuthor: relay.pubkey,
+    membershipAuthority: true,
+    media: () => undefined,
+    channelLifecycle: { sign, publish },
+    query: async (filters) =>
+      filters.flatMap((filter) =>
+        served
+          .filter((event) => matchesEvent(event, filter))
+          .slice(0, filter.limit),
+      ),
+  });
+  try {
+    await owner.session.channels.resolve?.([id]);
+    // The authority's list names the viewer, for another community: discovery
+    // refuses it, so "already a member" is unconfirmed.
+    served = [
+      channelMetadata(),
+      communityRoster(1_700_000_100, OTHER_COMMUNITY, [
+        [viewer.pubkey, "member"],
+      ]),
+    ];
+    owner.session.channelLifecycle?.run("join", id).catch(() => {});
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
+  } finally {
+    owner.dispose();
+  }
+});
+
+it("won't load a channel's permissions from a list discovery refused", async () => {
+  let rejected = false;
+  const mine: [string, string][] = [[viewer.pubkey, "admin"]];
+  const served = () => [
+    channelMetadata(),
+    signed(relay, {
+      kind: 39001,
+      content: "",
+      tags: [
+        ["d", id],
+        ["p", authority.pubkey, "owner"],
+        ["p", viewer.pubkey, "admin"],
+      ],
+    }),
+    rejected
+      ? communityRoster(1_700_000_200, OTHER_COMMUNITY, mine)
+      : communityRoster(1_700_000_100, COMMUNITY, mine),
+  ];
+  const owner = createRelaySession({
+    viewer: viewer.pubkey,
+    relayAuthor: relay.pubkey,
+    membershipAuthority: true,
+    media: () => undefined,
+    query: async (filters) =>
+      filters.flatMap((filter) =>
+        served()
+          .filter((event) => matchesEvent(event, filter))
+          .slice(0, filter.limit),
+      ),
+  });
+  const channels = owner.session.channels;
+  try {
+    channels.ensureList();
+    await vi.waitFor(() => expect(channels.list().channels).toHaveLength(1));
+    await expect(owner.session.channelDetails?.load(id)).resolves.toBeDefined();
+    rejected = true;
+    await expect(owner.session.channelDetails?.load(id)).rejects.toThrow(
+      /changing/,
+    );
+  } finally {
+    owner.dispose();
+  }
+});

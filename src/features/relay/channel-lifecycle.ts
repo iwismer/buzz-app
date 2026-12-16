@@ -8,6 +8,7 @@ import { retryRead } from "./read-retry";
 import { yieldToHost } from "./yield";
 import { hasTag, newer, type ReadFilter, type RelayEvent } from "./events";
 import { openMetadata } from "./discovery";
+import { decidedFrom, settledRoster, type HeldAnswer } from "./held-answer";
 import { FRESH_FOR } from "./store";
 import {
   channelTypeTag,
@@ -90,6 +91,7 @@ export function createChannelLifecycle({
   viewer,
   relayAuthor,
   rosterSigner,
+  held,
   canAccess,
   acceptDiscovery,
   removed,
@@ -106,6 +108,9 @@ export function createChannelLifecycle({
   rosterSigner?:
     | ((id: string, signal?: AbortSignal) => Promise<string>)
     | undefined;
+  /** What discovery holds for a channel's roster, to decide from after a
+   * response was applied; without it the response itself decides. */
+  held?: HeldAnswer | undefined;
   canAccess(id: string): boolean;
   acceptDiscovery(events: readonly RelayEvent[]): void;
   removed(id: string): void;
@@ -228,9 +233,14 @@ export function createChannelLifecycle({
   ) {
     assertAccess(id);
     const signer = rosterSigner ? await rosterSigner(id, signal) : relayAuthor;
-    const events =
+    const read3 =
       records ??
       (await read([39000, 39001, 39002], id, signal, false, strong, signer));
+    // Permissions come from the roster discovery holds once the response is
+    // applied; a refused or changing answer is unconfirmed, not a "no".
+    const events = records
+      ? read3
+      : decidedFrom(held, acceptDiscovery, id, signer, read3);
     assertAccess(id);
     const settings = lifecycleSettings(events, id, viewer, relayAuthor, signer);
     const metadata = lifecycleRecord(events, 39000, id, relayAuthor);
@@ -483,18 +493,32 @@ export function createChannelLifecycle({
           // settings cannot authorize it. Fresh signed metadata must still
           // say public; a current roster entry means there is nothing to send.
           const joined = async () => {
+            // A channel whose signer can't be settled (discovery refused newer
+            // evidence, or a handoff is being followed) has no confirmed
+            // membership: the join is a request the channel's authority
+            // decides, so it is still sent, never skipped as "already a member".
             const signer = rosterSigner
-              ? await rosterSigner(id, signal)
+              ? await rosterSigner(id, signal).catch((error: unknown) => {
+                  if (signal.aborted) throw error;
+                  return undefined;
+                })
               : relayAuthor;
             const [metadata, roster] = await Promise.all([
               read([39000], id, signal),
-              read([39002], id, signal, true, false, signer),
+              signer
+                ? read([39002], id, signal, true, false, signer)
+                : Promise.resolve([] as readonly RelayEvent[]),
             ]);
             const channel = lifecycleRecord(metadata, 39000, id, relayAuthor);
-            const membership = lifecycleRecord(roster, 39002, id, signer);
-            if (membership && hasTag(membership, "p", viewer)) {
+            const membership = signer
+              ? lifecycleRecord(roster, 39002, id, signer)
+              : undefined;
+            if (signer && membership && hasTag(membership, "p", viewer)) {
               acceptDiscovery(channel ? [channel, membership] : [membership]);
-              return true;
+              // "Already listed" is what discovery took: a list it refused (the
+              // wrong community, its budget) doesn't suppress the join.
+              const taken = held ? settledRoster(held, id, signer) : membership;
+              if (taken && hasTag(taken, "p", viewer)) return true;
             }
             if (
               !channel ||
@@ -613,7 +637,8 @@ export function createChannelLifecycle({
               const roster = lifecycleRecord(events, 39002, id, signer);
               if (roster && hasTag(roster, "p", viewer)) {
                 acceptDiscovery([roster]);
-                return;
+                const taken = held ? settledRoster(held, id, signer) : roster;
+                if (taken && hasTag(taken, "p", viewer)) return;
               }
             } else {
               const kind = action === "leave" ? 39002 : 39000;

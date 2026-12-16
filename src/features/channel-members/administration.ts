@@ -3,6 +3,7 @@ import type { RelayReader } from "../relay/reader";
 import { retryRead } from "../relay/read-retry";
 import type { ReadTransport } from "../relay/transport";
 import { newer, type RelayEvent } from "../relay/events";
+import { decidedFrom, type HeldAnswer } from "../relay/held-answer";
 import { attestedOwner } from "../agents/owner-attestation";
 import { foldProfiles } from "../relay/profiles";
 import { PublishRejected } from "../relay/outbox";
@@ -54,6 +55,7 @@ export function createMemberAdministration({
   viewer,
   relayAuthor,
   rosterSigner,
+  held,
   canAccess,
   acceptDiscovery,
 }: {
@@ -68,6 +70,9 @@ export function createMemberAdministration({
   rosterSigner?:
     | ((id: string, signal?: AbortSignal) => Promise<string>)
     | undefined;
+  /** What discovery holds for a channel's roster, to decide from after a
+   * response was applied; without it the response itself decides. */
+  held?: HeldAnswer | undefined;
   canAccess(id: string): boolean;
   acceptDiscovery(events: readonly RelayEvent[]): void;
 }) {
@@ -106,10 +111,12 @@ export function createMemberAdministration({
     );
     signal.throwIfAborted();
     assertAccess(id);
+    // Roles come from the roster discovery holds once the response is applied.
+    const decided = decidedFrom(held, acceptDiscovery, id, signer, events);
     return {
-      events,
+      events: decided,
       authority: memberAuthority(
-        events,
+        decided,
         id,
         viewer,
         relayAuthor,
