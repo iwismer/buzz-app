@@ -48,10 +48,10 @@ html[data-keyboard-navigation] .link:focus-visible {
 }
 /* Named by a reference only, so the message didn't notify them: the composer's
    muted chip (chips.css), a dashed outline instead of the fill. The keyboard
-   focus ring above still replaces it. */
-
+   focus ring above still replaces it. It stays grey on hosts with their own
+   pairing too, such as your own bubble, so it never reads as a notification. */
 [data-mention-kind][data-mention-reference].link {
-  --link-text: var(--mention-text, var(--text-metadata));
+  --link-text: var(--text-metadata);
   --link-fill: transparent;
   outline: 1px dashed var(--border-prominent);
   outline-offset: -1px;
