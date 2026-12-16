@@ -2717,6 +2717,8 @@ function RelayedMessageRow(props: InternalMessageRowProps) {
   const source = row.relayedFrom;
   const references = props.references ?? session;
   const [open, setOpen] = useState(false);
+  // Same readable count as the thread control; the raw total still opens it.
+  const readReplyCount = row.replyCount - (row.agentReplyCount ?? 0);
   const keepMounted = props.keepMounted;
   useEffect(() => {
     if (open) return keepMounted?.(row.id);
@@ -2797,7 +2799,7 @@ function RelayedMessageRow(props: InternalMessageRowProps) {
                 ref={trigger}
                 data-buzz-ui=""
                 className={styles.relayedTrigger}
-                aria-label={`${agent.name}${chatLabel ? ` from ${chatLabel}` : ""}: ${preview}${row.edited ? " (edited)" : ""}${row.replyCount > 0 ? `, ${row.replyCount === 1 ? "1 reply" : `${row.replyCount} replies`}` : ""}, ${formatFullTimestamp(row.createdAt)}`}
+                aria-label={`${agent.name}${chatLabel ? ` from ${chatLabel}` : ""}: ${preview}${row.edited ? " (edited)" : ""}${readReplyCount > 0 ? `, ${readReplyCount === 1 ? "1 reply" : `${readReplyCount} replies`}` : ""}, ${formatFullTimestamp(row.createdAt)}`}
               />
               <span className={styles.relayedAvatar} aria-hidden="true">
                 <AgentAvatar
@@ -2850,11 +2852,11 @@ function RelayedMessageRow(props: InternalMessageRowProps) {
                 </span>
               )}
               {/* Opening the line shows the thread control and its unread cue. */}
-              {!open && row.replyCount > 0 && (
+              {!open && readReplyCount > 0 && (
                 <span className={styles.relayedSubtle} aria-hidden="true">
-                  {row.replyCount === 1
+                  {readReplyCount === 1
                     ? "1 reply"
-                    : `${row.replyCount} replies`}
+                    : `${readReplyCount} replies`}
                 </span>
               )}
               <span className={styles.relayedTime} aria-hidden="true">

@@ -8093,6 +8093,39 @@ it("draws a verified relayed message as its agent's quiet line, never the signer
       }),
     ).toBeVisible();
     expect(screen.getByText("2 replies")).toBeVisible();
+    // Agent-audience replies stay out of the collapsed line's count.
+    view.rerender(
+      <MessageRow
+        {...props}
+        row={{
+          ...relayed(true, "source"),
+          replyCount: 15,
+          agentReplyCount: 13,
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: `Zerk from #rebase: Rebase on main, 2 replies, ${when}`,
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("2 replies")).toBeVisible();
+    view.rerender(
+      <MessageRow
+        {...props}
+        row={{
+          ...relayed(true, "source"),
+          replyCount: 15,
+          agentReplyCount: 15,
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: `Zerk from #rebase: Rebase on main, ${when}`,
+      }),
+    ).toBeVisible();
+    expect(screen.queryByText(/repl(y|ies)/)).toBeNull();
     // A chat the reader is not in stays unnamed.
     view.rerender(<MessageRow {...props} row={relayed(true, "elsewhere")} />);
     expect(
