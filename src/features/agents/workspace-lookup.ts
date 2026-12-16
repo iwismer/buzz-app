@@ -42,6 +42,10 @@ export function workspaceLookups(
     /** Whether it may read to settle the channel. */
     read: boolean,
   ) => Promise<string>,
+  /** Whether the viewer's discovery holds `key` as a member of `channel`,
+   * where a channel can have an authority: membership is what it took, once
+   * the channel is settled, not what a raw list says. */
+  listed?: (channel: string, key: string) => boolean,
 ) {
   const query = async (
     filters: readonly object[],
@@ -69,6 +73,8 @@ export function workspaceLookups(
     event.kind === 39002 &&
     hasTag(event, "p", agent);
 
+  const ownerListed = (channel: string, roster: RelayEvent) =>
+    listed ? listed(channel, owner) : hasTag(roster, "p", owner);
   const regional = (event: RelayEvent) =>
     regionLabels(channelIdentity(event).labels).length > 0;
 
@@ -141,7 +147,7 @@ export function workspaceLookups(
         if (regional(event)) continue;
         const open = openMetadata(event);
         const roster = members.get(channel);
-        if (!open && (!roster || !hasTag(roster, "p", owner))) continue;
+        if (!open && (!roster || !ownerListed(channel, roster))) continue;
         const listed = open && !event.tags.some(([key]) => key === "unlisted");
         if (!listed && !members.has(channel)) continue;
         const archived = event.tags.some(([key]) => key === "archived");
@@ -188,7 +194,7 @@ export function workspaceLookups(
       if (
         !openMetadata(metadata) &&
         !rosters.some(
-          (event) => isMember(event, signedBy) && hasTag(event, "p", owner),
+          (event) => isMember(event, signedBy) && ownerListed(channel, event),
         )
       )
         return null;

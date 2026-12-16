@@ -24356,6 +24356,11 @@ it.each([
     ];
     Object.assign(f.session, {
       membershipAuthority: supported ? true : undefined,
+      // What the viewer's discovery holds once it took the authority's list.
+      channels: {
+        ...f.session.channels,
+        get: () => ({ members: [bot, viewer] }),
+      },
       snapshotRead: vi.fn(async (filters: readonly ReadFilter[]) =>
         events.filter((item) =>
           filters.some(
@@ -24382,6 +24387,61 @@ it.each([
     }
   },
 );
+
+it("won't file a conversation by a roster the viewer's discovery doesn't hold", async () => {
+  const f = await setup();
+  const { assign } = workspaceSession(f, []);
+  const relayKey = "f".repeat(64);
+  const membership = "a".repeat(64);
+  const d = ["d", "chat"];
+  const events = [
+    event("meta", {
+      kind: 39000,
+      pubkey: relayKey,
+      tags: [
+        d,
+        ["t", "stream"],
+        ["private"],
+        ["membership_authority", membership],
+      ],
+    }),
+    // The raw list names the owner.
+    event("roster", {
+      kind: 39002,
+      pubkey: membership,
+      tags: [d, ["p", bot], ["p", viewer]],
+    }),
+  ];
+  Object.assign(f.session, {
+    membershipAuthority: true,
+    // Discovery is settled on the authority but holds no list naming the owner
+    // (it refused the one the relay returned).
+    channels: {
+      ...f.session.channels,
+      membership: () => ({ signer: membership, status: "settled" }),
+      get: () => ({ members: [bot] }),
+    },
+    snapshotRead: vi.fn(async (filters: readonly ReadFilter[]) =>
+      events.filter((item) =>
+        filters.some(
+          (filter) =>
+            filter.kinds?.includes(item.kind) &&
+            filter.authors?.includes(item.pubkey),
+        ),
+      ),
+    ),
+  });
+  await f.service.create({ type: "example/echo", name: "Echo" });
+  const handle = await handleOf(f.run, f.emit);
+  try {
+    await expect(handle.workspaces?.move("chat", "work")).rejects.toThrow(
+      "Your owner can't see",
+    );
+    expect(assign).not.toHaveBeenCalled();
+  } finally {
+    await f.ctx.fiber.dispose();
+  }
+});
 
 it("won't move a channel whose membership authority is changing", async () => {
   const f = await setup();
@@ -24480,6 +24540,7 @@ it("lists a workspace without reading to settle a filed channel, leaving out one
     membershipAuthority: true,
     channels: {
       ...f.session.channels,
+      get: () => ({ members: [bot, viewer] }),
       membership: (id: string) => ({
         signer: authority,
         status:

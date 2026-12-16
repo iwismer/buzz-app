@@ -119,6 +119,31 @@ describe("workspace lookups with a membership authority", () => {
     );
   });
 
+  it("decides the owner's membership from what discovery holds, not the raw list", async () => {
+    const lookups = (listed: boolean) =>
+      workspaceLookups(
+        filing,
+        agent,
+        owner,
+        relayKey.pubkey,
+        reader([metadata, roster(authorityKey)]),
+        true,
+        async () => authorityKey.pubkey,
+        () => listed,
+      );
+    // The raw list names the owner, but the viewer's discovery doesn't hold
+    // them (it refused that list): the channel isn't theirs to see.
+    expect(
+      (await lookups(false).conversations("work", false)).conversations,
+    ).toEqual([]);
+    await expect(lookups(false).locate(channel)).resolves.toBeNull();
+    expect(
+      (await lookups(true).conversations("work", false)).conversations.map(
+        ({ id }) => id,
+      ),
+    ).toEqual([channel]);
+  });
+
   it("ignores another signer's roster", async () => {
     for (const [signer, supported] of [
       [strangerKey, true],
