@@ -160,6 +160,10 @@ export type ComposerInputElement = HTMLDivElement & {
     range: { start: number; end: number },
     terminator?: string,
   ): boolean;
+  /** Turn the chips of these groups back into the `@handle` text they
+   * show. Outside undo history and allowed while sending; false when no such
+   * chip is in the draft. */
+  ungroupMentions(ids: readonly string[]): boolean;
   toggleFormat(format: ComposerFormat): void;
   insertLineBreak(kind?: "paragraph" | "hard"): boolean;
   /** Turn an emoticon such as `:D` that ends right at the caret into its

@@ -1849,6 +1849,37 @@ export function EditableInput({
       editor.focus();
       return true;
     };
+    /** A send refused these groups: their chips become the text they show,
+     * so the next send carries no `g` for them. Like a settle: outside
+     * history, while sending too, held under a composition. */
+    const ungroupMentions = (ids: readonly string[]): boolean => {
+      const chips = () =>
+        projection().tokens.filter((token) => {
+          const group = groupChip(token.node.attrs.group);
+          return !!group && ids.includes(group.id);
+        });
+      if (!chips().length) return false;
+      const apply = () => {
+        const found = chips();
+        if (!found.length) return false;
+        const tr = editor.state.tr;
+        for (const token of [...found].reverse())
+          tr.replaceWith(
+            token.from,
+            token.to,
+            composerSchema.text(token.node.attrs.source, token.node.marks),
+          );
+        editor.dispatch(
+          tr
+            .setMeta("composer-normalized", true)
+            .setMeta("addToHistory", false),
+        );
+        return true;
+      };
+      if (composing.current) void hold(apply);
+      else apply();
+      return true;
+    };
     /** True, or the reason shown by the host. The link must survive its context. */
     const insertResource = (value: ComposerResource): true | string => {
       if (!editable() || composing.current || editor.composing)
@@ -3610,6 +3641,7 @@ export function EditableInput({
       insertResource: { configurable: true, value: insertResource },
       insertToken: { configurable: true, value: insertToken },
       insertGroup: { configurable: true, value: insertGroup },
+      ungroupMentions: { configurable: true, value: ungroupMentions },
       toggleFormat: { configurable: true, value: toggleFormat },
       insertLineBreak: {
         configurable: true,

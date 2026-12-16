@@ -2467,6 +2467,10 @@ export function createRelaySession(
     try {
       await preflightMentions(event, groups, signal, waits);
     } catch (error) {
+      // A group that stopped being mentionable: read the directory again so
+      // the picker stops offering it.
+      if (error instanceof GroupMentionError && error.stale.length)
+        void groupMentions.ensure(true);
       throw rejected(error);
     }
     return () => {

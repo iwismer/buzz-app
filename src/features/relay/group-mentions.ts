@@ -95,8 +95,19 @@ export function signedGroupMentions() {
   return groups;
 }
 
-/** Group refusals a send shows as they are, keeping the draft. */
-export class GroupMentionError extends Error {}
+/** A group a send refused because it is no longer one anyone may mention:
+ * its id, and the handle its chip showed. */
+export type StaleGroupMention = Readonly<{ id: string; handle?: string }>;
+
+/** Group refusals a send shows as they are, keeping the draft. `stale` lists
+ * the groups refused for no longer being mentionable, if that is why. */
+export class GroupMentionError extends Error {
+  readonly stale: readonly StaleGroupMention[];
+  constructor(message: string, stale: readonly StaleGroupMention[] = []) {
+    super(message);
+    this.stale = stale;
+  }
+}
 
 /**
  * Checks groups against `found`, the relay's strong exact reads of their
@@ -132,14 +143,23 @@ export function checkGroupMentions(
       ? groupHandle(event)
       : undefined;
   const chosen = [...new Map(chips.map((chip) => [chip.id, chip])).values()];
-  return chosen.map(({ id, handle }) => {
-    const named = handle ? `@${handle}` : "A group you mentioned";
+  // Every group that stopped being mentionable is named at once, so a send
+  // that turns them into text needs no second refusal for another.
+  const stale = chosen.filter(({ id, handle }) => {
     const current = metadata.get(id);
     const now = current && handleOf(current);
-    if (!now || (handle !== undefined && now !== handle))
-      throw new GroupMentionError(
-        `${named} is no longer a group you can mention. Remove it to send.`,
-      );
+    return !now || (handle !== undefined && now !== handle);
+  });
+  const [first] = stale;
+  if (first)
+    throw new GroupMentionError(
+      `${first.handle ? `@${first.handle}` : "A group you mentioned"} is no longer a group you can mention. Remove it to send.`,
+      stale.map(({ id, handle }) =>
+        Object.freeze({ id, ...(handle !== undefined ? { handle } : {}) }),
+      ),
+    );
+  return chosen.map(({ id, handle }) => {
+    const named = handle ? `@${handle}` : "A group you mentioned";
     if (
       handle !== undefined &&
       [...metadata].some(

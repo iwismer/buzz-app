@@ -19060,6 +19060,7 @@ function groupChips(
   const empty: [] = [];
   const none = { snapshot: () => empty, subscribe: () => () => {} };
   const h = mount();
+  const ensure = vi.fn(async (_refresh?: boolean) => {});
   const viewer = "e".repeat(64);
   const roomList = {
     status: "ready",
@@ -19118,7 +19119,7 @@ function groupChips(
         available: true,
         snapshot: () => listed,
         subscribe: () => () => {},
-        ensure: async () => {},
+        ensure,
       },
       channels: {
         ...h.session.channels,
@@ -19137,6 +19138,7 @@ function groupChips(
     h,
     id,
     findGroups,
+    ensure,
     signed: () => signed,
     /** Types `text` and picks the group from the completion. */
     pick(text: string) {
@@ -19207,6 +19209,11 @@ it("refuses to send a group chip it can't check, or whose current members pass 3
   );
   expect(g.h.messages.send).not.toHaveBeenCalled();
   expect(g.h.input()).toHaveValue("Look @design ");
+  // A read failure keeps the chip.
+  expect(
+    within(g.h.input()).getByRole("img", { name: "Group @design" }),
+  ).toBeInTheDocument();
+  expect(g.ensure).not.toHaveBeenCalledWith(true);
   cleanup();
   // The directory knew one member; the relay has 33 now.
   const many = Array.from({ length: 33 }, (_, n) =>
@@ -19219,6 +19226,29 @@ it("refuses to send a group chip it can't check, or whose current members pass 3
     "A message can notify at most 32 people, counting everyone in the groups it mentions.",
   );
   expect(over.h.messages.send).not.toHaveBeenCalled();
+});
+
+it("turns a group that stopped being mentionable into text at send, keeping the draft, and the next send carries no group", async () => {
+  // Renamed since the picker listed it.
+  const g = groupChips(async () => [
+    { ...designGroup([first.pubkey]), handle: "crit" },
+  ]);
+  g.pick("Look @des");
+  g.h.submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "@design is no longer a group you can mention, so it's now plain text. Send again to send it without notifying the group.",
+  );
+  expect(g.h.messages.send).not.toHaveBeenCalled();
+  expect(g.h.input()).toHaveValue("Look @design ");
+  expect(
+    within(g.h.input()).queryByRole("img", { name: "Group @design" }),
+  ).toBeNull();
+  expect(g.ensure).toHaveBeenCalledWith(true);
+  g.h.submit();
+  await waitFor(() => expect(g.h.messages.send).toHaveBeenCalledTimes(1));
+  expect(g.h.messages.send.mock.calls[0]?.[1]).toBe("Look @design ");
+  expect(g.findGroups).toHaveBeenCalledTimes(1);
+  expect(g.signed()).toEqual([]);
 });
 
 it("adds a group-only message's missing people when switched on, before it publishes with no p tags", async () => {

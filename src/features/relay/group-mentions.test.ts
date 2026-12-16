@@ -4,6 +4,7 @@ import type { RelayEvent } from "./events";
 import {
   createGroupMentions,
   GROUP_DIRECTORY_FRESH_MS,
+  GroupMentionError,
   unambiguousGroups,
   verifyGroupMentions,
 } from "./group-mentions";
@@ -161,4 +162,31 @@ it("refuses a group whose read fails or finds no metadata or roster, that is no 
   ];
   for (const [found, refusal] of cases)
     await expect(checked(found)(chip)).rejects.toThrow(refusal);
+});
+
+it("names every group that is no longer mentionable, and no group for any other refusal", async () => {
+  const refusal = (promise: Promise<unknown>) =>
+    promise.then(
+      () => undefined,
+      (error: unknown) => error as GroupMentionError,
+    );
+  const stale = await refusal(
+    checked({
+      metadata: [metadata("a", "design", { off: true }), metadata("c", "ux")],
+      rosters: [roster("c", [member(1)])],
+    })([
+      { id: "c", handle: "ux" },
+      { id: "a", handle: "design" },
+      { id: "b", handle: "crit" },
+    ]),
+  );
+  expect(stale).toBeInstanceOf(GroupMentionError);
+  expect(stale?.stale).toEqual([
+    { id: "a", handle: "design" },
+    { id: "b", handle: "crit" },
+  ]);
+  const unread = await refusal(
+    checked(new Error("offline"))([{ id: "a", handle: "design" }]),
+  );
+  expect(unread?.stale).toEqual([]);
 });

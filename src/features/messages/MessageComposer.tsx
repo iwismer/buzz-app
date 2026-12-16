@@ -162,7 +162,9 @@ import { useOutsideGroupMembers } from "./useOutsideGroupMembers";
 import {
   signGroupMentions,
   checkRecipientLimit,
+  GroupMentionError,
   verifyGroupMentions,
+  type StaleGroupMention,
   type VerifiedGroupMention,
 } from "../relay/group-mentions";
 import { sendWithOwnerMentions } from "../relay/owner-mentions";
@@ -358,6 +360,15 @@ function notifyRecovered(
   byKey.set(key, recovered);
   for (const listener of recoveryListeners.get(session)?.get(key) ?? [])
     listener(recovered);
+}
+/** Why a send was refused after its stale group chips became text. */
+function staleGroupsMessage(stale: readonly StaleGroupMention[]) {
+  const named = stale.map((group) =>
+    group.handle ? `@${group.handle}` : "A group you mentioned",
+  );
+  return named.length === 1
+    ? `${named[0]} is no longer a group you can mention, so it's now plain text. Send again to send it without notifying the group.`
+    : `${named.join(", ")} are no longer groups you can mention, so they're now plain text. Send again to send them without notifying the groups.`;
 }
 function errorForRecovery(reason: unknown) {
   return reason instanceof Error
@@ -4858,8 +4869,26 @@ function Composer({
         restoreBeforeEdit();
       } else finishDraft(pending);
     } catch (reason) {
+      // A group that stopped being mentionable becomes plain text in the kept
+      // draft, so the next Send goes out without notifying it, and the
+      // directory is read again so the picker stops offering it.
+      const stale =
+        reason instanceof GroupMentionError && reason.stale.length
+          ? reason.stale
+          : undefined;
+      if (stale) {
+        void groupMentions?.ensure(true);
+        if (live.current && !attempt.signal.aborted)
+          input.current?.ungroupMentions(stale.map((group) => group.id));
+      }
       if (live.current && !attempt.signal.aborted)
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(
+          stale
+            ? staleGroupsMessage(stale)
+            : reason instanceof Error
+              ? reason.message
+              : String(reason),
+        );
     } finally {
       if (!handedOff) releaseAdded();
       admission.current = false;
