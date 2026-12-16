@@ -10,7 +10,7 @@ import type { IncomingListener } from "../relay/incoming";
 import { relayPartition } from "../relay/partition";
 import { LIVE_ALERT_WINDOW_SECONDS } from "../relay/unread";
 import type { RelaySession } from "../relay/session";
-import type { NotificationsService } from "./service";
+import type { NotificationEligibility, NotificationsService } from "./service";
 import { OWN_AGENT_MESSAGES } from "./preferences";
 import { messageNotificationText } from "./content";
 
@@ -231,6 +231,101 @@ export function bindMessageNotifications(
           const sender = message.workflowOwnerId
             ? () => "person" as const
             : () => check(author());
+          const decide = (): NotificationEligibility => {
+            if (
+              !valid() ||
+              Date.now() - message.createdAt * 1000 >
+                LIVE_ALERT_WINDOW_SECONDS * 1000
+            )
+              return false;
+            // Before any wait: a plugin quieting the conversation, or its
+            // mentions, meanwhile cancels the alert for good, as does
+            // anything else that leaves the message ineligible.
+            const attention = owned.unread.attention(
+              message.channelId,
+              message.messageId,
+            );
+            // The group's roster decides this candidate.
+            if (waitsForGroup && attention.groupPending) return "wait";
+            if (
+              attention.status === "ineligible" ||
+              owned.quietAgentIncoming(message, !!attention.mentioned)
+            )
+              return false;
+            if (category === "mention") {
+              const current = localSoloAgentReply(
+                localActivity,
+                message,
+                relayPartition(origin, viewer),
+              );
+              if (current === "reply") return false;
+              if (current === "pending") return "wait";
+            }
+            // The viewer's relay kept as its agent's mention is never the
+            // viewer's own: it waits on the agent's ownership and is dropped
+            // once that no longer verifies.
+            const relay = owned.quietRelayUnverified(message);
+            if (relay === "lost") return false;
+            if (relay === "wait") {
+              // An agent profile the cache dropped is read again once; still
+              // absent after that read, nothing can verify the relay.
+              const agent = message.relayedFrom;
+              return agent &&
+                !owned.profiles.snapshot().get(agent) &&
+                check(agent) === "person"
+                ? false
+                : "wait";
+            }
+            // Other people's agents never alert; the viewer's own agents
+            // alert unless "Messages from your agents" is off.
+            const from = sender();
+            if (from === "wait") return "wait";
+            if (
+              from === "other-agent" ||
+              (from === "own-agent" &&
+                notifications.snapshot().preferences.categories[
+                  OWN_AGENT_MESSAGES
+                ] === false)
+            )
+              return false;
+            const sync = owned.unread.sync();
+            // Explicit mentions bypass channel mute, as in the legacy policy —
+            // including p-tagged messages in DM channels, whose category is
+            // "direct". Unknown preferences must not briefly release ordinary
+            // alerts at startup; a display-only saved copy cannot cancel them.
+            if (!attention.mentioned) {
+              const preferences = owned.sidebarPreferences.snapshot();
+              if (
+                !preferences.cached &&
+                preferences.data?.muted.includes(message.channelId)
+              )
+                return false;
+              if (
+                preferences.status !== "ready" &&
+                preferences.status !== "unsupported"
+              )
+                return "wait";
+            }
+            const whileViewing =
+              notifications.snapshot().preferences.notifyWhileViewing;
+            if (
+              (!attention.pending && attention.category !== category) ||
+              (!whileViewing && attention.viewing)
+            )
+              return false;
+            if (
+              sync.status === "loading" ||
+              sync.status === "error" ||
+              (sync.capability !== "unsupported" &&
+                sync.completeness === "unknown") ||
+              attention.status === "unknown"
+            )
+              return "wait";
+            // The open view's reading dwell can mark the row read before
+            // presentation settles. With Notify while viewing, that read must
+            // not cancel the alert; a read row no longer in view stays quiet.
+            return attention.unread || (whileViewing && attention.viewing);
+          };
           void notifications.admit(
             category,
             labels[category],
@@ -259,104 +354,18 @@ export function bindMessageNotifications(
               },
             },
             valid,
+            // Only the claim's holder may alert. Another candidate waits
+            // rather than dropping out, and a holder that drops out before it
+            // shows releases the claim to the others.
             () => {
-              if (
-                !valid() ||
-                Date.now() - message.createdAt * 1000 >
-                  LIVE_ALERT_WINDOW_SECONDS * 1000
-              )
-                return false;
-              // Before any wait: a plugin quieting the conversation, or its
-              // mentions, meanwhile cancels the alert for good, as does
-              // anything else that leaves the message ineligible.
-              const attention = owned.unread.attention(
-                message.channelId,
-                message.messageId,
-              );
-              if (claimed && claimed !== category) return false;
-              // The group's roster decides this candidate.
-              if (waitsForGroup && attention.groupPending) return "wait";
-              if (
-                attention.status === "ineligible" ||
-                owned.quietAgentIncoming(message, !!attention.mentioned)
-              )
-                return false;
-              if (category === "mention") {
-                const current = localSoloAgentReply(
-                  localActivity,
-                  message,
-                  relayPartition(origin, viewer),
-                );
-                if (current === "reply") return false;
-                if (current === "pending") return "wait";
-              }
-              // The viewer's relay kept as its agent's mention is never the
-              // viewer's own: it waits on the agent's ownership and is dropped
-              // once that no longer verifies.
-              const relay = owned.quietRelayUnverified(message);
-              if (relay === "lost") return false;
-              if (relay === "wait") {
-                // An agent profile the cache dropped is read again once; still
-                // absent after that read, nothing can verify the relay.
-                const agent = message.relayedFrom;
-                return agent &&
-                  !owned.profiles.snapshot().get(agent) &&
-                  check(agent) === "person"
-                  ? false
-                  : "wait";
-              }
-              // Other people's agents never alert; the viewer's own agents
-              // alert unless "Messages from your agents" is off.
-              const from = sender();
-              if (from === "wait") return "wait";
-              if (
-                from === "other-agent" ||
-                (from === "own-agent" &&
-                  notifications.snapshot().preferences.categories[
-                    OWN_AGENT_MESSAGES
-                  ] === false)
-              )
-                return false;
-              const sync = owned.unread.sync();
-              // Explicit mentions bypass channel mute, as in the legacy policy —
-              // including p-tagged messages in DM channels, whose category is
-              // "direct". Unknown preferences must not briefly release ordinary
-              // alerts at startup; a display-only saved copy cannot cancel them.
-              if (!attention.mentioned) {
-                const preferences = owned.sidebarPreferences.snapshot();
-                if (
-                  !preferences.cached &&
-                  preferences.data?.muted.includes(message.channelId)
-                )
-                  return false;
-                if (
-                  preferences.status !== "ready" &&
-                  preferences.status !== "unsupported"
-                )
-                  return "wait";
-              }
-              const whileViewing =
-                notifications.snapshot().preferences.notifyWhileViewing;
-              if (
-                (!attention.pending && attention.category !== category) ||
-                (!whileViewing && attention.viewing)
-              )
-                return false;
-              if (
-                sync.status === "loading" ||
-                sync.status === "error" ||
-                (sync.capability !== "unsupported" &&
-                  sync.completeness === "unknown") ||
-                attention.status === "unknown"
-              )
-                return "wait";
-              // The open view's reading dwell can mark the row read before
-              // presentation settles. With Notify while viewing, that read must
-              // not cancel the alert; a read row no longer in view stays quiet.
-              const alerts =
-                attention.unread || (whileViewing && attention.viewing);
-              if (alerts) claimed ??= category;
-              return alerts && claimed === category;
+              const eligible = decide();
+              if (claimed && claimed !== category)
+                return eligible === false ? false : "wait";
+              if (eligible === false && claimed === category)
+                claimed = undefined;
+              if (eligible !== true) return eligible;
+              claimed ??= category;
+              return true;
             },
             () =>
               messageNotificationText(

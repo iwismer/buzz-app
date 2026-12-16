@@ -1250,6 +1250,53 @@ it.each(
   },
 );
 
+it("hands a group reply's alert to its mention when the roster lands while the thread alert waits to show", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
+  const h = await setup(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    true,
+  );
+  // The viewer's own conversation: the reply is thread attention at once.
+  const parent = message(h.viewer, "room", "mine", 1_779_999_990);
+  h.emit([parent], "replay");
+  let finish!: (permission: "granted") => void;
+  h.permission.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const live = message(h.peer, "room", "@team see", 1_780_000_000, [
+    ["e", parent.id, "", "reply"],
+    ["g", "team"],
+  ]);
+  h.emit([live], "live");
+  // The thread alert passed its checks and waits on the platform.
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  h.emit(
+    [
+      roster(h.relay, "team", [h.viewer.pubkey]),
+      metadata(h.relay, "team", "Team", 1_700_000_000, [
+        ["t", "group"],
+        ["handle", "team"],
+        ["mentionable"],
+      ]),
+    ],
+    "live",
+  );
+  await flush();
+  finish("granted");
+  await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+  await flush();
+  expect(h.show).toHaveBeenCalledOnce();
+  expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned");
+});
+
 it("explicit thread choices decide reply alerts; mentions still alert", async () => {
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", {
