@@ -25,6 +25,7 @@ import {
   signInAgain,
 } from "./session";
 import { createAgentClient } from "./agents/client";
+import { createHostedTools } from "./agents/hosted-tools";
 import { startTurnStatusRecovery } from "./agents/turn-status";
 import { RemoteAgents } from "./agents/RemoteAgents";
 import { builderlabType } from "./adapter-type";
@@ -216,6 +217,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
         </div>
       );
     };
+    const hostedTools = createHostedTools(agents);
     ctx.agents.register({
       ...builderlabType(
         agents,
@@ -223,6 +225,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
         ctx.relay,
         openIdentity,
         openSettings,
+        hostedTools.remote,
       ),
       // Settings manages the build's sign-in, so it can explain only that
       // sign-in's refusals; a community's own server gets no action.
@@ -246,6 +249,15 @@ export const apply: PluginModule["apply"] = (ctx) => {
       },
     });
     ctx.effect(() => () => stopProvider());
+    if (loginAvailable)
+      ctx.effect(() =>
+        hostedTools.start({
+          agents: ctx.agents,
+          relay: ctx.relay,
+          session: agentSession,
+          type: "block.builderlab/builderlab",
+        }),
+      );
     // Native validation stays in place; the dev transport uses a public
     // revision. Each community's decisions use its own sign-in server's
     // session.

@@ -13,6 +13,7 @@ import {
   ApiFailure,
 } from "../communities/api";
 import type { HostedAttention } from "../../../features/agents/types";
+import type { BuzzEvent, Template } from "../../../buzz-mcp/client";
 import type { LinkOutcomes } from "../link-outcomes";
 import { hostedAttention } from "./attention";
 import { managementTimestamp } from "../management-date";
@@ -62,6 +63,26 @@ const communityHost = (community: string) => {
     throw new Error(`The agent's community is not a URL: ${community}`);
   }
 };
+
+/** A hosted agent's plugin tool call, as Beekeeper hands it to its owner's
+ * app. `id` names the call across claims and restarts; `lease` is this
+ * claim's right to settle it, until `leaseExpiresAt`. */
+export type ToolCallClaim = Readonly<{
+  id: string;
+  turn: string;
+  channel: string;
+  /** Absent when the turn's conversation is the whole channel. */
+  root?: string;
+  name: string;
+  args: Readonly<Record<string, unknown>>;
+  lease: string;
+  /** When Beekeeper stops offering the call, in Unix milliseconds. */
+  deadline: number;
+  leaseExpiresAt: number;
+}>;
+/** Beekeeper names a community by its HTTPS origin in tool call routes. */
+const communityOrigin = (community: string) =>
+  `https://${communityHost(community)}`;
 
 export type RemoteAgentModel = Readonly<{
   id: string;
@@ -822,6 +843,113 @@ export function createAgentClient(
         ...agent,
         ...(intent.picture ? { picture: intent.picture } : {}),
       };
+    },
+    /** The agent's next plugin tool call that waits for this owner's app,
+     * if any. `claimId` names the attempt: repeat it when the answer was
+     * lost, and use a new one after an answer. A call whose lease ran out
+     * comes back under the same `id` with a new lease. */
+    async claimToolCall(
+      agent: Readonly<{ pubkey: string; community: string }>,
+      claimId: string,
+      signal: AbortSignal,
+    ): Promise<ToolCallClaim | undefined> {
+      const community = communityOrigin(agent.community);
+      const { claim } = await request(
+        "claim-hosted-review-call",
+        { community, pubkey: agent.pubkey, claim_id: claimId },
+        signal,
+      );
+      if (claim === null || claim === undefined) return undefined;
+      const row = claim as Record<string, unknown>;
+      const text = (value: unknown): value is string =>
+        typeof value === "string" && !!value;
+      const { args } = row;
+      if (
+        ![row.id, row.turn, row.channel, row.name, row.lease].every(text) ||
+        // A claim for another agent or community is never run as this one.
+        row.pubkey !== agent.pubkey ||
+        row.community !== community ||
+        (row.root !== null && row.root !== undefined && !text(row.root)) ||
+        !args ||
+        typeof args !== "object" ||
+        Array.isArray(args) ||
+        typeof row.deadline_ms !== "number" ||
+        typeof row.lease_expires_at_ms !== "number"
+      )
+        throw new Error("Builderlab returned an invalid tool call.");
+      return {
+        id: row.id as string,
+        turn: row.turn as string,
+        channel: row.channel as string,
+        ...(text(row.root) ? { root: row.root } : {}),
+        name: row.name as string,
+        args: args as Record<string, unknown>,
+        lease: row.lease as string,
+        deadline: row.deadline_ms,
+        leaseExpiresAt: row.lease_expires_at_ms,
+      };
+    },
+    /** Gives Beekeeper the call's result under `lease`. False when the lease
+     * no longer holds, as after it ran out or the agent's turn stopped: a
+     * later claim of the call, if any, settles it. Repeating a settlement
+     * whose answer was lost is safe. */
+    async settleToolCall(
+      agent: Readonly<{ pubkey: string; community: string }>,
+      call: Pick<ToolCallClaim, "id" | "lease">,
+      result: Readonly<{ text: string; isError: boolean }>,
+      signal: AbortSignal,
+    ): Promise<boolean> {
+      try {
+        await request(
+          "settle-hosted-review-call",
+          {
+            community: communityOrigin(agent.community),
+            pubkey: agent.pubkey,
+            id: call.id,
+            lease: call.lease,
+            result: result.text,
+            is_error: result.isError,
+          },
+          signal,
+        );
+        return true;
+      } catch (error) {
+        if ((error as { status?: unknown } | null)?.status === 409)
+          return false;
+        throw error;
+      }
+    },
+    /** Has Beekeeper sign `event` as the agent and post it once for
+     * `operation`: asked again with the same operation and event, it answers
+     * the first signed event and posts nothing more. Rejects while Beekeeper
+     * cannot yet confirm the post; ask again later with the same input. */
+    async publishToolMessage(
+      input: Readonly<{
+        pubkey: string;
+        community: string;
+        operation: string;
+        event: Template;
+      }>,
+      signal: AbortSignal,
+    ): Promise<BuzzEvent> {
+      const result = await request(
+        "publish-hosted-review-callback",
+        {
+          community: communityOrigin(input.community),
+          pubkey: input.pubkey,
+          operation: input.operation,
+          event: input.event,
+        },
+        signal,
+      );
+      const { event } = result;
+      if (result.status === "confirmed" && event && typeof event === "object")
+        return event as BuzzEvent;
+      if (result.status === "pending")
+        throw new BuilderlabUnavailable(
+          "Builderlab has not confirmed this message yet. Try again.",
+        );
+      throw new Error("Builderlab returned an invalid message result.");
     },
     async list(signal: AbortSignal): Promise<readonly RemoteAgent[]> {
       const result = await readRequest(

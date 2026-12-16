@@ -12,6 +12,7 @@ import {
 import type { AgentType } from "../../../features/agents/service";
 import type { RelayData } from "../../../features/relay/service";
 import type { AgentClient } from "../agents/client";
+import type { HostedTools } from "../agents/hosted-tools";
 import {
   clearRegistration,
   type RegistrationIntent,
@@ -33,6 +34,7 @@ export function builderlabType(
   relay: RelayData,
   openIdentity?: () => void,
   openSettings?: (section: string) => void,
+  tools?: HostedTools["remote"],
 ): AgentType {
   const scope = () => ({
     target: sessionTarget(session),
@@ -259,6 +261,7 @@ export function builderlabType(
         },
         subscribe: (listener) => session.subscribe(listener),
       },
+      ...(tools ? { tools } : {}),
       remove: ({ pubkey, signal }) =>
         pinned(signal, async (signal) => {
           await session.ensureSignedIn(signal);

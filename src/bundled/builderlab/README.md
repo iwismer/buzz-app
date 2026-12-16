@@ -92,6 +92,22 @@ starts sign-in when needed and continues after it succeeds. Both flows share
 an existing sign-in attempt. Deletion's wait has no cancellation control;
 disabling the plugin or closing Buzz also cancels it. Sign-out lives in
 Identity → Organization sign-in, because community sign-in shares the session.
+
+`agents/hosted-tools.ts` runs a hosted agent's plugin tool calls in the
+owner's open app. Beekeeper holds each call until the signed-in owner's app
+claims it; the app reports the claim to Agents (`callHostedTool`), which runs
+the tool as the agent, and settles the result under the claim's lease. A call
+keeps its id across claims and restarts. A claim repeated while the tool runs
+joins that run; one repeated after a lease ran out or Buzz restarted runs the
+tool again under the same id, so its posts keep their operations. A tool's
+message is
+signed and posted by Beekeeper under an operation id: asked again with the
+same one, Beekeeper answers the first signed event, also after the call's
+lease ended. Beekeeper names the tools its agents may call; the tool's plugin
+must also allow hosted agents. The app asks for calls only while signed in
+with a connected community, for the first two minutes and then while one of
+the agent's turns is in view. A server without these routes is not asked
+again for that sign-in.
 Beekeeper accepts an owner proof only from the Buzz key bound to the signed-in
 Builderlab account. After sign-in, and again before each activation, the plugin
 checks `/v1/buzz/nostr-identities/current` and binds an unbound account to this

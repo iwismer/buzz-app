@@ -1179,3 +1179,105 @@ it("exhausts Builderlab reads once and cancels the same backoff on account chang
     vi.useRealTimers();
   }
 });
+
+it("claims, settles and posts a hosted tool call through the owner's session", async () => {
+  const h = await fixture();
+  const agent = {
+    pubkey: row.agent_pubkey,
+    community: "wss://community.example",
+  };
+  const claim = {
+    id: "call-1",
+    turn: "turn-1",
+    pubkey: agent.pubkey,
+    community: "https://community.example",
+    channel: "channel-1",
+    root: null,
+    name: "example_tool",
+    args: { action: "report" },
+    lease: "lease-1",
+    deadline_ms: 1800000120000,
+    lease_expires_at_ms: 1800000030000,
+  };
+  const sent = () => {
+    const [input] = vi.mocked(h.host.request).mock.lastCall ?? [];
+    return [input?.url.split("/").at(-1), JSON.parse(input?.body ?? "{}")];
+  };
+  vi.mocked(h.host.request).mockResolvedValueOnce(response({ claim }));
+  expect(await h.client.claimToolCall(agent, "claim-1", h.signal)).toEqual({
+    id: "call-1",
+    turn: "turn-1",
+    channel: "channel-1",
+    name: "example_tool",
+    args: { action: "report" },
+    lease: "lease-1",
+    deadline: 1800000120000,
+    leaseExpiresAt: 1800000030000,
+  });
+  expect(sent()).toEqual([
+    "claim-hosted-review-call",
+    {
+      community: "https://community.example",
+      pubkey: agent.pubkey,
+      claim_id: "claim-1",
+    },
+  ]);
+  vi.mocked(h.host.request).mockResolvedValueOnce(response({ claim: null }));
+  expect(await h.client.claimToolCall(agent, "claim-2", h.signal)).toBe(
+    undefined,
+  );
+  // A claim issued for another agent never runs as this one.
+  vi.mocked(h.host.request).mockResolvedValueOnce(
+    response({ claim: { ...claim, pubkey: "ef".repeat(32) } }),
+  );
+  await expect(
+    h.client.claimToolCall(agent, "claim-3", h.signal),
+  ).rejects.toThrow("invalid tool call");
+
+  const result = { text: "done", isError: false };
+  vi.mocked(h.host.request).mockResolvedValueOnce(response({ result: "done" }));
+  expect(await h.client.settleToolCall(agent, claim, result, h.signal)).toBe(
+    true,
+  );
+  expect(sent()).toEqual([
+    "settle-hosted-review-call",
+    {
+      community: "https://community.example",
+      pubkey: agent.pubkey,
+      id: "call-1",
+      lease: "lease-1",
+      result: "done",
+      is_error: false,
+    },
+  ]);
+  vi.mocked(h.host.request).mockResolvedValueOnce(response({}, 409));
+  expect(await h.client.settleToolCall(agent, claim, result, h.signal)).toBe(
+    false,
+  );
+
+  const post = {
+    ...agent,
+    operation: "message:example.plugin:operation-1",
+    event: { kind: 9, content: "Done", tags: [["h", "channel-1"]] },
+  };
+  const event = { ...post.event, id: "event-1", pubkey: agent.pubkey };
+  vi.mocked(h.host.request).mockResolvedValueOnce(
+    response({ status: "pending", event: null }),
+  );
+  await expect(h.client.publishToolMessage(post, h.signal)).rejects.toThrow(
+    "not confirmed",
+  );
+  vi.mocked(h.host.request).mockResolvedValueOnce(
+    response({ status: "confirmed", event }),
+  );
+  expect(await h.client.publishToolMessage(post, h.signal)).toEqual(event);
+  expect(sent()).toEqual([
+    "publish-hosted-review-callback",
+    {
+      community: "https://community.example",
+      pubkey: agent.pubkey,
+      operation: post.operation,
+      event: post.event,
+    },
+  ]);
+});
