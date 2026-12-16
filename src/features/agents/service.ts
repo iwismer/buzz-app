@@ -1167,6 +1167,12 @@ export class AgentsService extends Service implements Agents {
     this.sessionAdmissions = createSessionAdmissions(
       ctx,
       executionStorage(storage),
+      async (key, id) => {
+        const agent = this.agent(key);
+        if (!agent) return;
+        const event = await this.readParent(agent, id);
+        return event && (hasEventProof(event) ? event : eventDto(event));
+      },
     );
     this.executions = createAgentExecutions(ctx, executionStorage(storage));
     this.mentionPlacements = createMentionPlacements(ctx);
@@ -4478,6 +4484,21 @@ export class AgentsService extends Service implements Agents {
   private updateClassifier() {
     this.state = Object.freeze({ ...this.state });
     this.notify();
+  }
+  // Bound parent reads so one stuck lookup cannot hold up later mentions.
+  private async readParent(agent: Agent, parent: string) {
+    if (!this.native) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const [event] = await Promise.race([
+      this.native.query(agent, [{ ids: [parent], limit: 1 }]),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("The parent lookup timed out")),
+          PARENT_LOOKUP_MS,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+    return event;
   }
   /** The event's surroundings for the classifier, from what the app knows. */
   private async context(
