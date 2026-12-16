@@ -895,7 +895,7 @@ export function useConversationTabs({
         document.activeElement instanceof HTMLElement
           ? document.activeElement
           : null;
-      open(next, true);
+      open(next, true, undefined, true);
       return true;
     }
     return openLink(url, pane);

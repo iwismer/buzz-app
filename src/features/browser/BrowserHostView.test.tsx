@@ -1193,14 +1193,16 @@ it("routes address and navigation controls to the active session", async () => {
   expect(platform.action).toHaveBeenCalledWith("session-1", "reload");
 });
 
-it("shows its link again when the link opens its tab again", async () => {
+it("goes back to its link when opened again, only if the page moved", async () => {
   const platform = fakePlatform();
-  vi.mocked(platform.status).mockResolvedValue({
-    url: "https://code.example/pull/1",
-    title: "Pull request",
-    loading: false,
-    error: null,
-  });
+  const shows = (url: string) =>
+    vi.mocked(platform.status).mockResolvedValue({
+      url,
+      title: "Page",
+      loading: false,
+      error: null,
+    });
+  shows("https://app.example/");
   const sessions = new BrowserSessions(platform);
   const view = (openRequest?: number) => (
     <BrowserHostView
@@ -1213,19 +1215,26 @@ it("shows its link again when the link opens its tab again", async () => {
   );
   const { rerender } = render(view());
   await waitFor(() =>
-    expect(screen.getByLabelText("Address")).toHaveValue(
-      "https://code.example/pull/1",
+    expect(platform.status).toHaveBeenCalledWith("session-1"),
+  );
+  // Loading the page it already shows would discard a draft typed there.
+  const polled = vi.mocked(platform.status).mock.calls.length;
+  rerender(view(1));
+  await waitFor(() =>
+    expect(vi.mocked(platform.status).mock.calls.length).toBeGreaterThan(
+      polled,
     ),
   );
   expect(platform.navigate).not.toHaveBeenCalled();
-  rerender(view(1));
+  shows("https://code.example/pull/1");
+  rerender(view(2));
   await waitFor(() =>
     expect(platform.navigate).toHaveBeenCalledWith(
       "session-1",
       "https://app.example/",
     ),
   );
-  rerender(view(1));
+  rerender(view(2));
   expect(platform.navigate).toHaveBeenCalledTimes(1);
   expect(platform.attach).toHaveBeenCalledTimes(1);
 });

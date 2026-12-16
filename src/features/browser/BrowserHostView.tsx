@@ -44,6 +44,15 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Whether `current` is `wanted`, as the website reports addresses. */
+function showsUrl(current: string, wanted: string): boolean {
+  try {
+    return new URL(current).href === new URL(wanted).href;
+  } catch {
+    return current === wanted;
+  }
+}
+
 function boundsFor(element: HTMLElement): BrowserBounds {
   const rectangle = element.getBoundingClientRect();
   const x = Math.max(0, rectangle.left);
@@ -458,7 +467,12 @@ export function BrowserHostView({
     setDraft(url);
     const sessionId = session.current;
     if (sessionId && sessions.owns(sessionId)) {
-      void run((id) => platform.navigate(id, url));
+      // Loading the page it already shows would discard what's typed there.
+      void run(async (id) => {
+        const shown = await platform.status(id);
+        if (shown.error || !showsUrl(shown.url, url))
+          await platform.navigate(id, url);
+      });
       return;
     }
     // A guest closed to make room reopens at `resumeUrl` when shown, and a

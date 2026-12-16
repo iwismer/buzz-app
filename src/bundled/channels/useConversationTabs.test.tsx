@@ -489,43 +489,49 @@ it("gives a panel the thread its link was opened from, retargeting a reopened ta
   expect(context()).not.toHaveProperty("rootId");
 });
 
+/** One channel whose links all open `keepOpen` app tabs. */
+function linkTabs(keepOpen: boolean) {
+  const channels = [{ id: "alpha", name: "Alpha" }];
+  const session = {
+    viewer: "viewer",
+    channels: { list: () => ({ channels }) },
+  } as unknown as RelaySession;
+  const panel = { key: "app", title: "App", keepOpen } as RegisteredPanel;
+  const available = [panel];
+  const panels = {
+    snapshot: () => available,
+    subscribe: () => () => {},
+    resolve: () => panel,
+  } as unknown as Panels;
+  const snapshot = { status: "ready", session };
+  const relay = { snapshot: () => snapshot } as unknown as RelayData;
+  const h = renderHook(() =>
+    useConversationTabs({
+      profiles: new Map(),
+      state: useChannelTabState(session, "alpha"),
+      relay,
+      session,
+      panels,
+      current: channels[0],
+      channels,
+      scope: "scope:viewer",
+      conversationIcon: () => null,
+      leadingIds: [],
+      continuingVisit: true,
+      isLive: () => true,
+      openLink: () => false,
+    }),
+  );
+  return { h, panel };
+}
+
 it.each([
   [false, ["https://b.example/"]],
   [true, ["https://a.example/", "https://b.example/"]],
 ])(
   "link tabs of a keepOpen=%s panel give way to the next link or thread",
   (keepOpen, kept) => {
-    const channels = [{ id: "alpha", name: "Alpha" }];
-    const session = {
-      viewer: "viewer",
-      channels: { list: () => ({ channels }) },
-    } as unknown as RelaySession;
-    const panel = { key: "app", title: "App", keepOpen } as RegisteredPanel;
-    const available = [panel];
-    const panels = {
-      snapshot: () => available,
-      subscribe: () => () => {},
-      resolve: () => panel,
-    } as unknown as Panels;
-    const snapshot = { status: "ready", session };
-    const relay = { snapshot: () => snapshot } as unknown as RelayData;
-    const h = renderHook(() =>
-      useConversationTabs({
-        profiles: new Map(),
-        state: useChannelTabState(session, "alpha"),
-        relay,
-        session,
-        panels,
-        current: channels[0],
-        channels,
-        scope: "scope:viewer",
-        conversationIcon: () => null,
-        leadingIds: [],
-        continuingVisit: true,
-        isLive: () => true,
-        openLink: () => false,
-      }),
-    );
+    const { h, panel } = linkTabs(keepOpen);
     // As a channel's link or an agent's open request does.
     for (const url of ["https://a.example/", "https://b.example/"])
       act(() =>
@@ -541,6 +547,30 @@ it.each([
     expect(targets()).toEqual(keepOpen ? kept : []);
   },
 );
+
+it("a thread or Bestie link opened again keeps its app tab and asks it to show the link", () => {
+  const { h } = linkTabs(true);
+  const shown = () =>
+    h.result.current.items.map(
+      (item) =>
+        (item.content as { props: { target: string; openRequest?: number } })
+          .props,
+    );
+  // Side threads and Bestie's conversation both open links this way.
+  act(() => {
+    h.result.current.openConversationLink("alpha", "https://app.example/");
+  });
+  expect(shown()).toEqual([
+    expect.objectContaining({ target: "https://app.example/" }),
+  ]);
+  expect(shown()[0]?.openRequest).toBeUndefined();
+  act(() => {
+    h.result.current.openConversationLink("alpha", "https://app.example/");
+  });
+  expect(shown()).toEqual([
+    expect.objectContaining({ target: "https://app.example/", openRequest: 1 }),
+  ]);
+});
 
 it.each([
   "buzz.profiles/profile",

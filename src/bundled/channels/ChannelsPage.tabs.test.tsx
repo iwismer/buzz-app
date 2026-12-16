@@ -847,6 +847,29 @@ it("keeps a panel's tab open when a link selects the tab that already shows its 
   expect(screen.getByText(acts(first, "alpha"))).toBeInTheDocument();
 });
 
+it("a channel link opened again keeps its app tab and asks it to show the link", async () => {
+  const h = await page("stream", undefined, false, ({ openRequest }) => (
+    <input aria-label="App draft" data-open-request={openRequest} />
+  ));
+  const request = () =>
+    act(() =>
+      expect(
+        h.panels.requestOpen({
+          channelId: "alpha",
+          target: "https://app.example/",
+        }),
+      ).toBe(true),
+    );
+  request();
+  const draft = await screen.findByRole("textbox", { name: "App draft" });
+  fireEvent.change(draft, { target: { value: "Unsent" } });
+  request();
+  expect(screen.getAllByRole("tab", { name: "App" })).toHaveLength(1);
+  expect(screen.getByRole("textbox", { name: "App draft" })).toBe(draft);
+  expect(draft).toHaveValue("Unsent");
+  expect(draft).toHaveAttribute("data-open-request", "1");
+});
+
 it("X on a thread tab retires its visits from before a reload", async () => {
   setThreadPlacementPreference("side");
   const host = createNavigationController(createMemoryHistory());
