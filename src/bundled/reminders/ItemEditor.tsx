@@ -7,7 +7,7 @@ import {
 import { Button } from "../../shared/design-system/ui/Button";
 import { Field } from "../../shared/design-system/ui/Field";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
-import { PRESETS } from "./model";
+import { NOTE_MAX_LENGTH, PRESETS } from "./model";
 import styles from "./Reminders.module.css";
 
 /** What the editor saves: a due time and a note. */
@@ -66,6 +66,7 @@ export function ItemEditor({
       <Field label="Note" optional>
         <Textarea
           value={note}
+          maxLength={NOTE_MAX_LENGTH}
           disabled={pending}
           onChange={(event) => {
             setNote(event.target.value);

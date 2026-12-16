@@ -15,11 +15,11 @@ import {
   DEFAULT_LABELS,
   PREVIEW_LIMIT,
   closedForMessage,
+  NOTE_MAX_LENGTH,
   savedForMessages,
 } from "./model";
 import { createFor, savingMessage } from "./saving";
 
-const NOTE_LIMIT = 4096;
 const MAX_DUE_AT = 253_402_300_799; // Last second of year 9999.
 const LABELS = DEFAULT_LABELS.map(({ id }) => id);
 const privateChatRequired =
@@ -39,7 +39,7 @@ export function savedItemAddTool(
     inputSchema: {
       type: "object",
       properties: {
-        note: { type: "string", maxLength: NOTE_LIMIT },
+        note: { type: "string", maxLength: NOTE_MAX_LENGTH },
         message_url: {
           type: "string",
           description: "A Buzz message link in this community.",
@@ -77,9 +77,9 @@ export function savedItemAddTool(
         throw new Error("due_at must be a future time in Unix seconds.");
       if (
         note !== undefined &&
-        (typeof note !== "string" || note.length > NOTE_LIMIT)
+        (typeof note !== "string" || note.length > NOTE_MAX_LENGTH)
       )
-        throw new Error(`note must be at most ${NOTE_LIMIT} characters.`);
+        throw new Error(`note must be at most ${NOTE_MAX_LENGTH} characters.`);
       if (label !== undefined && !LABELS.includes(label as string))
         throw new Error(`label must be one of ${LABELS.join(", ")}.`);
       const link =

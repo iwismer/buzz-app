@@ -79,6 +79,8 @@ export const PREVIEW_LIMIT = 320;
 
 /** Characters of a note the Saved page shows before "…". */
 export const NOTE_LIMIT = 200;
+/** The longest note a save may write, from the form or an agent. */
+export const NOTE_MAX_LENGTH = 4096;
 
 /** A note cut to `NOTE_LIMIT` characters, whole code points, with "…" when
  * cut. */
