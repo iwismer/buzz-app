@@ -5,8 +5,6 @@ import type { RelayEvent } from "./events";
 export type HeldAnswer = (id: string) =>
   | Readonly<{
       status: "settled" | "transition" | "unknown";
-      /** The key that signs the channel's lists now, once final. */
-      signer: string;
       roster: RelayEvent | undefined;
     }>
   | undefined;
@@ -28,15 +26,6 @@ export function settledRoster(
   return answer?.status === "settled" && answer.roster?.pubkey === signer
     ? answer.roster
     : undefined;
-}
-
-/** Whether discovery's answer about the channel is still final, on the key a
- * read asked: a read that asked `signer` and came back without the viewer is
- * not evidence of absence once the channel moved to another signer or into a
- * transition while it was in flight. */
-export function settledOn(held: HeldAnswer, id: string, signer: string) {
-  const answer = held(id);
-  return answer?.status === "settled" && answer.signer === signer;
 }
 
 /** Applies a response's metadata and roster, then returns its events with the

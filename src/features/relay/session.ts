@@ -1787,7 +1787,6 @@ export function createRelaySession(
     return answer
       ? {
           status: answer.status,
-          signer: answer.signer,
           roster: channels.appliedRoster(id),
         }
       : undefined;
@@ -1810,6 +1809,10 @@ export function createRelaySession(
     relayAuthor: transport?.relayAuthor ?? "",
     rosterSigner,
     held: nipMa ? heldRoster : undefined,
+    confirmLeft: nipMa
+      ? async (id, signal) =>
+          (await channels.unlisted([id], signal)).includes(id)
+      : undefined,
     canAccess: (id) => !closed && channels.canParticipate(id),
     acceptDiscovery: (events) => channels.acceptDiscovery(events),
     removed: (id) => {

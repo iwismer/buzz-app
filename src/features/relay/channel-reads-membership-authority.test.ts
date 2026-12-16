@@ -364,7 +364,10 @@ it("won't load a channel's permissions from a list discovery refused", async () 
 // an owner upgrades the channel to another key meanwhile, the old signer's
 // list no longer names the viewer and the new one's does: an empty answer from
 // the outgoing signer is not the viewer's removal.
-it("keeps a channel after a leave when the channel moved to another authority during the readback", async () => {
+// `upgrade`: an owner moves the channel to another key, whose list names the
+// viewer, after the relay applied the leave. `teach`: the session learns of it
+// while the readback is in flight; otherwise it never sees it.
+async function leave(upgrade: boolean, teach: boolean) {
   const next = keypair();
   const owned = (created_at: number, named?: string) =>
     metadata(relay, id, "stream", created_at, [
@@ -407,14 +410,16 @@ it("keeps a channel after a leave when the channel moved to another authority du
   ];
   let readback = "idle" as "idle" | "armed" | "done";
   const publish = vi.fn(async () => {
-    // The relay applies the leave; an owner then upgrades the channel, and the
-    // new authority's list names the viewer.
-    served = [
-      owned(1_700_000_300, next.pubkey),
-      roles,
-      members(relay, 1_700_000_250, false),
-      members(next, 1_700_000_400, true),
-    ];
+    // The relay applies the leave; an owner may then upgrade the channel, and
+    // the new authority's list names the viewer.
+    served = upgrade
+      ? [
+          owned(1_700_000_300, next.pubkey),
+          roles,
+          members(relay, 1_700_000_250, false),
+          members(next, 1_700_000_400, true),
+        ]
+      : [owned(1_700_000_050), roles, members(relay, 1_700_000_250, false)];
     readback = "armed";
   });
   const owner = createRelaySession({
@@ -441,7 +446,10 @@ it("keeps a channel after a leave when the channel moved to another authority du
       if (leaving && readback === "armed") {
         readback = "done";
         // The session learns of the upgrade while this read is in flight.
-        await owner.session.channels.resolve?.([id], { consistency: "strong" });
+        if (teach)
+          await owner.session.channels.resolve?.([id], {
+            consistency: "strong",
+          });
       }
       return answer;
     },
@@ -450,13 +458,30 @@ it("keeps a channel after a leave when the channel moved to another authority du
   try {
     channels.ensureList();
     await vi.waitFor(() => expect(channels.list().channels).toHaveLength(1));
-    await expect(
-      owner.session.channelLifecycle?.run("leave", id),
-    ).rejects.toBeInstanceOf(ChannelLifecycleUnconfirmed);
-    expect(readback).toBe("done");
-    expect(channels.get?.(id)).toBeDefined();
-    expect(channels.list().channels).toHaveLength(1);
+    const outcome = await owner.session.channelLifecycle?.run("leave", id).then(
+      () => "left" as const,
+      (error: unknown) => error,
+    );
+    return { outcome, channels };
   } finally {
     owner.dispose();
   }
+}
+
+it("completes an ordinary leave from the writer's current roster", async () => {
+  const { outcome, channels } = await leave(false, false);
+  expect(outcome).toBe("left");
+  expect(channels.list().channels).toEqual([]);
+}, 20_000);
+
+it("keeps a channel after a leave when the channel moved to another authority during the readback", async () => {
+  const { outcome, channels } = await leave(true, true);
+  expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);
+  expect(channels.get?.(id)).toBeDefined();
+}, 20_000);
+
+it("keeps a channel after a leave when an upgrade restored the viewer that the session never saw", async () => {
+  const { outcome, channels } = await leave(true, false);
+  expect(outcome).toBeInstanceOf(ChannelLifecycleUnconfirmed);
+  expect(channels.get?.(id)).toBeDefined();
 }, 20_000);
