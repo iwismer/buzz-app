@@ -228,7 +228,6 @@ it("saves a message with a note and a time from the editor, and edits a saved on
       />,
     );
   editor({ create });
-  expect(screen.getByRole("checkbox", { name: "Remind me" })).toBeChecked();
   fireEvent.change(screen.getByRole("textbox", { name: /^Note/ }), {
     target: { value: "Check the numbers" },
   });
@@ -255,12 +254,14 @@ it("saves a message with a note and a time from the editor, and edits a saved on
   expect(screen.getByRole("textbox", { name: /^Note/ })).toHaveValue(
     "Check the numbers",
   );
-  fireEvent.click(screen.getByRole("checkbox", { name: "Remind me" }));
+  fireEvent.change(screen.getByRole("textbox", { name: /^Note/ }), {
+    target: { value: "Check the numbers first" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() =>
     expect(edit).toHaveBeenCalledExactlyOnceWith("r1", {
-      notBefore: undefined,
-      note: "Check the numbers",
+      notBefore: expect.any(Number),
+      note: "Check the numbers first",
     }),
   );
   expect(create).toHaveBeenCalledOnce();

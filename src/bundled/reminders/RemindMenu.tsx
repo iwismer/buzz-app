@@ -23,9 +23,9 @@ import {
 import { ItemEditor } from "./ItemEditor";
 import { createFor, savingMessage } from "./saving";
 
-/** A due time, or undefined for none, with a note. */
+/** A due time, with a note. */
 type MessageChange = Readonly<{
-  notBefore: number | undefined;
+  notBefore: number;
   note?: string;
 }>;
 
@@ -63,7 +63,7 @@ async function changeForMessage(
   }
 }
 
-/** The editor for a message's item, opening on its values with Remind me on. */
+/** The editor for a message's item, opening on its values. */
 export function RemindEditor({
   message,
   session,
@@ -85,7 +85,6 @@ export function RemindEditor({
     <ItemEditor
       notBefore={item?.status === "pending" ? item.notBefore : undefined}
       note={item?.note}
-      remind
       save={(change) => changeForMessage(reminders, message, change, onSaved)}
       close={close}
     />
