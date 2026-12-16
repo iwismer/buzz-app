@@ -120,12 +120,23 @@ export function createWatchComponents({
     const completed = sourceCompleted(agent.sourceRuns, agent.attention[slug]);
     // Nothing runs while relay attention is still being read or can't be,
     // as the tab's status line says.
-    const state =
-      agent.attentionEnabled &&
-      watch.enabled &&
-      !paused &&
-      !completed &&
-      !description.spent
+    // A host on its own connection can't read the owner's mutes, and a
+    // community that keeps no preferences has none to follow.
+    const unavailable =
+      watch.type === "event" && watch.channels === "muted"
+        ? readOnly
+          ? " Its host can't read your muted channels, so it hears nothing."
+          : session?.sidebarPreferences.snapshot().status === "unsupported"
+            ? " This community can't keep muted channels, so it hears nothing."
+            : ""
+        : "";
+    const state = unavailable
+      ? "Unavailable"
+      : agent.attentionEnabled &&
+          watch.enabled &&
+          !paused &&
+          !completed &&
+          !description.spent
         ? "Active"
         : "Paused";
     const section = (label: string, content: React.ReactNode) => (
@@ -153,7 +164,9 @@ export function createWatchComponents({
             target:
               watch.channels === "all"
                 ? "All joined channels"
-                : watch.channels.map(name).join(", "),
+                : watch.channels === "muted"
+                  ? "Muted channels"
+                  : watch.channels.map(name).join(", "),
           };
         case "timer":
           return {
@@ -242,9 +255,11 @@ export function createWatchComponents({
                           {watch.type === "event"
                             ? watch.channels === "all"
                               ? "All channels"
-                              : watch.channels.length === 1
-                                ? name(watch.channels[0] ?? "")
-                                : `${watch.channels.length} channels`
+                              : watch.channels === "muted"
+                                ? "Muted channels"
+                                : watch.channels.length === 1
+                                  ? name(watch.channels[0] ?? "")
+                                  : `${watch.channels.length} channels`
                             : (shown?.target ?? type)}
                         </span>
                       </Button>
@@ -267,18 +282,20 @@ export function createWatchComponents({
                             <dd>
                               {watch.channels === "all"
                                 ? "All joined channels"
-                                : watch.channels.map((channel) => (
-                                    <div
-                                      key={channel}
-                                      className="attention-destination-label"
-                                    >
-                                      {h(channelIcon(find(channel)), {
-                                        size: 16,
-                                        "aria-hidden": true,
-                                      })}
-                                      {name(channel)}
-                                    </div>
-                                  ))}
+                                : watch.channels === "muted"
+                                  ? "Muted channels"
+                                  : watch.channels.map((channel) => (
+                                      <div
+                                        key={channel}
+                                        className="attention-destination-label"
+                                      >
+                                        {h(channelIcon(find(channel)), {
+                                          size: 16,
+                                          "aria-hidden": true,
+                                        })}
+                                        {name(channel)}
+                                      </div>
+                                    ))}
                             </dd>
                           </div>
                           <div>
@@ -348,7 +365,7 @@ export function createWatchComponents({
           </div>
           <div className="attention-status">
             {readOnly ? (
-              <StaticStatus active={state === "Active"} />
+              <StaticStatus active={state === "Active"} label={state} />
             ) : (
               <MenuRoot>
                 <MenuTrigger
@@ -555,7 +572,7 @@ export function createWatchComponents({
                       watch.type === "source"
                         ? label.text
                         : watch.type === "event"
-                          ? `New messages in ${watch.channels === "all" ? "all joined channels" : watch.channels.map(name).join(", ")}${watch.classifier ? ", filtered for relevance" : ""}.`
+                          ? `New messages in ${watch.channels === "all" ? "all joined channels" : watch.channels === "muted" ? "muted channels" : watch.channels.map(name).join(", ")}${watch.classifier ? ", filtered for relevance" : ""}.${unavailable}`
                           : `${description.title}. ${watch.prompt}`,
                     )}
                 {!shown?.details && label.url && (

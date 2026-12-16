@@ -878,6 +878,10 @@ this PR." The agent's **Attention** tab lists what it's following, and you can
 pause or delete each item there. Every wake-up costs model tokens. Agents see
 how often each watch woke them in the last 7 days, and, while **Usage** is on,
 the cost of the turns it ran on its own.
+An agent can also watch every channel you've muted, such as "watch my muted
+channels and tell me about anything I'd care about." Muting a channel hands it
+to the agent and unmuting takes it back. It still hears only channels it can
+read, so add it to private channels you mute.
 An agent can list the wake-ups its watches and timers have running, queued or
 held in this copy of the app with `wake_list`. It can cancel a waiting event or
 timer wake-up with `wake_cancel`. The list lives in memory and is gone when the

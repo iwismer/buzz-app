@@ -42,6 +42,13 @@ export const event = (id: string, patch: Partial<RelayEvent> = {}) =>
 
 export function fakeRelay(origin = "https://relay.example.test") {
   const live = new Set<LiveListener>();
+  /** The owner's sidebar preferences, whose mutes "muted" watches follow. */
+  let preferences: {
+    status: string;
+    cached?: true;
+    data?: { muted: readonly string[] };
+  } = { status: "ready", data: { muted: [] } };
+  const preferenceListeners = new Set<() => void>();
   /** Listeners that asked for replayed history too. */
   const replays = new Set<LiveListener>();
   const changes = new Set<() => void>();
@@ -266,6 +273,14 @@ export function fakeRelay(origin = "https://relay.example.test") {
       ) => true,
     ),
     presence: { remoteRuntimes: vi.fn<(keys: Iterable<string>) => void>() },
+    sidebarPreferences: {
+      snapshot: () => preferences,
+      subscribe(listener: () => void) {
+        preferenceListeners.add(listener);
+        return () => preferenceListeners.delete(listener);
+      },
+      ensure: vi.fn(async () => {}),
+    },
   } as unknown as RelaySession;
   let snapshot: RelaySnapshot = {
     status: "ready",
@@ -278,6 +293,11 @@ export function fakeRelay(origin = "https://relay.example.test") {
   const connected_ = snapshot;
   let communityId: string | undefined;
   return {
+    /** Sets the owner's sidebar preferences, as their read or a mute does. */
+    prefer(next: typeof preferences) {
+      preferences = next;
+      for (const listener of preferenceListeners) listener();
+    },
     relay: {
       snapshot: () => snapshot,
       subscribe: (listener: () => void) => {

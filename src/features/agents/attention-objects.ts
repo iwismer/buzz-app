@@ -72,6 +72,8 @@ export type ShownObject =
       Readonly<{ id: string; status: "enabled" | "disabled" | "completed" }>);
 export type Shown = Readonly<{
   delivery?: Readonly<{ status: "held" | "blocked"; reason: string }>;
+  /** Why an enabled watch hears nothing here, though saved as it is. */
+  listening?: Readonly<{ status: "unavailable"; reason: string }>;
   result: "found" | "not-found";
   object: ShownObject | null;
   expected_state: string;

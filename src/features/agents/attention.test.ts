@@ -191,6 +191,14 @@ describe("matching", () => {
     expect(watchMatches(watch, event({ kind: 7 }))).toBe(false);
     expect(watchMatches({ ...watch, tags: { t: ["x"] } }, event())).toBe(false);
   });
+  it("matches a muted-channels watch only in a channel known muted", () => {
+    const muted = { ...watch, channels: "muted" as const };
+    expect(validateObject("watch/w", muted)).toBeUndefined();
+    expect(watchMatches(muted, event(), (id) => id === channel)).toBe(true);
+    expect(watchMatches(muted, event(), () => false)).toBe(false);
+    expect(watchMatches(muted, event(), () => undefined)).toBe(false);
+    expect(watchMatches(muted, event())).toBe(false);
+  });
   it("matches authors, exclude_authors and is_reply", () => {
     const author = "b".repeat(64);
     expect(watchMatches({ ...watch, authors: [author] }, event())).toBe(true);

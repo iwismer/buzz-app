@@ -102,7 +102,13 @@ export function AttentionStatus({
 
 /** The status alone, where it can't be changed here, such as a hosted
  * agent's, whose provider runs it. */
-export function StaticStatus({ active }: { active: boolean }) {
+export function StaticStatus({
+  active,
+  label = active ? "Active" : "Paused",
+}: {
+  active: boolean;
+  label?: string;
+}) {
   return (
     <span className="attention-static-status text-body-sm">
       <CircleIcon
@@ -118,7 +124,7 @@ export function StaticStatus({ active }: { active: boolean }) {
             : "var(--text-subtle)",
         }}
       />
-      {active ? "Active" : "Paused"}
+      {label}
     </span>
   );
 }

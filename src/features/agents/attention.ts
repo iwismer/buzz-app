@@ -46,7 +46,9 @@ export type EventWatch = Readonly<{
   since: number;
   channel?: string;
   root?: string;
-  channels: "all" | readonly string[];
+  /** "muted": the channels the agent's owner has muted, as the owner's
+   * preferences say now. */
+  channels: "all" | "muted" | readonly string[];
   kinds: readonly number[];
   /** The event's author must be one of these. Not with `exclude_authors`. */
   authors?: readonly string[];
@@ -189,7 +191,7 @@ function eventWatch(value: Record<string, unknown>) {
   integer(value.since, "since", 1);
   destination(value);
   const { channels, kinds, tags, classifier } = value;
-  if (channels !== "all")
+  if (channels !== "all" && channels !== "muted")
     if (
       !Array.isArray(channels) ||
       !channels.length ||
@@ -199,7 +201,7 @@ function eventWatch(value: Record<string, unknown>) {
         (channel) => typeof channel !== "string" || !CHANNEL.test(channel),
       )
     )
-      fail('channels must be "all" or a list of channel ids');
+      fail('channels must be "all", "muted" or a list of channel ids');
   if (
     !Array.isArray(kinds) ||
     kinds.length > 100 ||
@@ -442,13 +444,25 @@ export function watchable(event: EventData): boolean {
 }
 
 /** Steps 1, 2 and 4 of event watch matching. Step 3 (addressed events and the
- * agent's own events) belongs to the caller; classifiers are not run here. */
-export function watchMatches(watch: EventWatch, event: EventData): boolean {
+ * agent's own events) belongs to the caller; classifiers are not run here.
+ * `muted` says whether the owner muted a channel, undefined while unknown; a
+ * "muted" watch takes only a channel it says is muted. */
+export function watchMatches(
+  watch: EventWatch,
+  event: EventData,
+  muted?: (channel: string) => boolean | undefined,
+): boolean {
   if (!watch.enabled || event.created_at < watch.since) return false;
   if (!watchable(event)) return false;
   if (watch.channels !== "all") {
     const channel = event.tags.find((tag) => tag[0] === "h")?.[1];
-    if (!channel || !watch.channels.includes(channel)) return false;
+    if (
+      !channel ||
+      (watch.channels === "muted"
+        ? !muted?.(channel)
+        : !watch.channels.includes(channel))
+    )
+      return false;
   }
   if (watch.kinds.length && !watch.kinds.includes(event.kind)) return false;
   if (watch.authors && !watch.authors.includes(event.pubkey)) return false;
@@ -561,15 +575,17 @@ export function describeWatch(
         ? `Kind ${watch.kinds.join(", ")} events`
         : "Any event";
   const only =
-    watch.channels !== "all" && watch.channels.length === 1
+    Array.isArray(watch.channels) && watch.channels.length === 1
       ? channels.find((item) => item.id === watch.channels[0])
       : undefined;
   const where =
     watch.channels === "all"
       ? "any channel"
-      : only
-        ? `#${only.name}`
-        : plural(watch.channels.length, "channel");
+      : watch.channels === "muted"
+        ? "muted channels"
+        : only
+          ? `#${only.name}`
+          : plural(watch.channels.length, "channel");
   const filtered =
     watch.authors || watch.exclude_authors || watch.is_reply !== undefined;
   return `${what} in ${where}${filtered ? ", filtered" : ""}`;

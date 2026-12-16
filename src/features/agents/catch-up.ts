@@ -68,6 +68,8 @@ export type Stream = Readonly<{
   kinds: readonly number[];
   since: number;
   enabled: boolean;
+  /** Its watch follows the owner's muted channels. */
+  muted?: true;
 }>;
 type Position = Pick<EventData, "id" | "created_at">;
 
@@ -467,15 +469,16 @@ function streamsMade(agent: Pick<Agent, "key" | "attention">) {
   ];
   for (const { slug, value } of Object.values(agent.attention)) {
     if (value.type !== "event") continue;
-    for (const channel of value.channels === "all"
-      ? [undefined]
-      : value.channels)
+    for (const channel of Array.isArray(value.channels)
+      ? value.channels
+      : [undefined])
       streams.push({
         key: streamKey(agent.key, slug, channel),
         slug,
         ...(channel ? { channel } : {}),
         kinds: value.kinds.length ? value.kinds : CHANNEL_KINDS,
         since: value.since,
+        ...(value.channels === "muted" ? { muted: true as const } : {}),
         enabled:
           value.enabled && !interestPaused(agent.attention, value.interest_id),
       });

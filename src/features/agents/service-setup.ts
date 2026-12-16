@@ -261,6 +261,7 @@ export async function setup({
     storage,
     run,
     emit: fake.emit,
+    prefer: fake.prefer,
     cache: fake.cache,
     forget: fake.forget,
     confirm: fake.confirm,

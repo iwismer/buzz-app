@@ -1397,6 +1397,7 @@ export class AgentsService extends Service implements Agents {
       savedAttention: (key) => this.records[key]?.attention ?? EMPTY,
       member: (agent, event) => this.member(agent, event),
       reads: (agent, event) => this.reads(agent, event),
+      mutes: (agent) => this.mutes(agent),
       // The inbox reads only while this copy runs the agent; a copy that
       // does not would retry a read that always throws. It still keeps the
       // stream's checkpoint, so a takeover catches up from it.
@@ -9401,10 +9402,14 @@ export class AgentsService extends Service implements Agents {
     const stopRosters = live.subscribeRoster(() =>
       runnersOf(this).releaseHeld(heard),
     );
+    const stopMutes = session.sidebarPreferences.subscribe(() =>
+      runnersOf(this).mutesChanged(heard),
+    );
     return () => {
       stopEvents();
       stopStatus();
       stopRosters();
+      stopMutes();
     };
   }
 
@@ -9577,7 +9582,11 @@ export class AgentsService extends Service implements Agents {
       if (!ids || !agent.attentionEnabled || !runnersOf(this).runs(agent.key))
         continue;
       for (const { value } of Object.values(agent.attention))
-        if (value.type === "event" && value.enabled && value.channels !== "all")
+        if (
+          value.type === "event" &&
+          value.enabled &&
+          Array.isArray(value.channels)
+        )
           for (const id of value.channels) ids.add(id);
     }
     for (const [binding, ids] of wanted) {
@@ -9826,6 +9835,23 @@ export class AgentsService extends Service implements Agents {
       !summary.hidden &&
       summary.channelType !== "dm"
     );
+  }
+  /** The channels the agent's owner muted, from the owner's session of its
+   * community: undefined until the relay confirmed them, null where they
+   * can't be read: the agent runs on its own connection, or the community
+   * keeps no preferences. Confirmed mutes stay known through a failed
+   * refresh, with the mutes and unmutes confirmed since. */
+  private mutes(agent: Agent): readonly string[] | null | undefined {
+    if (this.own?.has(agent.key)) return null;
+    const store = this.bindingOf(agent)?.session.sidebarPreferences;
+    const preferences = store?.snapshot();
+    // Read once something needs them, as a session that never shows the
+    // sidebar may not have.
+    if (preferences?.status === "idle") void store?.ensure().catch(() => {});
+    if (preferences?.status === "unsupported") return null;
+    return preferences?.data && !preferences.cached
+      ? preferences.data.muted
+      : undefined;
   }
   /** Whether the event's channel is a DM of exactly the agent and one other,
    * by the same roster. A group DM, or one whose roster is unknown, is not. */

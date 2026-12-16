@@ -86,10 +86,10 @@ const watchFields = {
   },
   channels: {
     anyOf: [
-      { type: "string", enum: ["all"] },
+      { type: "string", enum: ["all", "muted"] },
       { type: "array", items: str },
     ],
-    description: 'Event watch: channel ids, or "all".',
+    description: 'Event watch: channel ids, "all", or "muted".',
   },
   kinds: {
     type: "array",
@@ -210,7 +210,7 @@ export const ATTENTION_TOOLS: readonly Tool[] = [
     "watch_add",
     `Add an event watch (since and channels), a timer (prompt and interval_secs or schedule), a source subscription (provider and config) to an Interest; only for a new watch.
 
-Event watch: it hears the channels you may read: those you are a member of, and public channels you have not joined. "all" means all of those, but hears a public channel you have not joined only about 30 seconds late. A delivery channel must be one you are a member of; the relay decides where you may post. Creating or enabling a watch, adding listening channels or changing its delivery channel requires confirmed access. Removing or reordering an explicit listening list checks no unchanged channels; changing from all to an explicit list checks the full list. Other edits on active event watches and timers keep working while access is unconfirmed or lost. Event delivery still checks current access. Writing an enabled source starts a new run and requires confirmed destination membership. It sees events that arrive while it is on: an earlier since does not replay older ones. Each matching event watch runs independently. Prefer deterministic selectors for hard rules; use the classifier only for judgment. authors keeps only those authors, exclude_authors: ["OWNER_HEX"] drops the owner's own messages, and is_reply: false keeps only top-level messages (true: only thread replies). A watch has authors or exclude_authors, not both. When a watch reports to the owner, exclude the owner's messages unless they are the signal.
+Event watch: it hears the channels you may read: those you are a member of, and public channels you have not joined. "all" means all of those, but hears a public channel you have not joined only about 30 seconds late. "muted" means those of them your owner has muted now, following their mutes as they change; it never adds channels you can't read, and on a host that can't read your owner's mutes it hears nothing. A delivery channel must be one you are a member of; the relay decides where you may post. Creating or enabling a watch, adding listening channels or changing its delivery channel requires confirmed access. Removing or reordering an explicit listening list checks no unchanged channels; changing from all to an explicit list checks the full list. Other edits on active event watches and timers keep working while access is unconfirmed or lost. Event delivery still checks current access. Writing an enabled source starts a new run and requires confirmed destination membership. It sees events that arrive while it is on: an earlier since does not replay older ones. Each matching event watch runs independently. Prefer deterministic selectors for hard rules; use the classifier only for judgment. authors keeps only those authors, exclude_authors: ["OWNER_HEX"] drops the owner's own messages, and is_reply: false keeps only top-level messages (true: only thread replies). A watch has authors or exclude_authors, not both. When a watch reports to the owner, exclude the owner's messages unless they are the signal.
 
 Classifier, for noisy event watches or source subscriptions: Jev tests relevance after the normal filters. It sees one event or emitted source output, not history, and has no tools. Use named yes/no questions, for example {"questions":{"release_blocked":{"question":"Does the event say the release cannot proceed until something is fixed?","true":"It reports a release blocker, in any form: a question, an instruction or a status report.","false":"Routine release progress, or a problem that does not stop the release."}}}. Write questions for the facts the Interest needs, not for message types, and accept any phrasing of those facts. Ask one thing per question. The event passes when any question says yes, and each added question can add extra passes, so keep them few. For "A but not B", write one question that says so. Optional per question: true and false descriptions, guidance for examples and exclusions, and threshold (default 0.2; lower passes more). Change a threshold only when eval cases support it. Keep actions in the Interest. Pass uncertain cases. Errors pass events through. When a classifier is available, an event with no text, other than a reaction (such as a deletion), skips it and passes only when the watch names its kind. Every answer says classifier: available or unavailable. Classifiers can be saved either way and run once one is available; until then a classified watch's events pass unchecked, and the turn they start says so in a <watch-classifier> block.
 
@@ -297,7 +297,7 @@ ${WRITES}`,
   ),
   tool(
     "watch_show",
-    `One watch and its expected_state; for a timer, its used occurrences, next_due and status. An addressed watch also reports held or blocked delivery when destination membership is unconfirmed or absent. ${SPEND}`,
+    `One watch and its expected_state; for a timer, its used occurrences, next_due and status. An addressed watch also reports held or blocked delivery when destination membership is unconfirmed or absent. A muted-channels watch reports listening unavailable, with the reason, where your owner's mutes can't be read. ${SPEND}`,
     { id, interest: scope },
     ["id"],
   ),
