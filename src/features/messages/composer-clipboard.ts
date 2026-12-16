@@ -110,6 +110,12 @@ const serializer = new DOMSerializer(
     list_item: () => ["li", 0],
     hard_break: () => ["br"],
     token: (node) => {
+      // A quiet name keeps its identity for this app's paste, which restores
+      // it as a quiet name rather than promoting the link to a recipient.
+      const quiet = node.attrs.reference;
+      const href = quiet && profileTarget(quiet.pubkey);
+      if (href)
+        return ["a", { href, "data-buzz-quiet": "" }, node.attrs.source];
       const link = tokenLink(node);
       return link
         ? ["a", { href: link.href }, link.label]
@@ -302,6 +308,7 @@ function sourced(
     )
       return parsed.firstChild;
   }
+  if (node.attrs.reference) return node;
   // The schema refuses empty text nodes; a leaf without text contributes none.
   if (node.isLeaf)
     return node.textContent

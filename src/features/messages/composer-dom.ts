@@ -159,6 +159,8 @@ export type ComposerInputElement = HTMLDivElement & {
    * the caret on a new line after it; false when the draft cannot take it. */
   insertQuote(html: string, sourceLinks?: readonly string[]): boolean;
   removeRecipient(pubkey: string): void;
+  /** Remove the quiet name whose span starts at this draft offset. */
+  removeQuiet(start: number): void;
   undo(redo: boolean): void;
   reset(draft: MentionDraft): void;
   /** Retain this editor's document, selection and undo state across a temporary edit. */

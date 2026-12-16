@@ -197,6 +197,9 @@ function serialize(
           format,
           target,
           `@${node.getAttribute("data-mention-name") ?? node.textContent}`,
+          undefined,
+          // A name the message didn't notify pastes back as a quiet name.
+          node.hasAttribute("data-mention-reference"),
         )
       : inner;
   if (tag === "A")
@@ -303,7 +306,8 @@ function anchor(node: Element, inner: string, format: CopyFormat): string {
     profileKey(href) || (buzz?.format === "legacy" && !buzz.messageId)
       ? label
       : `${label} (${href})`;
-  return link(format, href, label, plain);
+  const quiet = !!profileKey(href) && node.hasAttribute("data-buzz-quiet");
+  return link(format, href, label, plain, quiet);
 }
 
 function sourceTokenHtml(source: string): string {
@@ -329,9 +333,10 @@ function link(
   href: string,
   label: string,
   plain = label,
+  quiet = false,
 ): string {
   if (format === "html")
-    return `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
+    return `<a${quiet ? " data-buzz-quiet" : ""} href="${escapeHtml(href)}">${escapeHtml(label)}</a>`;
   if (format === "markdown")
     return `[${label.replace(/[\\`[\]*_~<>&|]/g, "\\$&")}](${href.replace(/\\|&(?=#?\w+;)/g, "\\$&").replace(/[()]/g, (character) => (character === "(" ? "%28" : "%29"))})`;
   return plain;
@@ -448,9 +453,16 @@ export function copyDocument(
     {
       tag: "a",
       node: "token",
-      getAttrs: (element) => ({
-        source: anchor(element, element.textContent ?? "", "markdown"),
-      }),
+      getAttrs: (element) => {
+        // The composer's own copy of a quiet name pastes back as one.
+        const pubkey =
+          element.hasAttribute("data-buzz-quiet") &&
+          profileKey(element.getAttribute("href") ?? "");
+        const name = element.textContent?.replace(/^@/, "");
+        return pubkey && name
+          ? { source: `@${name}`, reference: { pubkey, name, quiet: true } }
+          : { source: anchor(element, element.textContent ?? "", "markdown") };
+      },
     },
     {
       tag: "pre",

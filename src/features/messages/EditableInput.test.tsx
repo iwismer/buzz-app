@@ -29,6 +29,7 @@ import {
 import type { ComposerFormat, ComposerInputElement } from "./composer-dom";
 import { composerDOMFixture } from "./composer-testing";
 import { composerMarkdown } from "./composer-markdown";
+import { composerSchema, projectComposerDocument } from "./composer-document";
 import { EMOTICONS } from "./composer-emoticons";
 import {
   followupDraft,
@@ -6179,6 +6180,53 @@ describe("pasting while this device opts out of conversion", () => {
     paste(target.input, copied.text ?? "", copied.html);
     expect(target.draft().recipients).toMatchObject([{ pubkey: mic }]);
     expect(target.markdown()).toBe(h.markdown());
+    // A quiet name's source is a plain handle, so its copy keeps the chip
+    // instead of pasting a handle the paste would turn into a recipient.
+    const quiet = mount(
+      projectComposerDocument(
+        composerSchema.nodes.doc.create(
+          null,
+          composerSchema.nodes.paragraph.create(null, [
+            composerSchema.text("Ask "),
+            composerSchema.nodes.token.create({
+              source: "@Mic Fixture",
+              reference: { pubkey: mic, name: "Mic Fixture", quiet: true },
+            }),
+          ]),
+        ),
+      ).draft,
+    );
+    act(() => quiet.input.setSelectionRange(0, quiet.input.value.length));
+    const named = clipboard(quiet.input, "copy");
+    const pasted = mount("", {
+      links: true,
+      acceptRecipient: accept,
+      onPastedMentions: vi.fn(),
+    });
+    paste(pasted.input, named.text ?? "", named.html);
+    expect(pasted.draft()).toMatchObject({
+      text: "Ask @Mic Fixture",
+      recipients: [],
+      quiet: [{ pubkey: mic, start: 4, end: 16 }],
+    });
+    // So does a name a sent message only referenced, copied from the timeline.
+    const sent = document.createElement("div");
+    sent.innerHTML = `<p>Ask <span data-mention-kind="person" data-mention-reference="" data-profile-target="${profileTarget(mic)}" data-mention-name="Mic Fixture">Mic Fixture</span></p>`;
+    const fromTimeline = mount("", {
+      links: true,
+      acceptRecipient: accept,
+      onPastedMentions: vi.fn(),
+    });
+    paste(
+      fromTimeline.input,
+      serializeNode(sent, "text"),
+      `<div data-buzz-copy="timeline">${serializeNode(sent, "html")}</div>`,
+    );
+    expect(fromTimeline.draft()).toMatchObject({
+      text: "Ask @Mic Fixture",
+      recipients: [],
+      quiet: [{ pubkey: mic, start: 4, end: 16 }],
+    });
   });
 
   it("keeps handles copied from code or a quote literal, even mid-line", () => {

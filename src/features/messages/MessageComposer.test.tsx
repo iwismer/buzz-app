@@ -12182,8 +12182,57 @@ it("sends a name picked after @. as a mention tag without a p tag, beside a noti
   expect(
     JSON.stringify(readView(h.scope, "draft:channel", null)),
   ).not.toContain(`"recipient":{"pubkey":"${bea.pubkey}"`);
+  // Cut and pasted back, she is still named quietly, not notified.
+  const copied = new Map<string, string>();
+  act(() => h.input().setSelectionRange(0, h.input().value.length));
+  act(() => {
+    fireEvent.cut(h.input(), {
+      clipboardData: {
+        setData: (type: string, value: string) => copied.set(type, value),
+      },
+    });
+  });
+  expect(h.input()).toHaveValue("");
+  pasteText(h.input(), copied.get("text/plain") ?? "", copied.get("text/html"));
+  expect(
+    within(h.input()).getByRole("img", {
+      name: "Person Bea, won't be notified",
+    }),
+  ).toBeVisible();
   await user.keyboard("about @Ho");
   await user.click(await screen.findByRole("option", { name: /^Honey/ }));
+  // A quiet chip's X removes that chip alone, never her notified mention.
+  await user.keyboard("@.Ho");
+  await user.click(
+    await screen.findByRole("option", { name: /Honey.*won't be notified/ }),
+  );
+  // Her chips in order: the notified one, then the quiet one.
+  const removes = within(h.input()).getAllByRole("button", {
+    name: "Remove mention Honey",
+  });
+  expect(removes).toHaveLength(2);
+  await user.click(removes[1] as HTMLElement);
+  expect(
+    within(h.input()).getByRole("img", { name: "Person Honey" }),
+  ).toBeVisible();
+  expect(
+    within(h.input()).queryByRole("img", {
+      name: "Person Honey, won't be notified",
+    }),
+  ).toBeNull();
+  // Undo brings the quiet chip back as it was; redo removes it again.
+  act(() => h.input().undo(false));
+  expect(
+    within(h.input()).getByRole("img", {
+      name: "Person Honey, won't be notified",
+    }),
+  ).toBeVisible();
+  act(() => h.input().undo(true));
+  expect(
+    within(h.input()).queryByRole("img", {
+      name: "Person Honey, won't be notified",
+    }),
+  ).toBeNull();
   await user.keyboard("today");
   fireEvent.click(h.send());
   await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());

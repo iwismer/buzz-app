@@ -1362,6 +1362,16 @@ export function EditableInput({
         pastingUnmarked = false;
       }
     };
+    /** A quiet name's source is a plain `@Name`, which a paste would resolve
+     * to a recipient, so a copy that has one keeps its nodes. */
+    const hasQuietName = (copy: EditorNode) => {
+      let found = false;
+      copy.descendants((node) => {
+        found ||= !!node.attrs.reference;
+        return !found;
+      });
+      return found;
+    };
     /** Without formatting, this app's copy pastes as its Markdown source. Its
      * identity links stay source, so they become recipients as typed ones do. */
     const flattenedSource = (copy: EditorNode) => {
@@ -1527,12 +1537,17 @@ export function EditableInput({
       source: ReturnType<typeof projection>,
       remove: (pubkey: string) => boolean,
     ) => {
-      for (const person of [...source.draft.recipients].reverse()) {
-        if (!remove(person.pubkey)) continue;
-        const end =
-          person.end + (source.draft.text[person.end] === " " ? 1 : 0);
-        tr.delete(source.position(person.start), source.position(end, -1));
-      }
+      for (const person of [...source.draft.recipients].reverse())
+        if (remove(person.pubkey)) deleteSpan(tr, source, person);
+    };
+    /** A mention's text and the space after it. */
+    const deleteSpan = (
+      tr: Transaction,
+      source: ReturnType<typeof projection>,
+      span: { start: number; end: number },
+    ) => {
+      const end = span.end + (source.draft.text[span.end] === " " ? 1 : 0);
+      tr.delete(source.position(span.start), source.position(end, -1));
     };
     /** Applies a change to the draft's mentions, opened with closeHistory,
      * as one undo step: the caret and stored marks carry over, and typing
@@ -1555,6 +1570,17 @@ export function EditableInput({
       const tr = closeHistory(editor.state.tr);
       deleteMentions(tr, projection(), (key) => key === pubkey);
       if (tr.docChanged) commitMentions(tr);
+    };
+    /** A quiet chip's X: that name leaves the draft, and whoever the draft
+     * notifies, even the same person, stays. */
+    const removeQuiet = (start: number) => {
+      if (!editable() || composing.current || editor.composing) return;
+      const source = projection();
+      const person = source.draft.quiet?.find((item) => item.start === start);
+      if (!person) return;
+      const tr = closeHistory(editor.state.tr);
+      deleteSpan(tr, source, person);
+      commitMentions(tr);
     };
     const replaceRecipients = (recipients: readonly MentionRecipient[]) => {
       if (!editable() || composing.current || editor.composing) return false;
@@ -3315,7 +3341,7 @@ export function EditableInput({
               (paragraph.firstChild?.isText ?? true) &&
               !paragraph.firstChild?.marks.length
                 ? paragraph.textContent
-                : copy && markdownAsTyped()
+                : copy && markdownAsTyped() && !hasQuietName(copy)
                   ? flattenedSource(copy)
                   : undefined;
             const { $from, $to } = editor.state.selection;
@@ -3651,6 +3677,7 @@ export function EditableInput({
       editLink: { configurable: true, value: editLink },
       insertQuote: { configurable: true, value: insertQuote },
       removeRecipient: { configurable: true, value: removeRecipient },
+      removeQuiet: { configurable: true, value: removeQuiet },
       undo: { configurable: true, value: historyCommand },
       checkpoint: {
         configurable: true,

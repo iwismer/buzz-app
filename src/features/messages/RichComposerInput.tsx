@@ -134,6 +134,7 @@ export function RichComposerInput({
   muted,
   mutedPlace = "channel",
   onRemoveMention,
+  onRemoveQuiet,
   ...input
 }: EditableInputProps & {
   draft: MentionDraft;
@@ -148,6 +149,8 @@ export function RichComposerInput({
   mutedPlace?: "channel" | "DM" | "chat" | undefined;
   /** A stable callback; each recipient chip offers it while editable. */
   onRemoveMention?: ((pubkey: string) => void) | undefined;
+  /** A quiet chip's X, by the draft offset its span starts at. */
+  onRemoveQuiet?: ((start: number) => void) | undefined;
 }) {
   const gifDraftPreview = useGifDraftPreview(extensions?.tools);
   const directory = useReferenceDirectory(session);
@@ -454,7 +457,13 @@ export function RichComposerInput({
                     : undefined
               }
               onRemove={
-                mention && !input.disabled ? onRemoveMention : undefined
+                input.disabled
+                  ? undefined
+                  : quiet.has(start)
+                    ? onRemoveQuiet && (() => onRemoveQuiet(start))
+                    : mention
+                      ? onRemoveMention
+                      : undefined
               }
             />
           ) : (
