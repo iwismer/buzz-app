@@ -723,6 +723,12 @@
     color: var(--text-unavailable);
     cursor: not-allowed;
   }
+  /* A disabled calendar keeps showing its day, as a disabled checkbox keeps its
+   * check. */
+  .buzz-calendar .rdp-selected .rdp-day_button:disabled {
+    background: var(--affordance-disabled);
+    color: var(--text-unavailable);
+  }
   .buzz-date-time-picker {
     display: grid;
     gap: var(--space-2);
