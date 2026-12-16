@@ -359,3 +359,104 @@ it("won't load a channel's permissions from a list discovery refused", async () 
     owner.dispose();
   }
 });
+
+// A leave's readback asks the signer it knew, for lists naming the viewer. If
+// an owner upgrades the channel to another key meanwhile, the old signer's
+// list no longer names the viewer and the new one's does: an empty answer from
+// the outgoing signer is not the viewer's removal.
+it("keeps a channel after a leave when the channel moved to another authority during the readback", async () => {
+  const next = keypair();
+  const owned = (created_at: number, named?: string) =>
+    metadata(relay, id, "stream", created_at, [
+      ["private"],
+      ["t", "stream"],
+      ...(named ? [["membership_authority", named]] : []),
+    ]);
+  const members = (
+    signer: ReturnType<typeof keypair>,
+    created_at: number,
+    withViewer: boolean,
+    extra: readonly string[][] = [],
+  ) =>
+    signed(signer, {
+      kind: 39002,
+      content: "",
+      created_at,
+      tags: [
+        ["d", id],
+        ["t", "stream"],
+        ["P", authority.pubkey],
+        ["p", authority.pubkey, "", "owner"],
+        ...(withViewer ? [["p", viewer.pubkey, "", "admin"]] : []),
+        ...extra,
+      ],
+    });
+  const roles = signed(relay, {
+    kind: 39001,
+    content: "",
+    tags: [
+      ["d", id],
+      ["p", authority.pubkey, "owner"],
+      ["p", viewer.pubkey, "admin"],
+    ],
+  });
+  let served: RelayEvent[] = [
+    owned(1_700_000_050),
+    roles,
+    members(relay, 1_700_000_100, true),
+  ];
+  let readback = "idle" as "idle" | "armed" | "done";
+  const publish = vi.fn(async () => {
+    // The relay applies the leave; an owner then upgrades the channel, and the
+    // new authority's list names the viewer.
+    served = [
+      owned(1_700_000_300, next.pubkey),
+      roles,
+      members(relay, 1_700_000_250, false),
+      members(next, 1_700_000_400, true),
+    ];
+    readback = "armed";
+  });
+  const owner = createRelaySession({
+    viewer: viewer.pubkey,
+    relayAuthor: relay.pubkey,
+    membershipAuthority: true,
+    media: () => undefined,
+    channelLifecycle: {
+      sign: async (template) => signed(viewer, template),
+      publish,
+    },
+    query: async (filters) => {
+      const leaving = filters.some(
+        (filter) =>
+          filter.kinds?.includes(39002) &&
+          filter["#p"] &&
+          filter.consistency === "strong",
+      );
+      const answer = filters.flatMap((filter) =>
+        served
+          .filter((event) => matchesEvent(event, filter))
+          .slice(0, filter.limit),
+      );
+      if (leaving && readback === "armed") {
+        readback = "done";
+        // The session learns of the upgrade while this read is in flight.
+        await owner.session.channels.resolve?.([id], { consistency: "strong" });
+      }
+      return answer;
+    },
+  });
+  const channels = owner.session.channels;
+  try {
+    channels.ensureList();
+    await vi.waitFor(() => expect(channels.list().channels).toHaveLength(1));
+    await expect(
+      owner.session.channelLifecycle?.run("leave", id),
+    ).rejects.toBeInstanceOf(ChannelLifecycleUnconfirmed);
+    expect(readback).toBe("done");
+    expect(channels.get?.(id)).toBeDefined();
+    expect(channels.list().channels).toHaveLength(1);
+  } finally {
+    owner.dispose();
+  }
+}, 20_000);

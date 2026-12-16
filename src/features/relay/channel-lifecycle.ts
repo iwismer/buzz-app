@@ -8,7 +8,12 @@ import { retryRead } from "./read-retry";
 import { yieldToHost } from "./yield";
 import { hasTag, newer, type ReadFilter, type RelayEvent } from "./events";
 import { openMetadata } from "./discovery";
-import { decidedFrom, settledRoster, type HeldAnswer } from "./held-answer";
+import {
+  decidedFrom,
+  settledOn,
+  settledRoster,
+  type HeldAnswer,
+} from "./held-answer";
 import { FRESH_FOR } from "./store";
 import {
   channelTypeTag,
@@ -682,6 +687,11 @@ export function createChannelLifecycle({
                   return;
                 }
               } else if (!record) {
+                // Omitted by the signer asked is no removal if the channel
+                // moved to another signer, or into a change, meanwhile: the
+                // next one's list may name the viewer. Try again.
+                if (action === "leave" && held && !settledOn(held, id, signer))
+                  continue;
                 removed(id);
                 if (action === "delete") deleted?.(id);
                 for (const listener of removalListeners) listener(id);
