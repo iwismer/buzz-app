@@ -1585,21 +1585,22 @@ function Composer({
   const bringing = useBringAgents(session, agents, channelId, () => {
     if (permitted.current) input.current?.focus();
   });
-  const outside = useOutsideMentions({
-    session,
-    channelId,
-    channelName,
-    recipients: value.recipients,
-    sending: sending || admitting,
-    focusComposer: () => {
-      if (permitted.current) input.current?.focus();
-    },
-  });
   const outsideGroups = useOutsideGroupMembers({
     session,
     channelId,
     channelName,
     groups: value.groups,
+    sending: sending || admitting,
+    focusComposer: () => {
+      if (permitted.current) input.current?.focus();
+    },
+  });
+  const outside = useOutsideMentions({
+    session,
+    channelId,
+    channelName,
+    recipients: value.recipients,
+    groupReach: outsideGroups.reaches,
     sending: sending || admitting,
     focusComposer: () => {
       if (permitted.current) input.current?.focus();

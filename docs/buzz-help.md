@@ -279,7 +279,8 @@ if that desktop app is up and running.
 - **Mentions.** Pick people and agents from the **@** picker so they're
   notified. Your own agents join a channel when you mention them, with Undo.
   Anyone else who isn't in the channel shows a row above the composer: they
-  won't be notified unless you switch on **Add when I send**. In a DM, agents
+  won't be notified unless you switch on **Add when I send**, or a group you
+  mention includes them. In a DM, agents
   can be added in place the same way, but people can't. An agent you add sees
   the DM's full history. A DM adds no people, and neither does a Solo chat:
   someone outside it is named but not notified, and the composer says so.

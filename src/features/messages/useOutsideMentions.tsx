@@ -100,6 +100,7 @@ export function useOutsideMentions({
   channelId,
   channelName,
   recipients,
+  groupReach = [],
   sending,
   focusComposer,
 }: {
@@ -107,6 +108,8 @@ export function useOutsideMentions({
   channelId: string;
   channelName: string;
   recipients: readonly MentionRecipient[];
+  /** People a group the draft mentions can notify wherever they are. */
+  groupReach?: readonly string[];
   /** A send is preparing: the switches it read are fixed until it ends. */
   sending: boolean;
   focusComposer(): void;
@@ -462,15 +465,13 @@ export function useOutsideMentions({
                     </span>
                   ) : null}
                 </>
-              ) : canAdd ? (
-                <>
-                  <strong>{person.name}</strong> isn't in this {place} and won't
-                  be notified.
-                </>
               ) : (
                 <>
-                  <strong>{person.name}</strong> isn't in this {place} and won't
-                  be notified. You can't add members here.
+                  <strong>{person.name}</strong> isn't in this {place}
+                  {groupReach.includes(person.pubkey)
+                    ? ", but a group you mentioned can still notify them."
+                    : " and won't be notified."}
+                  {canAdd ? null : " You can't add members here."}
                 </>
               )}
             </span>
@@ -503,7 +504,11 @@ export function useOutsideMentions({
     covered: outside.map((person) => person.pubkey),
     /** Outside people who stay references if sent now: their chips are muted. */
     muted: outside
-      .filter((person) => !canAdd || !chosen.includes(person.pubkey))
+      .filter(
+        (person) =>
+          (!canAdd || !chosen.includes(person.pubkey)) &&
+          !groupReach.includes(person.pubkey),
+      )
       .map((person) => person.pubkey),
     /** The keys a send now would leave as references, adding no one. */
     references: async (

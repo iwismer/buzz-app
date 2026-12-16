@@ -56,6 +56,8 @@ export async function setup(
   readIntent = false,
   /** Conversations plugins made quiet for agents. */
   quietAgents?: QuietAgentRegistry,
+  /** The relay advertises mentionable groups. */
+  groupMentions = false,
 ) {
   const viewer = keypair(),
     peer = keypair(),
@@ -118,6 +120,9 @@ export async function setup(
       viewer: viewer.pubkey,
       relayAuthor: relay.pubkey,
       ...(quietAgents ? { scope: origin } : {}),
+      ...(groupMentions
+        ? { groups: true as const, mentionableGroups: true as const }
+        : {}),
       query,
       ...(remote
         ? {

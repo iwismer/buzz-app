@@ -614,7 +614,9 @@ A reader:
 
 Group members who aren't in the channel or DM are shown as people outside it
 are (§7), with one difference: the relay notifies a group's members wherever
-they are, so the row never says they won't be notified. A client shows one
+they are, so the row never says they won't be notified. For the same reason,
+a person's own outside row (§7) doesn't say they won't be notified when a
+group the draft mentions includes them, and their chip isn't muted. A client shows one
 row per mentioned group that has any: it names the group and how many of its
 people aren't in the channel or DM. In a channel where the viewer can add
 members, the row has an "Add when I send" switch, off by default; a DM has

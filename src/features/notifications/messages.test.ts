@@ -1160,6 +1160,71 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  "a live group reply waits for its lookup and the roster, then alerts as a mention with thread alerts off (member=%s)",
+  async (member) => {
+    vi.spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
+    const h = await setup(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      true,
+    );
+    h.notifications.updatePreferences({
+      categories: {
+        ...h.notifications.snapshot().preferences.categories,
+        thread: false,
+      },
+    });
+    // Someone else's conversation, from before the window.
+    const parent = message(h.peer, "room", "old", 1_700_000_000);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = h.query.getMockImplementation();
+    h.query.mockImplementation(async (filters, ...rest) => {
+      if (filters[0]?.ids?.includes(parent.id)) {
+        await held;
+        return [parent];
+      }
+      return (await base?.(filters, ...rest)) ?? [];
+    });
+    const reply = message(h.peer, "room", "@team see", 1_780_000_000, [
+      ["e", parent.id, "", "reply"],
+      ["g", "team"],
+    ]);
+    h.emit([reply], "live");
+    await flush();
+    expect(h.show).not.toHaveBeenCalled();
+    release();
+    await flush();
+    expect(h.show).not.toHaveBeenCalled();
+    h.emit(
+      [
+        roster(h.relay, "team", member ? [h.viewer.pubkey] : [h.peer.pubkey]),
+        metadata(h.relay, "team", "Team", 1_700_000_000, [
+          ["t", "group"],
+          ["handle", "team"],
+          ["mentionable"],
+        ]),
+      ],
+      "live",
+    );
+    await flush();
+    if (member) {
+      await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+      expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned");
+    } else {
+      await flush();
+      expect(h.show).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it("explicit thread choices decide reply alerts; mentions still alert", async () => {
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", {

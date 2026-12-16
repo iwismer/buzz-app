@@ -19337,6 +19337,25 @@ it("refuses a full group plus an agent who hasn't joined a Solo chat before addi
   expect(g.h.messages.send).not.toHaveBeenCalled();
 });
 
+it("doesn't promise an outside person won't be notified when a mentioned group has them", async () => {
+  // The directory lists Honey in @design; neither is in the channel.
+  const g = groupChips(async () => [designGroup([first.pubkey])], {
+    add: vi.fn(async () => {}),
+  });
+  g.pick("Look @des");
+  await g.mention("Hon", first);
+  const strip = await screen.findByRole("group", {
+    name: "People outside this channel",
+  });
+  expect(strip).toHaveTextContent(
+    "Honey isn't in this channel, but a group you mentioned can still notify them.",
+  );
+  expect(strip).not.toHaveTextContent("won't be notified");
+  expect(
+    within(g.h.input()).queryByRole("img", { name: /won't be notified/ }),
+  ).toBeNull();
+});
+
 it("turns a group that stopped being mentionable into text at send, keeping the draft, and the next send carries no group", async () => {
   // Renamed since the picker listed it.
   const g = groupChips(async () => [
