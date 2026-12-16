@@ -174,6 +174,10 @@ export const composerSchema = new Schema<
       attrs: {
         source: {},
         recipient: { default: null },
+        /** A person named with `@.`: a reference, never a recipient. Kept apart
+         * from `recipient` so a build without quiet mentions, which drops
+         * attributes it doesn't know, reads the chip as its plain text. */
+        reference: { default: null },
         /** Host-owned `{ uri, label }`; valid only while `source` is its link. */
         resource: { default: null },
         /** A `ComposerToken` whose label is `source`; never a recipient. */
@@ -206,7 +210,6 @@ export const composerSchema = new Schema<
         name: {},
         explicit: { default: null },
         agent: { default: null },
-        quiet: { default: null },
       },
       inclusive: false,
       toDOM: () => ["span", { spellcheck: "false" }, 0],
@@ -305,12 +308,11 @@ export function readComposerDocument(
     const content = (node: EditorNode, position: number): EditorNode => {
       const start = source.source(position),
         end = source.source(position + node.nodeSize);
-      const valid = (identity: {
-        pubkey: string;
-        name: string;
-        quiet?: true | null;
-      }) =>
-        (identity.quiet === true ? (draft.quiet ?? []) : draft.recipients).some(
+      const valid = (
+        identity: { pubkey: string; name: string },
+        list: readonly DraftRecipient[] = draft.recipients,
+      ) =>
+        list.some(
           (item) =>
             item.pubkey === identity.pubkey &&
             item.name === identity.name &&
@@ -345,6 +347,11 @@ export function readComposerDocument(
             recipient:
               node.attrs.recipient && valid(node.attrs.recipient)
                 ? node.attrs.recipient
+                : null,
+            reference:
+              node.attrs.reference &&
+              valid(node.attrs.reference, draft.quiet ?? [])
+                ? node.attrs.reference
                 : null,
             resource:
               resource &&
@@ -381,7 +388,11 @@ export function readComposerDocument(
           source: draft.text.slice(token.start, token.end),
           editAsText: !!token.editAsText,
           recipient:
-            [...draft.recipients, ...(draft.quiet ?? [])].find(
+            draft.recipients.find(
+              (item) => item.start === token.start && item.end === token.end,
+            ) ?? null,
+          reference:
+            draft.quiet?.find(
               (item) => item.start === token.start && item.end === token.end,
             ) ?? null,
         }),
@@ -570,23 +581,20 @@ function project(doc: EditorNode) {
     }
     const identity = composerSchema.marks.recipient.isInSet(node.marks);
     if (identity) {
-      // A quiet name is a reference, kept apart from the recipients.
-      const spans = identity.attrs.quiet === true ? quiet : recipients;
-      const previous = spans.at(-1);
+      const previous = recipients.at(-1);
       if (
         previous?.end === start &&
         previous.pubkey === identity.attrs.pubkey &&
         !!previous.explicit === (identity.attrs.explicit === true) &&
         !!previous.agent === (identity.attrs.agent === true)
       )
-        spans[spans.length - 1] = { ...previous, end: text.length };
+        recipients[recipients.length - 1] = { ...previous, end: text.length };
       else
-        spans.push({
+        recipients.push({
           pubkey: identity.attrs.pubkey,
           name: identity.attrs.name,
           ...(identity.attrs.explicit === true ? { explicit: true } : {}),
           ...(identity.attrs.agent === true ? { agent: true } : {}),
-          ...(identity.attrs.quiet === true ? { quiet: true } : {}),
           start,
           end: text.length,
         });
@@ -601,8 +609,11 @@ function project(doc: EditorNode) {
         editAsText: node.attrs.editAsText,
       });
       if (node.attrs.recipient)
-        (node.attrs.recipient.quiet === true ? quiet : recipients).push({
-          ...node.attrs.recipient,
+        recipients.push({ ...node.attrs.recipient, start, end: text.length });
+      if (node.attrs.reference)
+        quiet.push({
+          ...node.attrs.reference,
+          quiet: true,
           start,
           end: text.length,
         });
@@ -771,6 +782,7 @@ function read(
             ? composerTokenText(token) !== node.attrs.source
             : !foreignToken(node.attrs.semantic) || !node.attrs.source) ||
           ("recipient" in node.attrs && node.attrs.recipient) ||
+          ("reference" in node.attrs && node.attrs.reference) ||
           ("resource" in node.attrs && node.attrs.resource) ||
           ("pending" in node.attrs && node.attrs.pending)
         )

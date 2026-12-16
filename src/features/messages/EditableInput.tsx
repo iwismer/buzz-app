@@ -957,6 +957,7 @@ export function EditableInput({
             if (
               attrs.editAsText !== !!item.editAsText &&
               !attrs.recipient &&
+              !attrs.reference &&
               !attrs.resource &&
               !attrs.semantic &&
               !attrs.pending
@@ -1003,8 +1004,11 @@ export function EditableInput({
         // recipient provenance, and return a pending mention to its typed query.
         for (const token of next.tokens) {
           if (
-            token.node.attrs.recipient
-              ? [...safe.recipients, ...(safe.quiet ?? [])].some(
+            token.node.attrs.recipient || token.node.attrs.reference
+              ? (token.node.attrs.reference
+                  ? (safe.quiet ?? [])
+                  : safe.recipients
+                ).some(
                   (item) =>
                     item.start === token.start && item.end === token.end,
                 )
@@ -1279,13 +1283,19 @@ export function EditableInput({
           Fragment.fromArray(
             recipients.flatMap((person) => [
               $from.parent.type.spec.code
-                ? composerSchema.text(`@${person.name}`, [
-                    composerSchema.marks.recipient.create(person),
-                  ])
+                ? // Code is never bound, so a quiet name there is its text.
+                  composerSchema.text(
+                    `@${person.name}`,
+                    person.quiet
+                      ? []
+                      : [composerSchema.marks.recipient.create(person)],
+                  )
                 : composerSchema.nodes.token.create(
                     {
                       source: `@${person.name}`,
-                      recipient: person,
+                      ...(person.quiet
+                        ? { reference: person }
+                        : { recipient: person }),
                       editAsText: false,
                     },
                     null,
@@ -2080,7 +2090,9 @@ export function EditableInput({
       const mention =
         source.tokens.some(
           (token) =>
-            (token.node.attrs.recipient || token.node.attrs.pending) &&
+            (token.node.attrs.recipient ||
+              token.node.attrs.reference ||
+              token.node.attrs.pending) &&
             token.from < to &&
             token.to > from,
         ) ||
@@ -2131,7 +2143,11 @@ export function EditableInput({
         // Unlinking an older link over a mention leaves the mention a mention.
         if (mention)
           tr.doc.nodesBetween(from, end, (node, position) => {
-            if (node.attrs.recipient || node.attrs.pending)
+            if (
+              node.attrs.recipient ||
+              node.attrs.reference ||
+              node.attrs.pending
+            )
               tr.removeMark(
                 position,
                 position + node.nodeSize,
@@ -2185,7 +2201,9 @@ export function EditableInput({
         if (!node) return 0;
         if (
           (node.type === composerSchema.nodes.token &&
-            (node.attrs.recipient || node.attrs.pending)) ||
+            (node.attrs.recipient ||
+              node.attrs.reference ||
+              node.attrs.pending)) ||
           (node.isText && composerSchema.marks.recipient.isInSet(node.marks))
         ) {
           trimmed = true;
@@ -2284,7 +2302,8 @@ export function EditableInput({
           token.start < start ||
           token.end > end ||
           !token.editAsText ||
-          token.node.attrs.recipient
+          token.node.attrs.recipient ||
+          token.node.attrs.reference
         )
           continue;
         const identity = identityLink(token.node.attrs.source);

@@ -12172,6 +12172,16 @@ it("sends a name picked after @. as a mention tag without a p tag, beside a noti
       name: "Person Bea, won't be notified",
     }),
   ).toBeVisible();
+  // The saved draft keeps her out of `recipient`, which older builds read.
+  await waitFor(() =>
+    expect(readView(h.scope, "draft:channel", null)).toMatchObject({
+      recipients: [],
+      quiet: [{ pubkey: bea.pubkey, name: "Bea" }],
+    }),
+  );
+  expect(
+    JSON.stringify(readView(h.scope, "draft:channel", null)),
+  ).not.toContain(`"recipient":{"pubkey":"${bea.pubkey}"`);
   await user.keyboard("about @Ho");
   await user.click(await screen.findByRole("option", { name: /^Honey/ }));
   await user.keyboard("today");
@@ -17738,6 +17748,17 @@ it("after a Solo send the pill keeps whoever received it, and a mention-addresse
   h.fill("again");
   h.submit();
   await waitFor(() => expect(h.messages.send).toHaveBeenCalledTimes(2));
+  expect(h.messages.send.mock.calls.at(-1)?.[2]).toEqual([second.pubkey]);
+  // Naming her quietly as well doesn't count as picking her in the toolbar:
+  // her typed mention notifies her, as it would in any other conversation.
+  act(() => {
+    h.commands().insertMention(bea);
+    h.commands().insertText("ask ");
+    // The `@.` completion's pick; the commands type leaves `quiet` out.
+    h.commands().insertMention({ ...bea, quiet: true } as typeof bea);
+  });
+  h.submit();
+  await waitFor(() => expect(h.messages.send).toHaveBeenCalledTimes(3));
   expect(h.messages.send.mock.calls.at(-1)?.[2]).toEqual([second.pubkey]);
 });
 

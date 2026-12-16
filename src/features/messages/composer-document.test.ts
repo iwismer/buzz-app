@@ -49,6 +49,25 @@ describe("composer document boundary", () => {
       expect(readComposerDocument(draft, []).eq(original)).toBe(true);
       expect(composerMarkdown(draft)).toBe("**a**\nb");
     }
+    // A name typed with `@.` persists under `reference`, never `recipient`:
+    // a build without quiet mentions drops the attribute it doesn't know and
+    // keeps the plain `@Bea`, so it can't turn her into a recipient.
+    const bea = { pubkey: "b".repeat(64), name: "Bea", quiet: true as const };
+    const quiet = doc(
+      paragraph(
+        schema.text("ask "),
+        schema.nodes.token.create({ source: "@Bea", reference: bea }),
+      ),
+    );
+    const saved = JSON.parse(
+      JSON.stringify(projectComposerDocument(quiet).draft),
+    );
+    expect(JSON.stringify(saved.document)).not.toContain('"recipient":{');
+    const draft = mentionDraft(saved);
+    expect(draft.recipients).toEqual([]);
+    expect(draft.quiet).toEqual([{ ...bea, start: 4, end: 8 }]);
+    expect(readComposerDocument(draft, []).eq(quiet)).toBe(true);
+    expect(composerMarkdown(draft)).toBe("ask @Bea");
   });
   it("uses document text as authoritative and rejects malformed snapshots", () => {
     const original = doc(paragraph(bold("saved")));

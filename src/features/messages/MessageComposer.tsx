@@ -4120,8 +4120,19 @@ function Composer({
           dmMembers?.length === 2
             ? dmMembers.find((key) => key !== session.viewer)
             : undefined,
+        // A name also typed as `@name` is notified by that mention, as in
+        // any other conversation; only picker selections are refused.
         ...(routing
-          ? { toolbar: capturedRecipients.map((person) => person.pubkey) }
+          ? {
+              toolbar: capturedRecipients
+                .map((person) => person.pubkey)
+                .filter(
+                  (key) =>
+                    !captured.recipients.some(
+                      (person) => person.pubkey === key,
+                    ),
+                ),
+            }
           : {}),
       });
       if (quietRefused) throw new Error(quietRefused);
