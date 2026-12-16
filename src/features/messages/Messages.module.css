@@ -3807,6 +3807,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   --mention-fill: initial;
   --mention-hover: initial;
   --mention-text: initial;
+  --mention-reference-text: initial;
   --message-icon-subtle: initial;
   --message-icon-success: initial;
   --message-icon-categorical-purple: initial;
@@ -3845,6 +3846,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   --mention-fill: var(--affordance-mention-own);
   --mention-hover: var(--affordance-mention-own-hover);
   --mention-text: var(--text-mention-own);
+  --mention-reference-text: var(--text-metadata-own);
   /* Only reactions on your bubble take its ink and overlay. Reactions outside
      it, under an emoji-only message, or under a table-only one, keep the panel's. */
   --reaction-surface: var(--affordance-reaction-own);
@@ -3893,6 +3895,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   --mention-fill: initial;
   --mention-hover: initial;
   --mention-text: initial;
+  --mention-reference-text: initial;
   --message-icon-subtle: initial;
   --message-icon-success: initial;
   --message-icon-categorical-purple: initial;
@@ -4595,6 +4598,7 @@ html[data-keyboard-navigation]
   --mention-fill: initial;
   --mention-hover: initial;
   --mention-text: initial;
+  --mention-reference-text: initial;
   --message-icon-subtle: initial;
   --message-icon-success: initial;
   --message-icon-categorical-purple: initial;
