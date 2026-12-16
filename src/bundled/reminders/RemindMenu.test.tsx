@@ -18,7 +18,7 @@ import { MenuPopup, MenuRoot } from "../../shared/design-system/ui/Menu";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { RemindEditor, RemindMenu } from "./RemindMenu";
 import { SaveToggle } from "./SaveToggle";
-import { nowSeconds } from "./model";
+import { PRESETS, nowSeconds } from "./model";
 
 const unsaved = () => ({ status: "ready", hydrated: true, reminders: [] });
 
@@ -210,7 +210,7 @@ it("offers Custom… only where the host can open the editor beside the message"
   expect(within(times).queryByRole("menuitem", { name: "Custom…" })).toBeNull();
 });
 
-it("saves a message with a note and a time from the editor, and edits a saved one in place", async () => {
+it("saves a message with a note at tomorrow 9am from the editor, and edits a saved one in place", async () => {
   const create = vi.fn(async () => "r1");
   const saved = vi.fn();
   const close = vi.fn();
@@ -233,9 +233,10 @@ it("saves a message with a note and a time from the editor, and edits a saved on
   });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  // A message with no due time yet starts at tomorrow 9am.
   expect(create).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ eventId: "m" }),
-    expect.any(Number),
+    PRESETS.tomorrow.at(),
     "Check the numbers",
   );
   expect(saved).toHaveBeenCalledExactlyOnceWith("r1");

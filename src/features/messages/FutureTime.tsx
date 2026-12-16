@@ -82,12 +82,15 @@ export function FutureTimePicker({
   time,
   label,
   disabled = false,
+  layout = "inline",
   onChange,
 }: {
   time: FutureTime;
   /** Names the calendar and time controls. */
   label: string;
   disabled?: boolean;
+  /** Compact opens the calendar from a day button. */
+  layout?: "inline" | "compact";
   /** Runs after each change, for example to clear an error. */
   onChange?: () => void;
 }) {
@@ -103,6 +106,7 @@ export function FutureTimePicker({
       step={STEP_MINUTES}
       label={label}
       disabled={disabled}
+      layout={layout}
     />
   );
 }

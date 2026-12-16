@@ -7,6 +7,7 @@ import {
 import { Button } from "../../shared/design-system/ui/Button";
 import { Field } from "../../shared/design-system/ui/Field";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
+import { PRESETS } from "./model";
 import styles from "./Reminders.module.css";
 
 /** What the editor saves: a due time and a note. */
@@ -30,7 +31,11 @@ export function ItemEditor({
   save(change: ItemChange): Promise<unknown>;
   close(): void;
 }) {
-  const time = useFutureTime({ initial: notBefore, keepInitial: true });
+  // Without a due time yet, it starts where the Tomorrow at 9am preset would.
+  const time = useFutureTime({
+    initial: notBefore ?? PRESETS.tomorrow.at(),
+    keepInitial: true,
+  });
   const [note, setNote] = useState(initialNote);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -58,15 +63,8 @@ export function ItemEditor({
         void submit();
       }}
     >
-      <FutureTimePicker
-        time={time}
-        label="Remind me"
-        disabled={pending}
-        onChange={() => setError(undefined)}
-      />
       <Field label="Note" optional>
         <Textarea
-          rows={3}
           value={note}
           disabled={pending}
           onChange={(event) => {
@@ -79,6 +77,15 @@ export function ItemEditor({
               void submit();
             }
           }}
+        />
+      </Field>
+      <Field label="Remind me" nativeLabel={false}>
+        <FutureTimePicker
+          time={time}
+          label="Remind me"
+          layout="compact"
+          disabled={pending}
+          onChange={() => setError(undefined)}
         />
       </Field>
       {/* Last, just above Save, so it reads as what Save sets. */}
