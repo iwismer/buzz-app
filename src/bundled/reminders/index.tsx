@@ -438,6 +438,6 @@ export const apply: PluginModule["apply"] = (ctx) => {
     placement: "menu",
     matches: (_message, session) => !!session.reminders,
     component: RemindAction,
-    popover: { title: "Save message", component: RemindPopover },
+    popover: { title: "Add a note or custom time", component: RemindPopover },
   });
 };

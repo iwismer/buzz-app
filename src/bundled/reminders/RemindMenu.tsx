@@ -103,7 +103,7 @@ export function RemindMenu({
   /** Runs after a save lands with no label, new or reopened, with its id. */
   onSaved?: (id: string) => void;
   /** Opens the editor beside the item that asked; without it there is no
-   * Custom…. */
+   * "Add a note or custom time…". */
   openPopover?: ((from: Element) => void) | undefined;
 }) {
   const notify = useToastNotification();
@@ -144,7 +144,7 @@ export function RemindMenu({
           <>
             <MenuSeparator />
             <MenuItem onClick={(event) => openPopover(event.currentTarget)}>
-              Custom…
+              Add a note or custom time…
             </MenuItem>
           </>
         )}

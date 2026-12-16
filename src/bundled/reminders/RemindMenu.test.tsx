@@ -182,7 +182,7 @@ it("gives a save still landing the time instead of writing a second item, also f
   expect(savedFromMenu).not.toHaveBeenCalled();
 });
 
-it("offers Custom… only where the host can open the editor beside the message", async () => {
+it("offers Add a note or custom time… only where the host can open the editor beside the message", async () => {
   const openPopover = vi.fn();
   render(
     <MenuRoot open>
@@ -197,17 +197,23 @@ it("offers Custom… only where the host can open the editor beside the message"
       </MenuPopup>
     </MenuRoot>,
   );
-  await choose("Custom…");
+  await choose("Add a note or custom time…");
   // With the item chosen, which the editor opens beside.
   expect(openPopover).toHaveBeenCalledOnce();
-  expect(openPopover.mock.calls[0]?.[0]).toHaveTextContent("Custom…");
+  expect(openPopover.mock.calls[0]?.[0]).toHaveTextContent(
+    "Add a note or custom time…",
+  );
   cleanup();
   open(message("x"), {});
   const trigger = screen.getByRole("menuitem", { name: "Remind me" });
   act(() => trigger.focus());
   fireEvent.keyDown(trigger, { key: "ArrowRight" });
   const times = await screen.findByRole("menu", { name: "Remind me" });
-  expect(within(times).queryByRole("menuitem", { name: "Custom…" })).toBeNull();
+  expect(
+    within(times).queryByRole("menuitem", {
+      name: "Add a note or custom time…",
+    }),
+  ).toBeNull();
 });
 
 it("saves a message with a note at tomorrow 9am from the editor, and edits a saved one in place", async () => {
