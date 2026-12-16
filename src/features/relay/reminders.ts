@@ -83,15 +83,13 @@ export type Reminders = Readonly<{
   ): Promise<void>;
   /** Makes a reminder pending with this due time (undated when undefined)
    * and note, in one write. A blank note removes it, except that an item
-   * without a message keeps needing one. It keeps its label unless `change`
-   * has one, where undefined removes it; the label is read when the write
-   * runs, so one filed meanwhile stays. */
+   * without a message keeps needing one. It keeps its label, read when the
+   * write runs, so one filed meanwhile stays. */
   edit(
     id: string,
     change: Readonly<{
       notBefore?: number | undefined;
       note?: string | undefined;
-      label?: string | undefined;
     }>,
     guard?: WriteGuard,
   ): Promise<void>;
@@ -456,7 +454,7 @@ export function createReminders(options: {
         id,
         (current) => {
           const { notBefore, note } = change;
-          const label = "label" in change ? change.label : current.label;
+          const { label } = current;
           const trimmed = note?.trim();
           if (!current.target && !trimmed)
             throw new Error("A saved item needs a message or a note");

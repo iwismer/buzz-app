@@ -8,7 +8,6 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, assert, expect, it, vi } from "vitest";
 import type { ChannelMessage } from "../../features/relay/contracts";
 import { eventDto } from "../../features/relay/events";
@@ -104,7 +103,6 @@ it("saves the chosen preset for the message, with no note, files it, and confirm
       preview: "Review release",
     },
     expect.any(Number),
-    undefined,
     undefined,
   );
   const [, at] = create.mock.calls[0] as unknown as [unknown, number];
@@ -240,7 +238,6 @@ it("saves a message with a note and a time from the editor, and edits a saved on
     expect.objectContaining({ eventId: "m" }),
     expect.any(Number),
     "Check the numbers",
-    undefined,
   );
   expect(saved).toHaveBeenCalledExactlyOnceWith("r1");
   cleanup();
@@ -267,34 +264,6 @@ it("saves a message with a note and a time from the editor, and edits a saved on
     }),
   );
   expect(create).toHaveBeenCalledOnce();
-});
-
-it("files a message under the label chosen in the editor, without asking for one", async () => {
-  const user = userEvent.setup();
-  const create = vi.fn(async () => "r1");
-  const saved = vi.fn();
-  const close = vi.fn();
-  render(
-    <RemindEditor
-      message={message("Review release")}
-      session={
-        { reminders: { snapshot: unsaved, create } } as unknown as RelaySession
-      }
-      onSaved={saved}
-      close={close}
-    />,
-  );
-  await user.click(screen.getByRole("combobox", { name: "Label" }));
-  await user.click(await screen.findByRole("option", { name: /^To-do/ }));
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
-  expect(create).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ eventId: "m" }),
-    expect.any(Number),
-    "",
-    "to-do",
-  );
-  expect(saved).not.toHaveBeenCalled();
 });
 
 it("saves the time the menu showed, even after the clock passes midnight", async () => {

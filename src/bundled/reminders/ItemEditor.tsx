@@ -7,45 +7,27 @@ import {
 import { Button } from "../../shared/design-system/ui/Button";
 import { Checkbox } from "../../shared/design-system/ui/Checkbox";
 import { Field } from "../../shared/design-system/ui/Field";
-import { Select } from "../../shared/design-system/ui/Select";
 import { Textarea } from "../../shared/design-system/ui/Textarea";
-import { LabelDot } from "./LabelDot";
-import { DEFAULT_LABELS } from "./model";
 import styles from "./Reminders.module.css";
 
-const LABEL_OPTIONS = [
-  { value: "", label: "No label" },
-  ...DEFAULT_LABELS.map((label) => ({
-    value: label.id,
-    label: label.name,
-    description: label.hint,
-    leading: <LabelDot label={label} />,
-  })),
-];
-
-/** What the editor saves: a due time, or undefined for none, a note, and a
- * label only when it was changed, undefined for none. */
+/** What the editor saves: a due time, or undefined for none, and a note. */
 export type ItemChange = Readonly<{
   notBefore: number | undefined;
   note: string;
-  label?: string | undefined;
 }>;
 
-/** Whether and when to be reminded of a saved item, its note and label.
+/** Whether and when to be reminded of a saved item, and its note.
  * Opens with the item's own values; a due time that has passed stays as it is
  * until it is changed, so editing the note never moves it. */
 export function ItemEditor({
   notBefore,
   note: initialNote = "",
-  label: initialLabel,
   remind = notBefore !== undefined,
   save,
   close,
 }: {
   notBefore?: number | undefined;
   note?: string | undefined;
-  /** A label this build offers, or undefined for none. */
-  label?: string | undefined;
   /** Starts with Remind me on, even for an item without a due time. */
   remind?: boolean;
   /** Closes on success; a thrown error stays in the editor. */
@@ -55,8 +37,6 @@ export function ItemEditor({
   const [reminding, setReminding] = useState(remind);
   const time = useFutureTime({ initial: notBefore, keepInitial: true });
   const [note, setNote] = useState(initialNote);
-  const [label, setLabel] = useState(initialLabel ?? "");
-  const chosen = DEFAULT_LABELS.find((item) => item.id === label);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const valid = !reminding || time.valid;
@@ -68,9 +48,6 @@ export function ItemEditor({
       await save({
         notBefore: reminding ? time.at : undefined,
         note,
-        ...(label !== (initialLabel ?? "")
-          ? { label: label || undefined }
-          : {}),
       });
       close();
     } catch {
@@ -101,18 +78,6 @@ export function ItemEditor({
         label="Remind me"
         disabled={pending || !reminding}
         onChange={() => setError(undefined)}
-      />
-      <Select
-        variant="field"
-        label="Label"
-        value={label}
-        leading={chosen && <LabelDot label={chosen} />}
-        disabled={pending}
-        groups={[{ label: "Label", options: LABEL_OPTIONS }]}
-        onValueChange={(next) => {
-          setLabel(next);
-          setError(undefined);
-        }}
       />
       <Field label="Note" optional>
         <Textarea

@@ -87,7 +87,6 @@ import {
   type SavedFilter,
   type SavedLabel,
 } from "./model";
-import { LabelDot } from "./LabelDot";
 import { scopeOf, useReminders } from "./react";
 import styles from "./Reminders.module.css";
 import listRowStyles from "../../features/messages/MessageListRow.module.css";
@@ -240,6 +239,13 @@ function NoteText({ note }: { note: string }) {
       <span aria-hidden="true">{short}</span>
       <span className="sr-only">{note}</span>
     </>
+  );
+}
+
+/** A label's colored dot. Decorative: the label's name always sits beside it. */
+function LabelDot({ label }: { label: SavedLabel }) {
+  return (
+    <span className={styles.dot} data-color={label.color} aria-hidden="true" />
   );
 }
 

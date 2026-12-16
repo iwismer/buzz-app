@@ -5,7 +5,7 @@ Keeps messages you want to come back to, with a label and an optional reminder.
 ## Getting started
 
 1. Hover a message and choose the bookmark to save it. Choose it again to remove it.
-2. To be reminded, open the message's menu, point to **Remind me** and pick a time like **In 1 hour** or **Tomorrow at 9am**. The reminder is set right away. **Custom…** lets you pick any time, or none, add a note and choose a label. **Save and mark unread** keeps the message unread too.
+2. To be reminded, open the message's menu, point to **Remind me** and pick a time like **In 1 hour** or **Tomorrow at 9am**. The reminder is set right away. **Custom…** lets you pick any time, or none, and add a note. **Save and mark unread** keeps the message unread too.
 3. Open **Saved** from the sidebar's **Plugins** card. Filter by **To-do**, **Follow up**, **Keep** or **Completed**, and **Snooze**, **Mark done** or **Dismiss** each item.
 
 ---

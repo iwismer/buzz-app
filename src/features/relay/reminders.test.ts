@@ -363,17 +363,15 @@ describe("reminder writes and reconciliation", () => {
     ]);
   });
 
-  it("edits an item's due time, note and label in one write, reopening a closed one and keeping a label it doesn't name", async () => {
+  it("edits an item's due time and note in one write, reopening a closed one and keeping its label", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
     const h = harness([wire("e0", 90, "done", "r1", "reply")]);
     await h.model.capability.refresh();
     await h.model.capability.edit("r1", {
       notBefore: 500,
       note: "  Call back\nafter lunch ",
-      label: "keep",
     });
     await h.model.capability.edit("r1", { note: " " });
-    await h.model.capability.edit("r1", { label: undefined });
     expect(h.signed).toEqual([
       {
         d: "r1",
@@ -383,15 +381,14 @@ describe("reminder writes and reconciliation", () => {
           target,
           note: "Call back\nafter lunch",
           status: "pending",
-          label: "keep",
+          label: "reply",
         },
       },
       {
         d: "r1",
         createdAt: 101,
-        content: { target, status: "pending", label: "keep" },
+        content: { target, status: "pending", label: "reply" },
       },
-      { d: "r1", createdAt: 102, content: { target, status: "pending" } },
     ]);
   });
 

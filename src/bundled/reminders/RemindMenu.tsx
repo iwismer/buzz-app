@@ -15,7 +15,6 @@ import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import {
   TIME_PRESETS,
   closedForMessage,
-  labelOf,
   messageTarget,
   nowSeconds,
   presetHint,
@@ -24,12 +23,10 @@ import {
 import { ItemEditor } from "./ItemEditor";
 import { createFor, savingMessage } from "./saving";
 
-/** A due time, or undefined for none, with a note, and a label when it
- * changes too. */
+/** A due time, or undefined for none, with a note. */
 type MessageChange = Readonly<{
   notBefore: number | undefined;
   note?: string;
-  label?: string | undefined;
 }>;
 
 /** Gives the message's item the change: one saved already, one done or
@@ -54,17 +51,15 @@ async function changeForMessage(
   if (saved?.length) await Promise.all(saved.map(({ id }) => update(id)));
   else if (closed) {
     await update(closed.id);
-    if (closed.label === undefined && change.label === undefined)
-      onSaved?.(closed.id);
+    if (closed.label === undefined) onSaved?.(closed.id);
   }
   // The label that save asked for still lands on it.
   else if (landing) await update(await landing);
   else {
     const id = await createFor(reminders, message.id, () =>
-      reminders.create(messageTarget(message), notBefore, note, change.label),
+      reminders.create(messageTarget(message), notBefore, note),
     );
-    // A label the user chose needs no suggestion.
-    if (change.label === undefined) onSaved?.(id);
+    onSaved?.(id);
   }
 }
 
@@ -90,7 +85,6 @@ export function RemindEditor({
     <ItemEditor
       notBefore={item?.status === "pending" ? item.notBefore : undefined}
       note={item?.note}
-      label={item && labelOf(item)?.id}
       remind
       save={(change) => changeForMessage(reminders, message, change, onSaved)}
       close={close}

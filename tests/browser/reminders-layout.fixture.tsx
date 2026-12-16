@@ -172,7 +172,6 @@ const reminders: Reminders = {
       status: "pending",
       notBefore: change.notBefore,
       note: change.note?.trim() || undefined,
-      ...("label" in change ? { label: change.label } : {}),
     }),
   relabel: async (id, label) => update(id, { label }),
   suggest: async (id, _revision, { label, notBefore }) =>
