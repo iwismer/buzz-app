@@ -18,7 +18,7 @@ import {
   nowSeconds,
   savedForMessages,
 } from "./model";
-import { RemindMenu } from "./RemindMenu";
+import { RemindEditor, RemindMenu } from "./RemindMenu";
 import { RemindersPage } from "./RemindersPage";
 import { SaveToggle } from "./SaveToggle";
 import { suggestFor } from "./suggest";
@@ -336,6 +336,11 @@ export const apply: PluginModule["apply"] = (ctx) => {
       <RemindMenu {...props} onSaved={file(props.session, props.message)} />
     );
   }
+  function RemindPopover(props: Parameters<typeof RemindEditor>[0]) {
+    return (
+      <RemindEditor {...props} onSaved={file(props.session, props.message)} />
+    );
+  }
 
   /** A saved message's mark: an alarm while it has a due time. */
   function Marker({
@@ -433,5 +438,6 @@ export const apply: PluginModule["apply"] = (ctx) => {
     placement: "menu",
     matches: (_message, session) => !!session.reminders,
     component: RemindAction,
+    popover: { title: "Save message", component: RemindPopover },
   });
 };

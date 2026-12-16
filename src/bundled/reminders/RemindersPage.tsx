@@ -43,6 +43,7 @@ import {
   ChatCircleIcon,
   CheckIcon,
   DotsThreeIcon,
+  PencilSimpleIcon,
   XIcon,
 } from "../../shared/design-system/icons/index";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
@@ -71,6 +72,11 @@ import {
   PanelHeaderLabel,
 } from "../../shared/design-system/ui/PanelHeader";
 import {
+  PopoverPopup,
+  PopoverRoot,
+  PopoverTitle,
+} from "../../shared/design-system/ui/Popover";
+import {
   DEFAULT_LABELS,
   PREVIEW_LIMIT,
   TIME_PRESETS,
@@ -87,6 +93,8 @@ import {
   type SavedFilter,
   type SavedLabel,
 } from "./model";
+import { ItemEditor } from "./ItemEditor";
+import { LabelDot } from "./LabelDot";
 import { scopeOf, useReminders } from "./react";
 import styles from "./Reminders.module.css";
 import listRowStyles from "../../features/messages/MessageListRow.module.css";
@@ -239,13 +247,6 @@ function NoteText({ note }: { note: string }) {
       <span aria-hidden="true">{short}</span>
       <span className="sr-only">{note}</span>
     </>
-  );
-}
-
-/** A label's colored dot. Decorative: the label's name always sits beside it. */
-function LabelDot({ label }: { label: SavedLabel }) {
-  return (
-    <span className={styles.dot} data-color={label.color} aria-hidden="true" />
   );
 }
 
@@ -578,6 +579,8 @@ function ReminderRow({
 }) {
   const id = useId();
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [more, setMore] = useState<HTMLElement | null>(null);
   const present = useIsPresent();
   const update = (action: () => Promise<unknown>) => {
     if (busy) return;
@@ -861,6 +864,7 @@ function ReminderRow({
             <MenuTrigger
               render={
                 <IconButton
+                  ref={setMore}
                   hint="familiar"
                   disabled={busy}
                   aria-label={`More actions: ${sender}`}
@@ -902,6 +906,19 @@ function ReminderRow({
               {pending && (
                 <MenuItem
                   disabled={busy}
+                  // The menu hands focus back to its button first, then the
+                  // editor opens beside it.
+                  onClick={() => requestAnimationFrame(() => setEditing(true))}
+                >
+                  <MenuIcon>
+                    <PencilSimpleIcon size={16} />
+                  </MenuIcon>
+                  Edit…
+                </MenuItem>
+              )}
+              {pending && (
+                <MenuItem
+                  disabled={busy}
                   onClick={() => update(() => reminders.cancel(reminder.id))}
                 >
                   <MenuIcon>
@@ -914,6 +931,21 @@ function ReminderRow({
           </MenuRoot>
         </span>
       </div>
+      <PopoverRoot open={editing} onOpenChange={setEditing}>
+        <PopoverPopup anchor={more} side="left">
+          <div className="flex flex-col gap-3">
+            <PopoverTitle>Edit saved item</PopoverTitle>
+            <ItemEditor
+              notBefore={reminder.notBefore}
+              note={reminder.note}
+              label={label?.id}
+              needsNote={!reminder.target}
+              save={(change) => reminders.edit(reminder.id, change)}
+              close={() => setEditing(false)}
+            />
+          </div>
+        </PopoverPopup>
+      </PopoverRoot>
     </motion.li>
   );
 }

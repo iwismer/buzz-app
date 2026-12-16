@@ -112,25 +112,30 @@ export function FutureTimePicker({
 export function FutureTimeSummary({
   time,
   verb,
+  off,
 }: {
   time: FutureTime;
   /** Leads the line, such as "Sends". */
   verb: string;
+  /** Reads back in place of a time that is turned off, such as "No reminder". */
+  off?: string | undefined;
 }) {
   const { value, valid, maxAhead } = time;
   return (
     <p role="status" className={`text-body-sm text-subtle ${styles.summary}`}>
-      {valid
-        ? `${verb} ${value.toLocaleString([], {
-            weekday: "short",
-            month: "short",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-          })} · ${zoneName(value)}`
-        : maxAhead === undefined
-          ? "Choose a time in the future."
-          : `Choose a time in the future, within ${Math.floor(maxAhead / 86_400)} days.`}
+      {off !== undefined
+        ? off
+        : valid
+          ? `${verb} ${value.toLocaleString([], {
+              weekday: "short",
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            })} · ${zoneName(value)}`
+          : maxAhead === undefined
+            ? "Choose a time in the future."
+            : `Choose a time in the future, within ${Math.floor(maxAhead / 86_400)} days.`}
     </p>
   );
 }

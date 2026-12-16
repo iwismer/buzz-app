@@ -8,6 +8,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, assert, expect, it, vi } from "vitest";
 import type { ChannelMessage } from "../../features/relay/contracts";
 import { eventDto } from "../../features/relay/events";
@@ -16,7 +17,7 @@ import type { RelaySession } from "../../features/relay/session";
 import { keypair, signed } from "../../features/relay/testing";
 import { MenuPopup, MenuRoot } from "../../shared/design-system/ui/Menu";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
-import { RemindMenu } from "./RemindMenu";
+import { RemindEditor, RemindMenu } from "./RemindMenu";
 import { SaveToggle } from "./SaveToggle";
 import { nowSeconds } from "./model";
 
@@ -103,6 +104,8 @@ it("saves the chosen preset for the message, with no note, files it, and confirm
       preview: "Review release",
     },
     expect.any(Number),
+    undefined,
+    undefined,
   );
   const [, at] = create.mock.calls[0] as unknown as [unknown, number];
   expect(at - before).toBeGreaterThanOrEqual(3600);
@@ -179,6 +182,119 @@ it("gives a save still landing the time instead of writing a second item, also f
   // Only the save that wrote the item asks for its label.
   expect(savedFromToggle).toHaveBeenCalledExactlyOnceWith("r1");
   expect(savedFromMenu).not.toHaveBeenCalled();
+});
+
+it("offers Custom… only where the host can open the editor beside the message", async () => {
+  const openPopover = vi.fn();
+  render(
+    <MenuRoot open>
+      <MenuPopup>
+        <RemindMenu
+          message={message("x")}
+          session={
+            { reminders: { snapshot: unsaved } } as unknown as RelaySession
+          }
+          openPopover={openPopover}
+        />
+      </MenuPopup>
+    </MenuRoot>,
+  );
+  await choose("Custom…");
+  // With the item chosen, which the editor opens beside.
+  expect(openPopover).toHaveBeenCalledOnce();
+  expect(openPopover.mock.calls[0]?.[0]).toHaveTextContent("Custom…");
+  cleanup();
+  open(message("x"), {});
+  const trigger = screen.getByRole("menuitem", { name: "Remind me" });
+  act(() => trigger.focus());
+  fireEvent.keyDown(trigger, { key: "ArrowRight" });
+  const times = await screen.findByRole("menu", { name: "Remind me" });
+  expect(within(times).queryByRole("menuitem", { name: "Custom…" })).toBeNull();
+});
+
+it("saves a message with a note and a time from the editor, and edits a saved one in place", async () => {
+  const create = vi.fn(async () => "r1");
+  const saved = vi.fn();
+  const close = vi.fn();
+  const editor = (reminders: Record<string, unknown>) =>
+    render(
+      <RemindEditor
+        message={message("Review release")}
+        session={
+          {
+            reminders: { snapshot: unsaved, ...reminders },
+          } as unknown as RelaySession
+        }
+        onSaved={saved}
+        close={close}
+      />,
+    );
+  editor({ create });
+  expect(screen.getByRole("checkbox", { name: "Remind me" })).toBeChecked();
+  fireEvent.change(screen.getByRole("textbox", { name: /^Note/ }), {
+    target: { value: "Check the numbers" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ eventId: "m" }),
+    expect.any(Number),
+    "Check the numbers",
+    undefined,
+  );
+  expect(saved).toHaveBeenCalledExactlyOnceWith("r1");
+  cleanup();
+  // A saved item opens on its own note and keeps its item.
+  const item = {
+    id: "r1",
+    status: "pending",
+    createdAt: 1,
+    note: "Check the numbers",
+    target: { eventId: "m", channelId: "c" },
+  };
+  const state = { status: "ready", hydrated: true, reminders: [item] };
+  const edit = vi.fn(async () => {});
+  editor({ create, edit, snapshot: () => state });
+  expect(screen.getByRole("textbox", { name: /^Note/ })).toHaveValue(
+    "Check the numbers",
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "Remind me" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() =>
+    expect(edit).toHaveBeenCalledExactlyOnceWith("r1", {
+      notBefore: undefined,
+      note: "Check the numbers",
+    }),
+  );
+  expect(create).toHaveBeenCalledOnce();
+});
+
+it("files a message under the label chosen in the editor, without asking for one", async () => {
+  const user = userEvent.setup();
+  const create = vi.fn(async () => "r1");
+  const saved = vi.fn();
+  const close = vi.fn();
+  render(
+    <RemindEditor
+      message={message("Review release")}
+      session={
+        { reminders: { snapshot: unsaved, create } } as unknown as RelaySession
+      }
+      onSaved={saved}
+      close={close}
+    />,
+  );
+  await user.click(screen.getByRole("combobox", { name: "Label" }));
+  await user.click(await screen.findByRole("option", { name: /^To-do/ }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ eventId: "m" }),
+    expect.any(Number),
+    "",
+    "to-do",
+  );
+  expect(saved).not.toHaveBeenCalled();
 });
 
 it("saves the time the menu showed, even after the clock passes midnight", async () => {
