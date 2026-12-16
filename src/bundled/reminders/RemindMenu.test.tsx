@@ -216,7 +216,7 @@ it("offers Add a note or custom time… only where the host can open the editor 
   ).toBeNull();
 });
 
-it("saves a message with a note at tomorrow 9am from the editor, and edits a saved one in place", async () => {
+it("saves a message with a note at tomorrow 9am from the editor, and edits a saved one in place with ⌘Enter", async () => {
   const create = vi.fn(async () => "r1");
   const saved = vi.fn();
   const close = vi.fn();
@@ -264,7 +264,11 @@ it("saves a message with a note at tomorrow 9am from the editor, and edits a sav
   fireEvent.change(screen.getByRole("textbox", { name: /^Note/ }), {
     target: { value: "Check the numbers first" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  // ⌘Enter saves from any field, not just the note.
+  fireEvent.keyDown(screen.getByRole("button", { name: /^Remind me time/ }), {
+    key: "Enter",
+    metaKey: true,
+  });
   await vi.waitFor(() =>
     expect(edit).toHaveBeenCalledExactlyOnceWith("r1", {
       notBefore: expect.any(Number),

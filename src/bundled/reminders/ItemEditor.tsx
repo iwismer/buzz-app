@@ -62,6 +62,13 @@ export function ItemEditor({
         event.preventDefault();
         void submit();
       }}
+      // Enter adds a line to the note, so ⌘Enter saves from any field.
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+          event.preventDefault();
+          void submit();
+        }
+      }}
     >
       <Field label="Note" optional>
         <Textarea
@@ -71,12 +78,6 @@ export function ItemEditor({
           onChange={(event) => {
             setNote(event.target.value);
             setError(undefined);
-          }}
-          onKeyDown={(event) => {
-            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-              event.preventDefault();
-              void submit();
-            }
           }}
         />
       </Field>
