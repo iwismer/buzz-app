@@ -627,9 +627,15 @@ export type ComposerDefault = Readonly<{
  * stays scheduled, the send counts as the viewer's own, and the draft and
  * attachments are handled as usual. A rewrite whose text is not a string, or
  * blank with nothing attached, or whose references are not at most 32 hex
- * keys, refuses the send and keeps the draft. So does a final rewrite that
- * references the agent in a one-to-one DM: every message there notifies it,
- * so it can't be named without being notified. Check
+ * keys, refuses the send and keeps the draft. So does a rewrite that would
+ * break who the message must notify, refused before any later gate is
+ * asked: one that references the agent in a one-to-one DM (every message
+ * there notifies it, so it can't be named without being notified); one that
+ * quiets every agent a message in a Solo chat of only agents goes to; and,
+ * while a scheduled message is being edited, one that changes its
+ * `references` (the edit keeps whom the scheduled message notifies). A gate
+ * that keeps a rewritten message leaves the composer's next draft and
+ * agents to those the rewrite still notifies. Check
  * `conversation.sendGateRewrites === true` before answering `{ rewrite }`:
  * older hosts pass on it and publish the message unchanged. Any other answer,
  * such as false, a blank reason, a promise or a throw, passes to the next

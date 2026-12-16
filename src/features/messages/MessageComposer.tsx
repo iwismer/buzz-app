@@ -4247,11 +4247,10 @@ function Composer({
       // A rewrite that leaves the owner's addressed message notifying no one
       // isn't an untagged message, so nothing should pick a recipient for it.
       let quieted = false;
-      const rewrite = (gate: SendGateRewrite) => {
-        content = gate.text;
-        references = gate.references;
+      // Narrows the send to the recipients a gate's rewrite left.
+      const narrow = (left: readonly string[]) => {
         const addressed = recipients.length > 0;
-        recipients = recipients.filter((key) => gate.recipients.includes(key));
+        recipients = recipients.filter((key) => left.includes(key));
         quieted = addressed && !recipients.length;
         explicitRecipientIds = explicitRecipientIds?.filter((id) =>
           recipients.includes(id),
@@ -4263,6 +4262,11 @@ function Composer({
         tuned = Object.keys(sentPicks).length > 0;
         next = nextDraft();
       };
+      const rewrite = (gate: SendGateRewrite) => {
+        content = gate.text;
+        references = gate.references;
+        narrow(gate.recipients);
+      };
       // The toolbar keeps whoever heard this message for the follow-up; a
       // reference named only this message.
       const heard = () =>
@@ -4271,17 +4275,18 @@ function Composer({
         );
       // Swaps a follow-up set before a late rewrite for the rewritten one,
       // unless the viewer has changed it since.
-      const refollow = (
-        shown: MentionDraft,
-        toolbar: readonly MentionRecipient[],
-      ) => {
+      const refollow = (shown: MentionDraft) => {
         if (!live.current) return;
         if (JSON.stringify(valueRef.current) === JSON.stringify(shown)) {
           valueRef.current = next;
           updateDraft(next);
           input.current?.reset(next);
         }
-        if (routing)
+      };
+      // Likewise narrows the toolbar to who heard the sent message, unless
+      // the viewer has changed it since.
+      const retool = (toolbar: readonly MentionRecipient[]) => {
+        if (live.current && routing)
           setRouted((current) =>
             JSON.stringify(current) === JSON.stringify(toolbar)
               ? heard()
@@ -4536,6 +4541,27 @@ function Composer({
         revision: savedRevision,
         retirementCursor,
       };
+      // What this conversation requires of who the send notifies.
+      const gateRules = (
+        profiles: ReturnType<typeof session.profiles.snapshot>,
+      ) => {
+        const channel = session.channels
+          .list()
+          .channels.find((item) => item.id === channelId);
+        const partner = directMessageAgent(session, channel);
+        return {
+          ...(partner ? { alwaysNotified: [partner] } : {}),
+          needsRecipient:
+            (!!soloConversation || ownSoloConversation) &&
+            !soloHasPeople(
+              channel?.members,
+              session.viewer,
+              profiles,
+              knownAgentPubkeys(profiles, session.agentChoices.snapshot()),
+            ),
+          fixedAudience: !!replaced,
+        };
+      };
       const publish = (
         uploaded: readonly UploadedAttachment[],
         validated = false,
@@ -4584,22 +4610,17 @@ function Composer({
                 ...(tokens.length ? { tokens } : {}),
               },
               host,
+              gateRules(profiles),
             );
           if (gate === true) return undefined;
-          if (gate && "refuse" in gate) throw new Error(gate.refuse);
-          if (gate) {
-            const partner = directMessageAgent(
-              session,
-              session.channels
-                .list()
-                .channels.find((item) => item.id === channelId),
-            );
-            if (partner && gate.rewrite.references.includes(partner))
-              throw new Error(
-                "A send gate can't quiet the agent in a one-to-one DM.",
-              );
-            rewrite(gate.rewrite);
+          // A gate kept a rewritten copy: the follow-up keeps only who it
+          // still notifies.
+          if (gate && "kept" in gate) {
+            narrow(gate.kept);
+            return undefined;
           }
+          if (gate && "refuse" in gate) throw new Error(gate.refuse);
+          if (gate) rewrite(gate.rewrite);
           return publishNow(uploaded, session);
         }
         const message = {
@@ -4689,9 +4710,12 @@ function Composer({
               // follow-up. One that quieted someone leaves them in it; replace
               // it while the composer still shows it untouched, even when
               // publishing then failed, so recovery finds the draft it expects.
-              if (next !== shown) refollow(shown, toolbar);
+              if (next !== shown) refollow(shown);
             }
             const sent = typeof result === "string" ? result : await result;
+            // The toolbar narrows only once the message is out: a failed send
+            // is retried with the agents it was sent to.
+            if (next !== shown) retool(toolbar);
             if (sent) {
               pending.sent = sent;
               answered(sent);

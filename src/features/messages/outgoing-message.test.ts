@@ -99,7 +99,10 @@ describe("heldBySendGate", () => {
       ...message,
       picks: { [ann]: { effort: "high" }, [bob]: { effort: "low" } },
     };
-    expect(heldBySendGate(gates(rewrite, keep), picked, session)).toBe(true);
+    // The answer says who the kept copy still addresses.
+    expect(heldBySendGate(gates(rewrite, keep), picked, session)).toEqual({
+      kept: [ann],
+    });
     // The kept copy publishes as the rewrite: Bob is named, not notified, and
     // only Ann keeps a pick.
     const { session: publishing, sent } = publishingSession();
