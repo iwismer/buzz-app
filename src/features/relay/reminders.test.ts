@@ -146,14 +146,17 @@ function harness(history: RelayEvent[] = []) {
         events.map((e) => ({ eventId: e.id, content: JSON.parse(e.content) })),
       sign: async (intent) => {
         signed.push(intent);
-        return wire(
-          `e${signed.length}`,
-          intent.createdAt,
-          intent.content.status,
-          intent.d,
-          intent.content.label,
-          intent.notBefore,
-        );
+        return {
+          ...wire(
+            `e${signed.length}`,
+            intent.createdAt,
+            intent.content.status,
+            intent.d,
+            intent.content.label,
+            intent.notBefore,
+          ),
+          content: JSON.stringify(intent.content),
+        };
       },
     },
     query: () => query(),
@@ -358,6 +361,56 @@ describe("reminder writes and reconciliation", () => {
       ["cancelled", undefined],
       ["pending", "keep"],
     ]);
+  });
+
+  it("edits an item's due time, note and label in one write, reopening a closed one and keeping a label it doesn't name", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
+    const h = harness([wire("e0", 90, "done", "r1", "reply")]);
+    await h.model.capability.refresh();
+    await h.model.capability.edit("r1", {
+      notBefore: 500,
+      note: "  Call back\nafter lunch ",
+      label: "keep",
+    });
+    await h.model.capability.edit("r1", { note: " " });
+    await h.model.capability.edit("r1", { label: undefined });
+    expect(h.signed).toEqual([
+      {
+        d: "r1",
+        createdAt: 100,
+        notBefore: 500,
+        content: {
+          target,
+          note: "Call back\nafter lunch",
+          status: "pending",
+          label: "keep",
+        },
+      },
+      {
+        d: "r1",
+        createdAt: 101,
+        content: { target, status: "pending", label: "keep" },
+      },
+      { d: "r1", createdAt: 102, content: { target, status: "pending" } },
+    ]);
+  });
+
+  it("keeps a note on an item without a message", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 100_000 });
+    const h = harness();
+    await h.model.capability.refresh();
+    const id = await h.model.capability.create(undefined, 400, "Buy milk");
+    await expect(h.model.capability.edit(id, { note: "" })).rejects.toThrow(
+      "needs a message or a note",
+    );
+    await h.model.capability.edit(id, { note: "Buy oat milk" });
+    expect(h.signed).toHaveLength(2);
+    expect(
+      h.model.capability.snapshot().reminders.find((r) => r.id === id),
+    ).toMatchObject({ note: "Buy oat milk", status: "pending" });
+    expect(
+      h.model.capability.snapshot().reminders.find((r) => r.id === id),
+    ).not.toHaveProperty("notBefore");
   });
 
   it("restores a dismissed item as undated and pending", async () => {
