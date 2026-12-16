@@ -324,7 +324,6 @@ const acceptedDrafts = new WeakMap<
 >();
 type RecoveredSend = {
   broadcast: boolean;
-  keepInThread: boolean;
   draft: MentionDraft;
   picks?: DraftPicks;
   preparationError?: unknown;
@@ -1069,7 +1068,9 @@ function Composer({
     // A follow-up an earlier release saved is this composer's prefill, not
     // the user's draft: history seeds it now, and the first save replaces it.
     const saved = restoreChatLinks(
-      legacyFollowupDraft(stored) ? mentionDraft("") : stored,
+      !stored.keepInThread && legacyFollowupDraft(stored)
+        ? mentionDraft("")
+        : stored,
     );
     // An own Solo chat alone with agents seeds its toolbar, not the text.
     const source =
@@ -1649,8 +1650,14 @@ function Composer({
 
   const saveDraft = (
     next: MentionDraft,
-    source: "action" | "editor" | "prefill" = "action",
+    source: "action" | "editor" | "prefill" | "delivery" = "action",
   ) => {
+    if (
+      source !== "delivery" &&
+      valueRef.current.keepInThread &&
+      (!untouchedDraft(next) || sentFiles.length)
+    )
+      next = { ...next, keepInThread: true };
     const { chatCards, forward, gifs } = valueRef.current;
     if (chatCards || forward !== undefined || gifs)
       next = restoreChatLinks({
@@ -2303,7 +2310,6 @@ function Composer({
     !replacing &&
     !value.forward &&
     outbox?.supports(9);
-  const [keepInThread, setKeepInThread] = useState(false);
   const targetAgent = addressedKeys.length === 1 ? addressedKeys[0] : undefined;
   const supportsQuiet = (key: string) => {
     const agent = agents?.find(key);
@@ -2324,18 +2330,15 @@ function Composer({
     supportsQuiet(targetAgent)
       ? targetAgent
       : undefined;
-  const quiet = !!canAskQuietly && !keepInThread && !alsoSendToChannel;
+  const quiet = !!canAskQuietly && !value.keepInThread && !alsoSendToChannel;
   const emptyDraft = untouchedDraft(value) && !sentFiles.length;
   useLayoutEffect(() => {
-    if (emptyDraft) {
-      setAlsoSendToChannel(false);
-      setKeepInThread(false);
-    } else if (alsoSendToChannel && (!canBroadcast || !presented)) {
-      // Clearing sharing automatically must not opt this draft into quiet delivery.
-      setAlsoSendToChannel(false);
-      setKeepInThread(true);
-    }
-  }, [alsoSendToChannel, canBroadcast, presented, emptyDraft]);
+    if (!canBroadcast || !presented || emptyDraft) setAlsoSendToChannel(false);
+  }, [canBroadcast, presented, emptyDraft]);
+  function chooseQuiet(checked: boolean) {
+    const { keepInThread, ...draft } = valueRef.current;
+    saveDraft(checked ? draft : { ...draft, keepInThread: true }, "delivery");
+  }
   const emojiCatalog = useSyncExternalStore(
     session.emoji.subscribe,
     session.emoji.snapshot,
@@ -2410,12 +2413,7 @@ function Composer({
       const restored = recovery?.draft;
       function restoreChoices() {
         if (!recovery) return;
-        const broadcast = !!canBroadcast && presented && recovery.broadcast;
-        // A hidden composer clears channel sharing. Keep quiet off in that case.
-        setKeepInThread(
-          recovery.keepInThread || (recovery.broadcast && !broadcast),
-        );
-        setAlsoSendToChannel(broadcast);
+        setAlsoSendToChannel(!!canBroadcast && presented && recovery.broadcast);
         if (!stickyPicks) setPicks(recovery.picks ?? {});
       }
       traceDraft(scope, draftKey, "reconcile", diagnosticEditor);
@@ -4780,7 +4778,6 @@ function Composer({
               draft: captured,
               picks: capturedPicks,
               broadcast: !!broadcast,
-              keepInThread,
               preparationError,
             });
             return true;
@@ -4865,7 +4862,6 @@ function Composer({
       viewerEdited.current = undefined;
       const latest = threadSeed ?? (seedsFromWindow ? windowSeed() : undefined);
       if (latest) seedApplied.current = seedKey(latest);
-      setKeepInThread(false);
       if (id) onSend?.(id);
       if (replaced) {
         // The edit never wrote the saved draft. The draft set aside for it
@@ -5938,7 +5934,7 @@ function Composer({
                       disabled={
                         editingDisabled || sendPending || alsoSendToChannel
                       }
-                      onCheckedChange={(checked) => setKeepInThread(!checked)}
+                      onCheckedChange={chooseQuiet}
                     />
                   )}
                   {canBroadcast && (
@@ -5948,7 +5944,10 @@ function Composer({
                       label="Also send to channel"
                       checked={alsoSendToChannel}
                       disabled={editingDisabled || sendPending}
-                      onCheckedChange={setAlsoSendToChannel}
+                      onCheckedChange={(checked) => {
+                        if (checked && canAskQuietly) chooseQuiet(false);
+                        setAlsoSendToChannel(checked);
+                      }}
                     />
                   )}
                   <IconButton

@@ -2152,6 +2152,7 @@ async function mountUploadComposer(
     allowChannelBroadcast?: boolean;
     sourceRootId?: string;
     sourceMessages?: boolean;
+    soloLink?: string;
     sourcePrivacy?: "private" | "dm" | "solo" | "public";
     destination?: string;
     mediaTimeSeconds?: number;
@@ -2206,7 +2207,37 @@ async function mountUploadComposer(
         uploadCalls.push({ file, signal, progress, result });
         return result.promise;
       },
+      ...(options.soloLink ? { channelDetails: { sign, publish } } : {}),
       async query(filters) {
+        const id = options.soloLink;
+        if (id && filters.some((filter) => filter["#d"]?.includes(id))) {
+          return [
+            metadata(relay, id, "My chat", 1700000000, [
+              ["t", "stream"],
+              ["t", "buzz.solo"],
+              ["private"],
+              ["P", viewer.pubkey],
+            ]),
+            signed(relay, {
+              kind: 39001,
+              created_at: 1700000000,
+              content: "",
+              tags: [
+                ["d", id],
+                ["p", viewer.pubkey, "owner"],
+              ],
+            }),
+            signed(relay, {
+              kind: 39002,
+              created_at: 1700000000,
+              content: "",
+              tags: [
+                ["d", id],
+                ["p", viewer.pubkey, "", "owner"],
+              ],
+            }),
+          ];
+        }
         const window = threadWindowQuery(
           {
             relay,
@@ -2262,16 +2293,18 @@ async function mountUploadComposer(
                           "channel",
                           "General",
                           1700000000,
-                          options.sourcePrivacy === "private"
-                            ? [["private"]]
-                            : options.sourcePrivacy === "dm"
-                              ? [["t", "dm"]]
-                              : options.sourcePrivacy === "solo"
-                                ? [
-                                    ["t", "stream"],
-                                    ["t", "buzz.solo"],
-                                  ]
-                                : [],
+                          options.soloLink
+                            ? [["t", "stream"]]
+                            : options.sourcePrivacy === "private"
+                              ? [["private"]]
+                              : options.sourcePrivacy === "dm"
+                                ? [["t", "dm"]]
+                                : options.sourcePrivacy === "solo"
+                                  ? [
+                                      ["t", "stream"],
+                                      ["t", "buzz.solo"],
+                                    ]
+                                  : [],
                         ),
                   ]
                 : [],
@@ -2299,6 +2332,11 @@ async function mountUploadComposer(
       { kinds: [39000], "#d": ["channel"], limit: 1 },
     ]),
   );
+  const linked = options.soloLink;
+  if (linked)
+    await act(() =>
+      owner.session.read([{ kinds: [39000, 39002], "#d": [linked], limit: 3 }]),
+    );
   if (options.destination === "other") await otherMembership(true);
   let destination = options.destination ?? "channel";
   const scope = `https://relay.example.test:${viewer.pubkey}`;
@@ -2368,6 +2406,10 @@ async function mountUploadComposer(
     otherMembership,
     retargetChannel: (id: string) => {
       destination = id;
+      view.rerender(composer());
+    },
+    reopen() {
+      view.rerender(<div />);
       view.rerender(composer());
     },
     present: (presented: boolean, shown = true) =>
@@ -22743,11 +22785,13 @@ it.each(["no history that way", "a rebound Back"])(
 async function quietDraft(
   members = [first.pubkey, second.pubkey],
   eligibility: "supported" | "other owner" | "unsupported" = "supported",
+  soloLink?: string,
 ) {
   const agents = sessionAgents("thread");
   Object.assign(agents, { portable: async () => ({ agents: [] }) });
   const h = await mountUploadComposer({
     agents,
+    ...(soloLink ? { soloLink } : {}),
     threadRootId: "b".repeat(64),
     allowChannelBroadcast: true,
     members,
@@ -22811,6 +22855,7 @@ async function quietComposer() {
 
 it.each([
   { broadcast: false, hidden: "never" },
+  { broadcast: false, hidden: "closed" },
   { broadcast: true, hidden: "never" },
   { broadcast: true, hidden: "during recovery" },
   { broadcast: true, hidden: "after recovery" },
@@ -22839,7 +22884,10 @@ it.each([
       );
       h.present(false, false);
     }
-    if (hidden !== "never") h.present(true);
+    if (hidden === "closed") {
+      await screen.findByRole("button", { name: /Retry/ });
+      h.reopen();
+    } else if (hidden !== "never") h.present(true);
     await userEvent.click(await screen.findByRole("button", { name: /Retry/ }));
     await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
     await act(async () => {
@@ -22859,6 +22907,40 @@ it.each([
     ]);
   },
 );
+
+it("keeps quiet off after cancelling a Solo link broadcast", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const h = await quietDraft(undefined, "supported", id);
+  const end = h.input().value.length;
+  act(() => {
+    h.input().setSelectionRange(end, end);
+    h.input().insertText(` buzz://channel/${id}`);
+  });
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Also send to channel" }),
+  );
+  fireEvent.click(h.send());
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Share this chat?",
+  });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  act(() => {
+    const input = h.input();
+    input.focus();
+    input.setSelectionRange(end, input.value.length);
+    input.insertText(" again");
+  });
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+  const tags = h.publish.mock.calls[0]?.[0].tags;
+  expect(tags).toContainEqual(["p", first.pubkey]);
+  expect(tags).not.toContainEqual(["broadcast", "1"]);
+  expect(tags).not.toContainEqual([
+    "buzz:subthread-audience",
+    "agents",
+    "participants",
+  ]);
+});
 
 it("defaults a single supported agent mention to a quiet subthread", async () => {
   const { h } = await quietComposer();
@@ -22895,6 +22977,11 @@ it.each([false, true])(
     ]);
     if (broadcast) expect(tags).toContainEqual(["broadcast", "1"]);
     else expect(tags).not.toContainEqual(["broadcast", "1"]);
+    h.reopen();
+    await userEvent.type(h.input(), "Next request");
+    expect(
+      await screen.findByRole("checkbox", { name: "Ask in a quiet subthread" }),
+    ).toBeChecked();
   },
 );
 

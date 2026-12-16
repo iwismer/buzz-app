@@ -56,6 +56,8 @@ export type PendingMention = Readonly<{
   end: number;
 }>;
 export type MentionDraft = {
+  /** The sender opted out of quiet delivery for this draft. */
+  keepInThread?: true;
   text: string;
   forward?: ForwardReference | null;
   /** Chat links staged above the editor; serialized with the caption. */
@@ -141,6 +143,7 @@ export function mentionDraft(value: unknown): MentionDraft {
     : record.sessionCards;
   return {
     text,
+    ...(record.keepInThread === true ? { keepInThread: true as const } : {}),
     ...("forward" in record
       ? { forward: forwardReference(record.forward) ?? null }
       : {}),
