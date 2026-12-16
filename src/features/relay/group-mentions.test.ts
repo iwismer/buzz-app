@@ -194,6 +194,24 @@ it("names every group that is no longer mentionable or now shares its handle, an
   expect(shared?.stale).toEqual([
     { id: "a", handle: "design", reason: "shared" },
   ]);
+  // Both kinds at once: one refusal names them all.
+  const mixed = await refusal(
+    checked({
+      metadata: [
+        metadata("a", "design"),
+        metadata("b", "design"),
+        metadata("c", "ux", { off: true }),
+      ],
+      rosters: [roster("a", [member(1)])],
+    })([
+      { id: "a", handle: "design" },
+      { id: "c", handle: "ux" },
+    ]),
+  );
+  expect(mixed?.stale).toEqual([
+    { id: "c", handle: "ux" },
+    { id: "a", handle: "design", reason: "shared" },
+  ]);
   const unread = await refusal(
     checked(new Error("offline"))([{ id: "a", handle: "design" }]),
   );

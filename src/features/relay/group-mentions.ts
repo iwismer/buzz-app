@@ -155,35 +155,38 @@ export function checkGroupMentions(
     const now = current && handleOf(current);
     return !now || (handle !== undefined && now !== handle);
   });
-  const [first] = stale;
-  if (first)
-    throw new GroupMentionError(
-      `${first.handle ? `@${first.handle}` : "A group this message mentioned"} is no longer a group you can mention, so it wasn't sent.`,
-      stale.map(({ id, handle }) =>
-        Object.freeze({ id, ...(handle !== undefined ? { handle } : {}) }),
-      ),
-    );
   // A handle another mentionable group now carries names neither: like a
   // group that stopped being mentionable, its chip can only become text.
+  const gone = new Set(stale.map(({ id }) => id));
   const shared = chosen.filter(
     ({ id, handle }) =>
+      !gone.has(id) &&
       handle !== undefined &&
       [...metadata].some(
         ([other, event]) =>
           other !== id && handleOf(event)?.toLowerCase() === handle,
       ),
   );
-  const [firstShared] = shared;
-  if (firstShared)
+  // One refusal names every chip that can only become text.
+  const refused: StaleGroupMention[] = [
+    ...stale.map(({ id, handle }) =>
+      Object.freeze({ id, ...(handle !== undefined ? { handle } : {}) }),
+    ),
+    ...shared.map(({ id, handle }) =>
+      Object.freeze({
+        id,
+        ...(handle !== undefined ? { handle } : {}),
+        reason: "shared" as const,
+      }),
+    ),
+  ];
+  const [first] = refused;
+  if (first)
     throw new GroupMentionError(
-      `@${firstShared.handle} now names more than one group, so it wasn't sent.`,
-      shared.map(({ id, handle }) =>
-        Object.freeze({
-          id,
-          ...(handle !== undefined ? { handle } : {}),
-          reason: "shared" as const,
-        }),
-      ),
+      first.reason === "shared"
+        ? `@${first.handle} now names more than one group, so it wasn't sent.`
+        : `${first.handle ? `@${first.handle}` : "A group this message mentioned"} is no longer a group you can mention, so it wasn't sent.`,
+      refused,
     );
   return chosen.map(({ id, handle }) => {
     const roster = rosters.get(id);
