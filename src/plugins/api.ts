@@ -105,6 +105,11 @@ export type PluginManifest = Readonly<{
         envPresence?: readonly string[];
         envFolders?: readonly string[];
       }>;
+      /** The process runs a local agent, so `host.spawn` may pass
+       * `secrets: ["agent-env"]` for the device-wide agent environment
+       * variables and, with `envAgent`, the saved variables of an unprotected
+       * local agent of this plugin's type. */
+      agentEnv?: boolean;
       /** Run the program the caller names first, found on the PATH it starts
        * with. Honored only in a bundled plugin. */
       chosen?: boolean;

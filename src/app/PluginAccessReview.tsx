@@ -19,6 +19,31 @@ import {
 import styles from "./PluginImport.module.css";
 import { type SecretSlot, slotPolicy } from "../features/host/secrets";
 
+type DeclaredProcess = NonNullable<
+  NonNullable<PluginManifest["host"]>["processes"]
+>[number];
+
+function processSignature(
+  process: DeclaredProcess,
+  networkOrigins: readonly string[],
+  agentEnv = Boolean(process.agentEnv),
+) {
+  return `Process ${process.id}: ${JSON.stringify([process.program, ...(process.args ?? [])])}${process.bundled ? " (bundled with Buzz)" : ""}${process.chosen ? " (any program the plugin names)" : ""}${agentEnv ? " · agentEnv" : ""} · artifact: ${JSON.stringify(process.artifact ?? null)} · managed: ${JSON.stringify(process.managed ? { ...process.managed, origins: networkOrigins } : null)} and any further arguments · stdin, full user access`;
+}
+
+/** Whether a previously reviewed process already granted everything this one
+ * asks for: identical except that this one drops `agentEnv`. */
+function processCovered(
+  process: DeclaredProcess,
+  networkOrigins: readonly string[],
+  granted: ReadonlySet<string>,
+) {
+  return (
+    !process.agentEnv &&
+    granted.has(processSignature(process, networkOrigins, true))
+  );
+}
+
 /** Whether a previously reviewed slot already allowed every request this one
  * allows. An empty method or path list allows them all. */
 function slotCovered(slot: SecretSlot, previous: readonly SecretSlot[]) {
@@ -378,7 +403,7 @@ function hostDeclarations(
     ),
     ...(manifest.host?.processes ?? []).map((process) => ({
       key: `process:${process.id}`,
-      signature: `Process ${process.id}: ${JSON.stringify([process.program, ...(process.args ?? [])])}${process.bundled ? " (bundled with Buzz)" : ""}${process.chosen ? " (any program the plugin names)" : ""} · artifact: ${JSON.stringify(process.artifact ?? null)} · managed: ${JSON.stringify(process.managed ? { ...process.managed, origins: manifest.host?.networkOrigins ?? [] } : null)} and any further arguments · stdin, full user access`,
+      signature: processSignature(process, manifest.host?.networkOrigins ?? []),
       title: `Process ${process.id}:`,
       label: process.chosen
         ? "Start any program the plugin names"
@@ -436,6 +461,12 @@ function hostDeclarations(
                 </p>
               )}
             </div>
+          )}
+          {process.agentEnv && (
+            <p className="mb-0 mt-2">
+              May receive the device-wide agent environment variables and the
+              environment variables saved for this plugin’s own local agents.
+            </p>
           )}
           {!process.chosen && (
             <p className="mb-0 mt-2">
@@ -544,14 +575,24 @@ export function pluginAccessIncreases(
     hostDeclarations(previous, []).map((item) => item.signature),
   );
   const slots = previous.host?.secrets ?? [];
-  // A narrowed slot is a change to review, not more access.
+  const origins = manifest.host?.networkOrigins ?? [];
+  // A narrowed slot or a process dropping `agentEnv` is a change to review,
+  // not more access.
   const narrowed = new Set(
     (manifest.host?.secrets ?? [])
       .filter((slot) => slotCovered(slot, slots))
       .map((slot) => `secret:${slot.id}`),
   );
+  const narrowedProcesses = new Set(
+    (manifest.host?.processes ?? [])
+      .filter((process) => processCovered(process, origins, granted))
+      .map((process) => processSignature(process, origins)),
+  );
   return hostDeclarations(manifest, []).some(
-    (item) => !granted.has(item.signature) && !narrowed.has(item.key),
+    (item) =>
+      !granted.has(item.signature) &&
+      !narrowed.has(item.key) &&
+      !narrowedProcesses.has(item.signature),
   );
 }
 

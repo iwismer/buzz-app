@@ -116,6 +116,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
     conversationFolders: true,
     conversationSections: true,
     conversationAddsAttention: true,
+    agentEnv: true,
     skillFolders: ["~/.agents/skills"],
     notes: true,
     title: "Pi",

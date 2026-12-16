@@ -1,16 +1,17 @@
 //! Environment variables local agents start with: one list for every agent on
 //! this device, and one for each agent. Native code owns them: each list is
 //! kept in the OS credential store under Buzz's own item, never synced, and no
-//! command returns a value but an agent's MCP values (below). They are added to the processes of Buzz's harnesses
-//! that ask for them and run a local, unprotected agent (a bundled plugin's
-//! process declared `agentEnv`, `for_spawn`): the device list, then the named
-//! agent's own, so its variable wins, after the login shell's and before the
-//! harness's own, so a harness's variable wins. A saved list reaches processes
-//! started after the save; running ones keep the list they started with until
-//! the agent restarts.
+//! command returns a value but an agent's MCP values (below). They are added to
+//! the processes that ask for them and declare `agentEnv` in their validated
+//! manifest (`for_spawn`, unprotected launches only): the device list, then the
+//! named agent's own when that agent is an unprotected local agent of the
+//! plugin's own type, so its variable wins, after the login shell's and before
+//! the harness's own, so a harness's variable wins. A saved list reaches
+//! processes started after the save; running ones keep the list they started
+//! with until the agent restarts.
 //!
 //! An agent's MCP server values are a third list (`MCP_SERVICE`), added to
-//! its own for the same processes under Buzz-chosen names.
+//! its own for bundled plugins' `agentEnv` processes under Buzz-chosen names.
 //!
 //! Like the Claude key (`claude_key.rs`), a value reaches every command the
 //! agent runs, and this trusts installed plugin code.
@@ -538,17 +539,28 @@ fn agent_key(pubkey: &str) -> Result<(), String> {
     }
 }
 
+fn eligible_row(agent: &buzz_agent_controller::AppAgent, pubkey: &str) -> bool {
+    agent.pubkey == pubkey
+        && !agent.deleted
+        && !agent.joining
+        && !agent.deleting
+        && agent.protection.is_none()
+}
+
 /// Whether `pubkey` is a local, unprotected agent here that no Delete or Join
 /// is under way for: the only agents with a list of their own. A started
 /// Delete marks every row `deleting` before anything goes, so from then on
 /// nothing saves a list it would leave behind.
 pub(crate) fn eligible(agents: &[buzz_agent_controller::AppAgent], pubkey: &str) -> bool {
+    agents.iter().any(|agent| eligible_row(agent, pubkey))
+}
+
+/// Whether `pubkey` is an eligible local agent owned by `plugin`
+/// (`<plugin>/<type>`), matching `credential_service::bind`.
+fn owns_eligible(agents: &[buzz_agent_controller::AppAgent], pubkey: &str, plugin: &str) -> bool {
     agents.iter().any(|agent| {
-        agent.pubkey == pubkey
-            && !agent.deleted
-            && !agent.joining
-            && !agent.deleting
-            && agent.protection.is_none()
+        eligible_row(agent, pubkey)
+            && agent.agent_type.split_once('/').map(|(owner, _)| owner) == Some(plugin)
     })
 }
 
@@ -582,6 +594,10 @@ impl AgentEnvs {
             lists: Default::default(),
             turn: Mutex::new(()),
         }
+    }
+    /// Serializes ownership changes against agent-env reads during spawn.
+    pub(crate) async fn lock_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.turn.lock().await
     }
     /// The list under `key`: `DEVICE` or an agent's pubkey.
     fn list(&self, key: &str) -> Arc<AgentEnv> {
@@ -820,29 +836,82 @@ pub(crate) fn os_store(key: &str) -> Box<dyn KeyStore> {
     })
 }
 
-/// Whether `pubkey` is a local agent here that may have its own list.
+/// Whether `pubkey` is a local agent here that may have its own list,
+/// restricted to `plugin`'s own agents when `plugin` is named.
 async fn eligible_here(
     agents: &crate::app_agents::AppAgentHost,
     pubkey: &str,
+    plugin: Option<&str>,
 ) -> Result<bool, String> {
     let agents = agents.agents()?;
     let pubkey = pubkey.to_owned();
+    let plugin = plugin.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         agents
             .list()
-            .map(|rows| eligible(&rows, &pubkey))
+            .map(|rows| match plugin.as_deref() {
+                Some(plugin) => owns_eligible(&rows, &pubkey, plugin),
+                None => eligible(&rows, &pubkey),
+            })
             .map_err(|error| error.to_string())
     })
     .await
     .map_err(|_| "Agents are unavailable".to_string())?
 }
 
-/// The lists a spawn gets: only a process that asks for them with `SECRET`,
-/// unprotected, that a bundled plugin's validated manifest declares
-/// `agentEnv` (grants at `revision` "bundled" come from Buzz's own catalog,
-/// `host_grants`). Without `env_agent` it gets the device list alone; with
-/// one, that agent must be able to have its own list here. Decided before
-/// any list is read.
+enum SpawnAccess {
+    None,
+    DeviceOnly,
+    Agent,
+}
+
+fn spawn_access(
+    secrets: &[String],
+    env_agent: Option<&str>,
+    mcp_slots: &[String],
+    declared: &buzzodz_plugins::HostProcess,
+    revision: &str,
+    protected: bool,
+) -> Result<SpawnAccess, String> {
+    if !secrets.iter().any(|s| s == SECRET) {
+        return Ok(SpawnAccess::None);
+    }
+    if protected || !declared.agent_env {
+        return Err("That secret is not available to this process".into());
+    }
+    if !mcp_slots.is_empty()
+        && (revision != "bundled"
+            || env_agent.is_none()
+            || !mcp_slots.iter().all(|slot| is_slot(slot)))
+    {
+        return Err("Those MCP server values are not available to this process".into());
+    }
+    Ok(match env_agent {
+        Some(_) => SpawnAccess::Agent,
+        None => SpawnAccess::DeviceOnly,
+    })
+}
+
+/// Re-verifies that `pubkey` is still an eligible unprotected local agent of
+/// `plugin`'s own type, failing closed if ownership or eligibility changed.
+pub(crate) async fn ensure_eligible_owner(
+    agents: &crate::app_agents::AppAgentHost,
+    pubkey: &str,
+    plugin: &str,
+) -> Result<(), String> {
+    if !eligible_here(agents, pubkey, Some(plugin)).await? {
+        return Err("That agent can't have environment variables of its own".into());
+    }
+    Ok(())
+}
+
+/// The lists a spawn gets: only an unprotected process that asks for them with
+/// `SECRET` and whose validated manifest declares `agentEnv`. Without
+/// `env_agent` it gets the device list alone; with one, that agent must be an
+/// eligible local agent of `plugin`'s own type here. MCP slot values remain
+/// bundled plugins only (`revision == "bundled"`). Decided before any list is
+/// read, and revalidated after loading so concurrent ownership changes never
+/// expose another plugin's variables.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn for_spawn(
     envs: &AgentEnvs,
@@ -851,25 +920,25 @@ pub(crate) async fn for_spawn(
     env_agent: Option<&str>,
     mcp_slots: &[String],
     declared: &buzzodz_plugins::HostProcess,
+    plugin: &str,
     revision: &str,
     protected: bool,
 ) -> Result<Lists, String> {
-    if !secrets.iter().any(|s| s == SECRET) {
-        return Ok(Lists::default());
-    }
-    if protected || revision != "bundled" || !declared.agent_env {
-        return Err("That secret is not available to this process".into());
-    }
-    if let Some(agent) = env_agent {
-        if !eligible_here(agents, agent).await? {
-            return Err("That agent can't have environment variables of its own".into());
+    match spawn_access(secrets, env_agent, mcp_slots, declared, revision, protected)? {
+        SpawnAccess::None => Ok(Lists::default()),
+        SpawnAccess::DeviceOnly => Ok(envs.for_process(None, &[]).await),
+        SpawnAccess::Agent => {
+            let agent =
+                env_agent.ok_or("That agent can't have environment variables of its own")?;
+            // Fast pre-check before taking the turn lock or touching OS stores.
+            ensure_eligible_owner(agents, agent, plugin).await?;
+            let _turn = envs.lock_turn().await;
+            ensure_eligible_owner(agents, agent, plugin).await?;
+            let lists = envs.for_process(Some(agent), mcp_slots).await;
+            ensure_eligible_owner(agents, agent, plugin).await?;
+            Ok(lists)
         }
     }
-    if !mcp_slots.iter().all(|slot| is_slot(slot)) || (env_agent.is_none() && !mcp_slots.is_empty())
-    {
-        return Err("Those MCP server values are not available to this process".into());
-    }
-    Ok(envs.for_process(env_agent, mcp_slots).await)
 }
 
 #[tauri::command]
@@ -879,7 +948,7 @@ pub(crate) async fn agent_env_status(
     agent: Option<String>,
 ) -> Result<Status, String> {
     if let Some(agent) = &agent {
-        if !eligible_here(&agents, agent).await? {
+        if !eligible_here(&agents, agent, None).await? {
             return Err("This agent can't have environment variables of its own".into());
         }
     }
@@ -913,7 +982,7 @@ pub(crate) async fn agent_mcp_env_status(
     agents: tauri::State<'_, crate::app_agents::AppAgentHost>,
     agent: String,
 ) -> Result<Status, String> {
-    if !eligible_here(&agents, &agent).await? {
+    if !eligible_here(&agents, &agent, None).await? {
         return Err("This agent can't have MCP servers of its own".into());
     }
     envs.mcp_status(&agent).await
@@ -925,7 +994,7 @@ pub(crate) async fn agent_mcp_env_values(
     agents: tauri::State<'_, crate::app_agents::AppAgentHost>,
     agent: String,
 ) -> Result<List, String> {
-    if !eligible_here(&agents, &agent).await? {
+    if !eligible_here(&agents, &agent, None).await? {
         return Err("This agent can't have MCP servers of its own".into());
     }
     envs.mcp_values(&agent).await

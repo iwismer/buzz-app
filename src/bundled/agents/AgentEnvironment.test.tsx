@@ -17,9 +17,16 @@ import type {
   Agents,
   RegisteredAgentType,
 } from "../../features/agents/service";
+import {
+  noAvatarSources,
+  stubAvatarBrowserApis,
+} from "../../features/agents/avatar-testing";
 import { awaitingRestart } from "./agent-env";
+import { AgentDetails } from "./AgentDetails";
 import { AgentEnvironment } from "./AgentEnvironment";
 import { AgentTabs } from "./AgentTabs";
+
+stubAvatarBrowserApis();
 
 const AGENT = "ab".repeat(32);
 
@@ -607,4 +614,87 @@ it("saves a host Settings row without submitting the harness form", async () => 
   await saveOnce(user);
   expect(calls("agent_env_set")).toHaveLength(1);
   expect(save).not.toHaveBeenCalled();
+});
+
+it("shows the per-agent environment editor in AgentDetails for any unprotected local type declaring agentEnv", async () => {
+  const baseAgent = {
+    key: AGENT,
+    pubkey: AGENT,
+    owner: "f".repeat(64),
+    name: "Echo",
+    type: "example.harness/custom",
+    place: "here",
+    relay: "wss://current.example",
+    config: {},
+    attention: {},
+    skipped: {},
+    timers: {},
+    attentionEnabled: true,
+  } satisfies Agent;
+  const makeType = (agentEnv?: true) =>
+    ({
+      key: baseAgent.type,
+      pluginId: "example.harness",
+      revision: "1",
+      id: "custom",
+      title: "Custom",
+      ...(agentEnv ? { agentEnv } : {}),
+      defaults: () => ({ config: {} }),
+      tabs: [
+        {
+          id: "settings",
+          title: "Settings",
+          role: "settings",
+          component: () => <p>Custom settings</p>,
+        },
+      ],
+    }) as RegisteredAgentType;
+  const snap = { agents: [baseAgent] };
+  const empty: never[] = [];
+  const agents = {
+    subscribe: () => () => {},
+    avatarSources: noAvatarSources.avatarSources,
+    snapshot: () => snap,
+    configHistory: () => undefined,
+    agentSync: () => undefined,
+    memoryEditable: () => false,
+    addedTabs: () => empty,
+    memberships: () => empty,
+    restartAgent: async () => {},
+  } as unknown as Agents;
+  const renderDetails = (agent: Agent, type: RegisteredAgentType) => (
+    <AgentDetails
+      agents={agents}
+      agent={agent}
+      type={type}
+      types={[type]}
+      channels={[]}
+      memories={undefined}
+      onRemoved={() => {}}
+      messageAction={() => null}
+    />
+  );
+  const user = userEvent.setup();
+  const declared = makeType(true);
+  const view = render(renderDetails(baseAgent, declared));
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  expect(await screen.findByText("SAVED_KEY")).toBeVisible();
+  expect(screen.getByText("Environment variables")).toBeVisible();
+
+  view.rerender(renderDetails(baseAgent, makeType()));
+  expect(screen.queryByText("Environment variables")).toBeNull();
+
+  view.rerender(
+    renderDetails(
+      {
+        ...baseAgent,
+        protection: { provider: "example.protection", policy: {} },
+      },
+      declared,
+    ),
+  );
+  expect(screen.queryByText("Environment variables")).toBeNull();
+
+  view.rerender(renderDetails({ ...baseAgent, place: "hosted" }, declared));
+  expect(screen.queryByText("Environment variables")).toBeNull();
 });

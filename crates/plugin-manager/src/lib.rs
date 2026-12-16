@@ -207,8 +207,9 @@ pub struct HostProcess {
     /// bundled plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed: Option<ManagedCopy>,
-    /// The process runs a local agent, so it may ask for the environment
-    /// variables local agents start with. Honored only in a bundled plugin.
+    /// The process runs a local agent, so it may ask for the device-wide agent
+    /// environment variables and, for an unprotected local agent of this
+    /// plugin's type, that agent's own variables.
     #[serde(
         default,
         rename = "agentEnv",
@@ -1790,6 +1791,7 @@ impl Manager {
             if let Some(host) = installed.manifest.host.as_mut() {
                 host.agent_instruction_reads =
                     self.instruction_reads_path(id, &installed.current).exists();
+                self.strip_unreviewed_agent_env(id, &installed.current, host);
             }
         }
         Ok(r)
@@ -1829,6 +1831,22 @@ impl Manager {
             .join(id)
             .join(format!("{revision}.agent-instruction-reads"))
     }
+    /// Marks an artifact whose `host.processes[].agentEnv` was installed on a
+    /// Buzz build that discloses it; pre-existing installs lack this sidecar
+    /// and stay without `agentEnv` until affirmatively reviewed.
+    fn agent_env_path(&self, id: &str, revision: &str) -> PathBuf {
+        self.root
+            .join("artifacts")
+            .join(id)
+            .join(format!("{revision}.agent-env"))
+    }
+    fn strip_unreviewed_agent_env(&self, id: &str, revision: &str, host: &mut HostGrants) {
+        if !self.agent_env_path(id, revision).exists() {
+            for process in &mut host.processes {
+                process.agent_env = false;
+            }
+        }
+    }
     fn save_min_buzz_version(&self, manifest: &Manifest, revision: &str) -> Result<()> {
         // An artifact's revision is its hash, so an existing file is already right.
         if manifest
@@ -1837,6 +1855,13 @@ impl Manager {
             .is_some_and(|host| host.agent_instruction_reads)
         {
             atomic_write(&self.instruction_reads_path(&manifest.id, revision), b"")?;
+        }
+        if manifest
+            .host
+            .as_ref()
+            .is_some_and(|host| host.processes.iter().any(|process| process.agent_env))
+        {
+            atomic_write(&self.agent_env_path(&manifest.id, revision), b"")?;
         }
         match &manifest.min_buzz_version {
             Some(version) => atomic_write(
@@ -1882,10 +1907,13 @@ impl Manager {
                 "Installed artifact failed its integrity check; reinstall or roll back".into(),
             );
         }
-        let a: Artifact = serde_json::from_str(&text).map_err(err)?;
+        let mut a: Artifact = serde_json::from_str(&text).map_err(err)?;
         a.manifest.validate()?;
         if a.manifest.id != id {
             return Err("Artifact identity mismatch".into());
+        }
+        if let Some(host) = a.manifest.host.as_mut() {
+            self.strip_unreviewed_agent_env(id, revision, host);
         }
         Ok(a)
     }
@@ -4659,6 +4687,86 @@ mod tests {
         reopened.change("disable", "example.page").unwrap();
         reopened.reload("example.page").unwrap();
         assert!(read(&reopened));
+    }
+
+    #[test]
+    fn pre_existing_external_agent_env_stays_disabled_until_affirmatively_reviewed() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = Manager::open(Some(temp.path().into()), "test", false).unwrap();
+        let source = temp.path().join("build");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("plugin.js"), "export function apply() {}").unwrap();
+        let manifest_text = r#"{"id":"example.harness","name":"Harness","apiVersion":1,"host":{"processes":[{"id":"agent","program":"example-agent","agentEnv":true}]}}"#;
+        fs::write(source.join("manifest.json"), manifest_text).unwrap();
+        sign_source(&source);
+        manager.install(&source).unwrap();
+        manager.change("enable", "example.harness").unwrap();
+
+        let installed = |manager: &Manager| {
+            manager
+                .catalog()
+                .unwrap()
+                .plugins
+                .into_iter()
+                .find(|plugin| plugin.manifest.id == "example.harness")
+                .unwrap()
+        };
+        let info = installed(&manager);
+        let revision = info.revision.clone();
+        assert!(info.manifest.host.as_ref().unwrap().processes[0].agent_env);
+        assert!(
+            manager
+                .host_grants("example.harness", &revision)
+                .unwrap()
+                .processes[0]
+                .agent_env
+        );
+
+        // Simulate an install made on an older host that never wrote the consent sidecar.
+        fs::remove_file(manager.agent_env_path("example.harness", &revision)).unwrap();
+        let unreviewed = installed(&manager);
+        assert!(!unreviewed.manifest.host.as_ref().unwrap().processes[0].agent_env);
+        assert!(
+            !manager
+                .host_grants("example.harness", &revision)
+                .unwrap()
+                .processes[0]
+                .agent_env
+        );
+
+        // Silent updates and non-review reloads must refuse until the user reviews agentEnv.
+        let candidate = crate::imports::Candidate {
+            path: ".".into(),
+            manifest: serde_json::from_str(manifest_text).unwrap(),
+            revision: revision.clone(),
+            publisher: unreviewed.publisher.clone(),
+            readme_revision: None,
+            icon_png_revision: None,
+            icon_jpg_revision: None,
+        };
+        assert!(!crate::automatic::keeps_access_and_publisher(
+            &candidate,
+            &unreviewed
+        ));
+        manager.change("disable", "example.harness").unwrap();
+        let err = manager.reload("example.harness").err().unwrap();
+        assert!(err.contains("Host access changed"), "{err}");
+
+        // Re-installing through the review path writes the sidecar and enables agentEnv.
+        manager.install(&source).unwrap();
+        manager.change("enable", "example.harness").unwrap();
+        let reviewed = installed(&manager);
+        assert!(reviewed.manifest.host.as_ref().unwrap().processes[0].agent_env);
+        assert!(
+            manager
+                .host_grants("example.harness", &revision)
+                .unwrap()
+                .processes[0]
+                .agent_env
+        );
+        assert!(crate::automatic::keeps_access_and_publisher(
+            &candidate, &reviewed
+        ));
     }
 
     #[test]

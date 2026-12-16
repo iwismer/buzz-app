@@ -6,9 +6,13 @@ pub(crate) struct FakeStore {
     pub(crate) text: StdMutex<Option<String>>,
     unreadable: StdMutex<bool>,
     pub(crate) unwritable: StdMutex<bool>,
+    on_read: StdMutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 impl KeyStore for Arc<FakeStore> {
     fn read(&self) -> Result<Option<Zeroizing<String>>, String> {
+        if let Some(hook) = self.on_read.lock().unwrap().take() {
+            hook();
+        }
         if *self.unreadable.lock().unwrap() {
             return Err("locked".into());
         }
@@ -596,14 +600,19 @@ async fn a_save_after_cleanup_is_refused() {
     assert!(stores.lock().unwrap()[ADA].text.lock().unwrap().is_none());
 }
 
-pub(crate) fn agent_row(pubkey: &str) -> buzz_agent_controller::AppAgent {
+fn agent_row_of(pubkey: &str, agent_type: &str) -> buzz_agent_controller::AppAgent {
     serde_json::from_value(serde_json::json!({
         "pubkey": pubkey,
         "relay": "wss://relay.example",
         "owner": "c".repeat(64),
+        "type": agent_type,
         "auth": "[]",
     }))
     .unwrap()
+}
+
+pub(crate) fn agent_row(pubkey: &str) -> buzz_agent_controller::AppAgent {
+    agent_row_of(pubkey, "buzz.goose/goose")
 }
 
 #[test]
@@ -657,6 +666,7 @@ async fn a_spawn_gets_only_an_eligible_named_agents_list() {
             agent,
             &[],
             &goose,
+            "buzz.goose",
             "bundled",
             protected,
         )
@@ -680,21 +690,37 @@ async fn a_spawn_gets_only_an_eligible_named_agents_list() {
         (None, SLOT_A),
     ] {
         let slots = [slot.to_string()];
-        assert!(
-            for_spawn(&envs, &host, &asks, agent, &slots, &goose, "bundled", false)
-                .await
-                .is_err()
-        );
+        assert!(for_spawn(
+            &envs,
+            &host,
+            &asks,
+            agent,
+            &slots,
+            &goose,
+            "buzz.goose",
+            "bundled",
+            false,
+        )
+        .await
+        .is_err());
     }
     // A process that doesn't ask gets nothing.
-    assert!(
-        for_spawn(&envs, &host, &[], Some(ADA), &[], &goose, "bundled", false)
-            .await
-            .unwrap()
-            .vars()
-            .next()
-            .is_none()
-    );
+    assert!(for_spawn(
+        &envs,
+        &host,
+        &[],
+        Some(ADA),
+        &[],
+        &goose,
+        "buzz.goose",
+        "bundled",
+        false,
+    )
+    .await
+    .unwrap()
+    .vars()
+    .next()
+    .is_none());
 }
 
 #[test]
@@ -784,7 +810,8 @@ fn manager_with_claimant() -> (tempfile::TempDir, buzzodz_plugins::Manager, Stri
         serde_json::to_vec(&serde_json::json!({
             "id": "test.claimant", "name": "Claimant", "apiVersion": 1,
             "host": {"processes": [
-                {"id": "goose", "program": "goose-acp", "agentEnv": true}
+                {"id": "goose", "program": "goose-acp", "agentEnv": true},
+                {"id": "helper", "program": "helper-cli"}
             ]}
         }))
         .unwrap(),
@@ -826,6 +853,7 @@ async fn launched(
         Some(ADA),
         &[],
         &declared,
+        plugin,
         revision,
         false,
     )
@@ -877,8 +905,248 @@ async fn launch_of(
 }
 
 #[tokio::test]
-async fn a_plugin_that_is_not_bundled_gets_nothing_even_declaring_it() {
-    assert_eq!(launch_of("test.claimant", None, "goose").await, None);
+async fn an_external_plugin_with_agent_env_gets_only_device_and_its_own_agents_lists() {
+    let (envs, _) = envs();
+    envs.set_device(vec![set("DEVICE_ONLY", "shared")])
+        .await
+        .unwrap();
+    envs.set(ADA, vec![set("GOOSE_SECRET", "ada")], || Ok(true))
+        .await
+        .unwrap();
+    envs.set(BO, vec![set("OWN_SECRET", "bo")], || Ok(true))
+        .await
+        .unwrap();
+    envs.mcp_set(
+        ADA,
+        vec![set(&mcp_name(SLOT_A, "TOKEN"), "ada-mcp")],
+        Vec::new(),
+        || Ok(true),
+    )
+    .await
+    .unwrap();
+    envs.mcp_set(
+        BO,
+        vec![set(&mcp_name(SLOT_A, "TOKEN"), "mcp-secret")],
+        Vec::new(),
+        || Ok(true),
+    )
+    .await
+    .unwrap();
+    let (_dir, host) = host_with(&[agent_row(ADA), agent_row_of(BO, "test.claimant/custom")]);
+    let (_root, manager, revision) = manager_with_claimant();
+    let declared =
+        crate::host_process::declared_process(&manager, "test.claimant", &revision, "goose")
+            .unwrap();
+    let undeclared =
+        crate::host_process::declared_process(&manager, "test.claimant", &revision, "helper")
+            .unwrap();
+    let asks = vec![SECRET.to_string()];
+
+    // Without an agent, an external plugin declaring `agentEnv` gets the device list.
+    let device = for_spawn(
+        &envs,
+        &host,
+        &asks,
+        None,
+        &[],
+        &declared,
+        "test.claimant",
+        &revision,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        command_env(&device),
+        vec![("DEVICE_ONLY".into(), "shared".into())]
+    );
+
+    // For its own unprotected local agent, it gets the device list plus that agent's own list.
+    let own = for_spawn(
+        &envs,
+        &host,
+        &asks,
+        Some(BO),
+        &[],
+        &declared,
+        "test.claimant",
+        &revision,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        command_env(&own),
+        vec![
+            ("DEVICE_ONLY".into(), "shared".into()),
+            ("OWN_SECRET".into(), "bo".into()),
+        ]
+    );
+
+    // Another plugin's agent is refused.
+    assert!(for_spawn(
+        &envs,
+        &host,
+        &asks,
+        Some(ADA),
+        &[],
+        &declared,
+        "test.claimant",
+        &revision,
+        false,
+    )
+    .await
+    .is_err());
+
+    // MCP slot secrets stay bundled-only, even for the plugin's own agent.
+    assert!(for_spawn(
+        &envs,
+        &host,
+        &asks,
+        Some(BO),
+        &[SLOT_A.to_string()],
+        &declared,
+        "test.claimant",
+        &revision,
+        false,
+    )
+    .await
+    .is_err());
+    let bundled_goose = bundled("buzz.goose", "goose");
+    let bundled_mcp = for_spawn(
+        &envs,
+        &host,
+        &asks,
+        Some(ADA),
+        &[SLOT_A.to_string()],
+        &bundled_goose,
+        "buzz.goose",
+        "bundled",
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(command_env(&bundled_mcp).contains(&(mcp_name(SLOT_A, "TOKEN"), "ada-mcp".into())));
+    assert!(for_spawn(
+        &envs,
+        &host,
+        &asks,
+        Some(BO),
+        &[],
+        &bundled_goose,
+        "buzz.goose",
+        "bundled",
+        false,
+    )
+    .await
+    .is_err());
+
+    // Protected launches and processes that do not declare `agentEnv` are refused.
+    assert!(for_spawn(
+        &envs,
+        &host,
+        &asks,
+        Some(BO),
+        &[],
+        &declared,
+        "test.claimant",
+        &revision,
+        true,
+    )
+    .await
+    .is_err());
+    assert!(for_spawn(
+        &envs,
+        &host,
+        &asks,
+        Some(BO),
+        &[],
+        &undeclared,
+        "test.claimant",
+        &revision,
+        false,
+    )
+    .await
+    .is_err());
+
+    // A pre-existing external install without the affirmative-consent sidecar
+    // gets neither device variables nor its own agent's variables.
+    std::fs::remove_file(
+        manager
+            .storage_root()
+            .join("artifacts")
+            .join("test.claimant")
+            .join(format!("{revision}.agent-env")),
+    )
+    .unwrap();
+    let unreviewed =
+        crate::host_process::declared_process(&manager, "test.claimant", &revision, "goose")
+            .unwrap();
+    assert!(!unreviewed.agent_env);
+    for agent in [None, Some(BO)] {
+        assert!(for_spawn(
+            &envs,
+            &host,
+            &asks,
+            agent,
+            &[],
+            &unreviewed,
+            "test.claimant",
+            &revision,
+            false,
+        )
+        .await
+        .is_err());
+    }
+}
+
+#[tokio::test]
+async fn an_ownership_change_mid_load_is_refused() {
+    let (seeded, stores) = envs();
+    seeded
+        .set_device(vec![set("DEVICE_ONLY", "shared")])
+        .await
+        .unwrap();
+    seeded
+        .set(BO, vec![set("OWN_SECRET", "bo")], || Ok(true))
+        .await
+        .unwrap();
+    // Fresh AgentEnvs over the same stores so for_process reads from BO's store.
+    let stores_for_open = stores.clone();
+    let fresh = AgentEnvs::with(Box::new(move |key| {
+        Box::new(
+            stores_for_open
+                .lock()
+                .unwrap()
+                .entry(key.to_owned())
+                .or_default()
+                .clone(),
+        )
+    }));
+    let (_dir, host) = host_with(&[agent_row_of(BO, "test.claimant/custom")]);
+    let (_root, manager, revision) = manager_with_claimant();
+    let declared =
+        crate::host_process::declared_process(&manager, "test.claimant", &revision, "goose")
+            .unwrap();
+    let agents_for_hook = host.agents().unwrap();
+    *stores.lock().unwrap()[BO].on_read.lock().unwrap() = Some(Box::new(move || {
+        agents_for_hook.set_type(BO, "buzz.goose/goose").unwrap();
+    }));
+
+    let result = for_spawn(
+        &fresh,
+        &host,
+        &[SECRET.to_string()],
+        Some(BO),
+        &[],
+        &declared,
+        "test.claimant",
+        &revision,
+        false,
+    )
+    .await;
+    assert!(stores.lock().unwrap()[BO].on_read.lock().unwrap().is_none());
+    assert!(result.is_err());
 }
 
 #[tokio::test]
@@ -943,6 +1211,7 @@ async fn a_bundled_harness_child_sees_its_list() {
         Some(ADA),
         &[],
         &declared,
+        "buzz.goose",
         "bundled",
         false,
     )
@@ -982,7 +1251,7 @@ async fn only_a_bundled_agent_env_process_sees_the_inherited_headers() {
     envs.set(ADA, vec![set(HEADERS, "X-Team: one")], || Ok(true))
         .await
         .unwrap();
-    let (_dir, host) = host_with(&[agent_row(ADA)]);
+    let (_dir, host) = host_with(&[agent_row_of(ADA, "buzz.claude-code/claude")]);
     let (_root, manager, revision) = manager_with_claimant();
     let app = tauri::test::mock_builder()
         .manage(envs)
@@ -993,12 +1262,18 @@ async fn only_a_bundled_agent_env_process_sees_the_inherited_headers() {
         let declared =
             crate::host_process::declared_process(&manager, plugin, revision, process).unwrap();
         let app = app.handle().clone();
+        let plugin = plugin.to_owned();
         let revision = revision.to_owned();
         async move {
-            let command =
-                crate::host_process::spawn_environment(&app, &declared, &revision, Some(ADA))
-                    .await
-                    .unwrap();
+            let command = crate::host_process::spawn_environment(
+                &app,
+                &declared,
+                &plugin,
+                &revision,
+                Some(ADA),
+            )
+            .await
+            .unwrap();
             crate::host_process::env_present(&command, HEADERS)
         }
     };

@@ -40,6 +40,7 @@ export const manifest: PluginManifest = {
   host: {
     commands: [{ id: "status", program: "example-cli", args: ["status"], maxOutputBytes: 65536 }],
     networkOrigins: ["https://api.example.com"],
+    processes: [{ id: "agent", program: "example-agent", agentEnv: true }],
     managedFiles: true,
     publicImages: true,
     publicPages: true,
@@ -211,6 +212,7 @@ export function apply(ctx: Context) {
   ctx.agents.register({
     id: "example",
     title: "Example",
+    agentEnv: true,
     defaults: () => ({ config: {} }),
     async run(delivery: Delivery) {
       const conversation: HarnessConversation | undefined = await harness.conversation(delivery, "thread");

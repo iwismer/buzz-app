@@ -711,3 +711,95 @@ it("counts choosing the program as changed access", () => {
     ).getByRole("button", { name: /Start any program the plugin names/ }),
   ).toBeVisible();
 });
+
+const agentProcess = (
+  overrides: Partial<
+    NonNullable<NonNullable<PluginManifest["host"]>["processes"]>[number]
+  > = {},
+): PluginManifest => ({
+  ...manifest(false),
+  host: {
+    processes: [{ id: "agent", program: "example-agent", ...overrides }],
+  },
+});
+
+it("discloses process agentEnv access only when declared", async () => {
+  const disclosure =
+    /May receive the device-wide agent environment variables and the environment variables saved for this plugin’s own local agents/;
+  const { rerender } = render(<PluginAccessReview manifest={agentProcess()} />);
+  fireEvent.click(screen.getByRole("button", { name: /Start example-agent/ }));
+  await waitFor(() =>
+    expect(
+      screen.getByText(/Allows further arguments and standard input/),
+    ).toBeVisible(),
+  );
+  expect(screen.queryByText(disclosure)).not.toBeInTheDocument();
+  rerender(<PluginAccessReview manifest={agentProcess({ agentEnv: true })} />);
+  fireEvent.click(screen.getByRole("button", { name: /Start example-agent/ }));
+  await waitFor(() => expect(screen.getByText(disclosure)).toBeVisible());
+});
+
+it.each([
+  ["adding agentEnv", {}, { agentEnv: true }, true],
+  ["removing agentEnv", { agentEnv: true }, {}, false],
+  [
+    "dropping agentEnv to false",
+    { agentEnv: true },
+    { agentEnv: false },
+    false,
+  ],
+  [
+    "dropping agentEnv while changing the program",
+    { agentEnv: true },
+    { program: "other-agent" },
+    true,
+  ],
+  [
+    "dropping agentEnv while adding arguments",
+    { agentEnv: true },
+    { args: ["--serve"] },
+    true,
+  ],
+] as const)(
+  "compares process agentEnv changes: %s",
+  (_, before, after, increases) => {
+    const previous = agentProcess(before);
+    const next = agentProcess(after);
+    expect(pluginAccessIncreases(next, previous)).toBe(increases);
+    render(<PluginAccessReview manifest={next} previousManifest={previous} />);
+    expect(
+      within(
+        screen.getByRole("region", { name: "Changed declarations" }),
+      ).getByRole("button", { name: /^Start / }),
+    ).toBeVisible();
+  },
+);
+
+it.each([
+  ["both true", { agentEnv: true }, { agentEnv: true }],
+  ["absent to false", {}, { agentEnv: false }],
+  ["false to absent", { agentEnv: false }, {}],
+] as const)(
+  "keeps unchanged process agentEnv quiet: %s",
+  (_, before, after) => {
+    const previous = agentProcess(before);
+    const next = agentProcess(after);
+    expect(pluginAccessIncreases(next, previous)).toBe(false);
+    render(<PluginAccessReview manifest={next} previousManifest={previous} />);
+    expect(screen.getByText("No declared access changes")).toBeVisible();
+  },
+);
+
+it("still reports increased access when one process drops agentEnv and another process is added", () => {
+  const previous = agentProcess({ agentEnv: true });
+  const next: PluginManifest = {
+    ...manifest(false),
+    host: {
+      processes: [
+        { id: "agent", program: "example-agent" },
+        { id: "helper", program: "helper-cli" },
+      ],
+    },
+  };
+  expect(pluginAccessIncreases(next, previous)).toBe(true);
+});
