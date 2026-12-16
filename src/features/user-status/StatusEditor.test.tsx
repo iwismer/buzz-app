@@ -108,7 +108,7 @@ it("prefills and preserves an existing deadline, and validates a custom date bef
     }),
   );
   await user.click(
-    screen.getByRole("button", { name: "Status expiration time" }),
+    screen.getByRole("button", { name: /^Status expiration time/ }),
   );
   const options = await screen.findAllByRole("menuitemradio");
   expect(options).toHaveLength(48);
@@ -116,7 +116,7 @@ it("prefills and preserves an existing deadline, and validates a custom date bef
   expect(options[47]).toHaveTextContent("11:30 PM");
   await user.click(screen.getByRole("menuitemradio", { name: "12:00 AM" }));
   await user.click(
-    screen.getByRole("button", { name: "Status expiration date" }),
+    screen.getByRole("button", { name: /^Status expiration date/ }),
   );
   await user.click(await screen.findByRole("button", { name: /^Today,/ }));
   await user.click(screen.getByRole("button", { name: "Save status" }));
@@ -125,7 +125,7 @@ it("prefills and preserves an existing deadline, and validates a custom date bef
   );
   expect(save).toHaveBeenCalledOnce();
   await user.click(
-    screen.getByRole("button", { name: "Status expiration date" }),
+    screen.getByRole("button", { name: /^Status expiration date/ }),
   );
   await waitFor(() =>
     expect(screen.getByRole("button", { name: /^Today,/ })).toHaveFocus(),
@@ -133,14 +133,14 @@ it("prefills and preserves an existing deadline, and validates a custom date bef
   await user.keyboard("{ArrowRight}{Enter}");
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "Status expiration date" }),
+      screen.getByRole("button", { name: /^Status expiration date/ }),
     ).toHaveFocus(),
   );
   expect(
-    screen.getByRole("button", { name: "Status expiration time" }),
+    screen.getByRole("button", { name: /^Status expiration time/ }),
   ).toHaveTextContent("12:00 AM");
   await user.click(
-    screen.getByRole("button", { name: "Status expiration time" }),
+    screen.getByRole("button", { name: /^Status expiration time/ }),
   );
   await user.click(
     await screen.findByRole("menuitemradio", { name: "11:30 PM" }),
@@ -278,7 +278,7 @@ it("shows non-expiring status honestly and preserves it until a duration is sele
     screen.getByRole("button", { name: "Duration: Don’t clear" }),
   ).toBeVisible();
   expect(
-    screen.queryByRole("button", { name: "Status expiration date" }),
+    screen.queryByRole("button", { name: /^Status expiration date/ }),
   ).not.toBeInTheDocument();
   await user.type(screen.getByLabelText("Status message"), " today");
   await user.click(screen.getByRole("button", { name: "Save status" }));
@@ -394,7 +394,7 @@ it.each([
       }
       if (edit === "custom expiration") {
         await user.click(
-          screen.getByRole("button", { name: "Status expiration time" }),
+          screen.getByRole("button", { name: /^Status expiration time/ }),
         );
         await user.click(
           await screen.findByRole("menuitemradio", { name: "11:30 PM" }),
@@ -450,7 +450,7 @@ it.each([
         ).toBeVisible();
       if (edit === "custom expiration") {
         expect(
-          screen.getByRole("button", { name: "Status expiration time" }),
+          screen.getByRole("button", { name: /^Status expiration time/ }),
         ).toHaveTextContent("11:30 PM");
         custom.setHours(23, 30, 0, 0);
         await user.click(screen.getByRole("button", { name: "Save status" }));

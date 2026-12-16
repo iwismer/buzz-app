@@ -61,7 +61,7 @@ it("rejects a custom end time that has already passed", async () => {
   await user.click(
     await screen.findByRole("menuitemradio", { name: "Custom" }),
   );
-  expect(screen.getByRole("button", { name: "Focus end time" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Focus end time/ })).toBeVisible();
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86_400_000);
   await user.click(screen.getByRole("button", { name: "Start focus" }));
   expect(screen.getByRole("alert")).toHaveTextContent("future");

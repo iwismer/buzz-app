@@ -53,23 +53,6 @@
   display: grid;
   gap: var(--space-2);
 }
-.expirationFields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
-  gap: var(--space-2);
-}
-.calendarPositioner {
-  z-index: var(--layer-popover);
-}
-.calendarPopup {
-  @apply floating-surface;
-  --floating-inset: var(--space-2);
-  padding: var(--space-2);
-}
-.timeOptions {
-  max-height: min(18rem, calc(var(--available-height) - var(--space-4)));
-  overflow-y: auto;
-}
 .choices {
   display: grid;
   margin-inline: calc(-1 * var(--space-2));

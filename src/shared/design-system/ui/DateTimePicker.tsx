@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { Calendar } from "./Calendar";
 import { Field } from "./Field";
 import { FieldButton } from "./FieldButton";
@@ -9,6 +9,7 @@ import {
   MenuRoot,
   MenuTrigger,
 } from "./Menu";
+import { PopoverPopup, PopoverRoot, PopoverTrigger } from "./Popover";
 
 const MINUTES_PER_DAY = 24 * 60;
 
@@ -65,10 +66,184 @@ function clamp(date: Date, step: number, min?: Date, max?: Date) {
   return date;
 }
 
+type Range = Readonly<{
+  min?: Date | undefined;
+  max?: Date | undefined;
+  step: number;
+}>;
+
+/** The calendar of days in range, keeping `value`'s time on a new day. */
+function DayCalendar({
+  value,
+  onChange,
+  range,
+  label,
+  disabled,
+  autoFocus = false,
+}: {
+  value: Date;
+  onChange(value: Date): void;
+  range: Range;
+  label: string;
+  disabled: boolean;
+  autoFocus?: boolean;
+}) {
+  const { min, max, step } = range;
+  return (
+    <Calendar
+      mode="single"
+      required
+      autoFocus={autoFocus}
+      selected={value}
+      defaultMonth={value}
+      // Always six rows, so the picker keeps its size from month to month.
+      fixedWeeks
+      aria-label={`${label} date`}
+      disabled={[
+        ...(disabled ? [() => true] : []),
+        ...(min ? [{ before: startOfDay(min) }] : []),
+        ...(max ? [{ after: max }] : []),
+      ]}
+      onSelect={(day) => {
+        const next = new Date(day);
+        next.setHours(value.getHours(), value.getMinutes(), 0, 0);
+        onChange(clamp(next, step, min, max));
+      }}
+    />
+  );
+}
+
+/** A button showing `value`'s day that opens the calendar. */
+function DayButton(props: {
+  value: Date;
+  onChange(value: Date): void;
+  range: Range;
+  label: string;
+  disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const day = props.value.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  return (
+    <PopoverRoot open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        disabled={props.disabled}
+        render={<FieldButton aria-label={`${props.label} date: ${day}`} />}
+      >
+        {day}
+      </PopoverTrigger>
+      <PopoverPopup size="fit" padding="list" sideOffset={4}>
+        <DayCalendar
+          {...props}
+          autoFocus
+          onChange={(next) => {
+            props.onChange(next);
+            setOpen(false);
+          }}
+        />
+      </PopoverPopup>
+    </PopoverRoot>
+  );
+}
+
+/** A button showing `value`'s time that opens the times in range. */
+function TimeButton({
+  value,
+  onChange,
+  range,
+  label,
+  disabled,
+  id,
+}: {
+  value: Date;
+  onChange(value: Date): void;
+  range: Range;
+  label: string;
+  disabled: boolean;
+  id?: string;
+}) {
+  const { min, max, step } = range;
+  const options = useRef<HTMLDivElement>(null);
+  // Set on opening until the first item takes focus or the pointer moves in.
+  const landing = useRef(false);
+  const selected = slotKey(value);
+  const slots = withValue(slotsOf(value, step), value);
+  const outOfRange = (date: Date) =>
+    (!!min && date < min) || (!!max && date > max);
+  return (
+    <MenuRoot
+      onOpenChange={(open) => {
+        landing.current = open;
+        if (!open) return;
+        // Open on the chosen time rather than at midnight.
+        requestAnimationFrame(() =>
+          options.current
+            ?.querySelector('[aria-checked="true"]')
+            ?.scrollIntoView?.({ block: "center" }),
+        );
+      }}
+    >
+      <MenuTrigger
+        disabled={disabled}
+        render={
+          <FieldButton
+            id={id}
+            aria-label={`${label} time: ${timeLabel(value)}`}
+          />
+        }
+      >
+        {timeLabel(value)}
+      </MenuTrigger>
+      <MenuPopup align="start">
+        <div ref={options} className="buzz-date-time-options">
+          <MenuRadioGroup
+            value={selected}
+            aria-label={`${label} time`}
+            onPointerMove={() => {
+              landing.current = false;
+            }}
+            onFocus={(event) => {
+              // The menu highlights its first time when opened from the
+              // keyboard. Move that to the chosen one, so the arrows go on
+              // from it. Focusing an item highlights it.
+              if (!landing.current) return;
+              landing.current = false;
+              const chosen = options.current?.querySelector<HTMLElement>(
+                '[aria-checked="true"]:not([data-disabled])',
+              );
+              if (chosen && chosen !== event.target) chosen.focus();
+            }}
+            onValueChange={(key: string) => {
+              const slot = slots.find((entry) => slotKey(entry) === key);
+              if (slot) onChange(slot);
+            }}
+          >
+            {slots.map((slot) => (
+              <MenuRadioItem
+                key={slotKey(slot)}
+                value={slotKey(slot)}
+                disabled={outOfRange(slot)}
+                closeOnClick
+              >
+                {timeLabel(slot)}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </div>
+      </MenuPopup>
+    </MenuRoot>
+  );
+}
+
 /**
  * Choose a day on a calendar and a time from a list, inside `[min, max]`.
  * Days and times out of range can't be chosen, so there is no late error.
- * The caller owns presets, confirmation and the summary of what was chosen.
+ * Inline shows the calendar; compact puts the day and the time side by side
+ * as buttons, and the calendar opens from the day. The caller owns presets,
+ * confirmation and the summary of what was chosen.
  */
 export function DateTimePicker({
   value,
@@ -78,6 +253,7 @@ export function DateTimePicker({
   step = 30,
   label = "Date and time",
   disabled = false,
+  layout = "inline",
 }: {
   value: Date;
   onChange(value: Date): void;
@@ -88,98 +264,32 @@ export function DateTimePicker({
   /** Names the calendar and time controls, such as "Send time". */
   label?: string;
   disabled?: boolean;
+  layout?: "inline" | "compact";
 }) {
   const timeId = useId();
-  const options = useRef<HTMLDivElement>(null);
-  // Set on opening until the first item takes focus or the pointer moves in.
-  const landing = useRef(false);
-  const selected = slotKey(value);
-  const slots = withValue(slotsOf(value, step), value);
-  const outOfRange = (date: Date) =>
-    (!!min && date < min) || (!!max && date > max);
+  const fields = {
+    value,
+    onChange,
+    range: { min, max, step },
+    label,
+    disabled,
+  };
+  if (layout === "compact")
+    return (
+      <div
+        className="buzz-date-time-picker"
+        data-layout="compact"
+        data-buzz-ui=""
+      >
+        <DayButton {...fields} />
+        <TimeButton {...fields} />
+      </div>
+    );
   return (
     <div className="buzz-date-time-picker" data-buzz-ui="">
-      <Calendar
-        mode="single"
-        required
-        selected={value}
-        defaultMonth={value}
-        // Always six rows, so the picker keeps its size from month to month.
-        fixedWeeks
-        aria-label={`${label} date`}
-        disabled={[
-          ...(disabled ? [() => true] : []),
-          ...(min ? [{ before: startOfDay(min) }] : []),
-          ...(max ? [{ after: max }] : []),
-        ]}
-        onSelect={(day) => {
-          const next = new Date(day);
-          next.setHours(value.getHours(), value.getMinutes(), 0, 0);
-          onChange(clamp(next, step, min, max));
-        }}
-      />
+      <DayCalendar {...fields} />
       <Field label="Time" controlId={timeId}>
-        <MenuRoot
-          onOpenChange={(open) => {
-            landing.current = open;
-            if (!open) return;
-            // Open on the chosen time rather than at midnight.
-            requestAnimationFrame(() =>
-              options.current
-                ?.querySelector('[aria-checked="true"]')
-                ?.scrollIntoView?.({ block: "center" }),
-            );
-          }}
-        >
-          <MenuTrigger
-            disabled={disabled}
-            render={
-              <FieldButton
-                id={timeId}
-                aria-label={`${label} time: ${timeLabel(value)}`}
-              />
-            }
-          >
-            {timeLabel(value)}
-          </MenuTrigger>
-          <MenuPopup align="start">
-            <div ref={options} className="buzz-date-time-options">
-              <MenuRadioGroup
-                value={selected}
-                aria-label={`${label} time`}
-                onPointerMove={() => {
-                  landing.current = false;
-                }}
-                onFocus={(event) => {
-                  // The menu highlights its first time when opened from the
-                  // keyboard. Move that to the chosen one, so the arrows go on
-                  // from it. Focusing an item highlights it.
-                  if (!landing.current) return;
-                  landing.current = false;
-                  const chosen = options.current?.querySelector<HTMLElement>(
-                    '[aria-checked="true"]:not([data-disabled])',
-                  );
-                  if (chosen && chosen !== event.target) chosen.focus();
-                }}
-                onValueChange={(key: string) => {
-                  const slot = slots.find((entry) => slotKey(entry) === key);
-                  if (slot) onChange(slot);
-                }}
-              >
-                {slots.map((slot) => (
-                  <MenuRadioItem
-                    key={slotKey(slot)}
-                    value={slotKey(slot)}
-                    disabled={outOfRange(slot)}
-                    closeOnClick
-                  >
-                    {timeLabel(slot)}
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </div>
-          </MenuPopup>
-        </MenuRoot>
+        <TimeButton {...fields} id={timeId} />
       </Field>
     </div>
   );

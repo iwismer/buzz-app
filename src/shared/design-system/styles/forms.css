@@ -746,6 +746,10 @@
   .buzz-date-time-picker > .buzz-calendar .rdp-day_button {
     margin-inline: auto;
   }
+  /* The day takes the wider column, for "Dec 17, 2026" beside "11:30 PM". */
+  .buzz-date-time-picker[data-layout="compact"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  }
   .buzz-date-time-options {
     max-height: min(18rem, calc(var(--available-height) - var(--space-4)));
     overflow-y: auto;
