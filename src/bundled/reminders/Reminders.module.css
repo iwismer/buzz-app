@@ -239,7 +239,7 @@
   white-space: nowrap;
 }
 
-/* The saved item editor, inside a popover beside its message or row. */
+/* The saved item editor, inside a popover beside its message. */
 .editor {
   display: flex;
   flex-direction: column;

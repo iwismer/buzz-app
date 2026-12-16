@@ -39,7 +39,6 @@ export function ItemEditor({
   note: initialNote = "",
   label: initialLabel,
   remind = notBefore !== undefined,
-  needsNote = false,
   save,
   close,
 }: {
@@ -49,8 +48,6 @@ export function ItemEditor({
   label?: string | undefined;
   /** Starts with Remind me on, even for an item without a due time. */
   remind?: boolean;
-  /** An item without a message is its note, so the note can't be blank. */
-  needsNote?: boolean;
   /** Closes on success; a thrown error stays in the editor. */
   save(change: ItemChange): Promise<unknown>;
   close(): void;
@@ -62,7 +59,7 @@ export function ItemEditor({
   const chosen = DEFAULT_LABELS.find((item) => item.id === label);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const valid = (!reminding || time.valid) && (!needsNote || !!note.trim());
+  const valid = !reminding || time.valid;
   const submit = async () => {
     if (!valid || pending) return;
     setPending(true);
@@ -117,7 +114,7 @@ export function ItemEditor({
           setError(undefined);
         }}
       />
-      <Field label="Note" optional={!needsNote}>
+      <Field label="Note" optional>
         <Textarea
           rows={3}
           value={note}
