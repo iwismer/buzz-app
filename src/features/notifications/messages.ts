@@ -8,6 +8,7 @@ import { communityDestination } from "../communities/destination";
 import type { OpenTarget } from "../navigation/targets";
 import type { IncomingListener } from "../relay/incoming";
 import { relayPartition } from "../relay/partition";
+import { LIVE_ALERT_WINDOW_SECONDS } from "../relay/unread";
 import type { RelaySession } from "../relay/session";
 import type { NotificationsService } from "./service";
 import { OWN_AGENT_MESSAGES } from "./preferences";
@@ -163,7 +164,12 @@ export function bindMessageNotifications(
         if (!valid()) return;
         const age = Date.now() - message.createdAt * 1000;
         // Coordination between agents never alerts people.
-        if (age < -30000 || age > 120000 || message.audience) continue;
+        if (
+          age < -30000 ||
+          age > LIVE_ALERT_WINDOW_SECONDS * 1000 ||
+          message.audience
+        )
+          continue;
         const attention = owned.unread.attention(
           message.channelId,
           message.messageId,
@@ -238,7 +244,11 @@ export function bindMessageNotifications(
           },
           valid,
           () => {
-            if (!valid() || Date.now() - message.createdAt * 1000 > 120000)
+            if (
+              !valid() ||
+              Date.now() - message.createdAt * 1000 >
+                LIVE_ALERT_WINDOW_SECONDS * 1000
+            )
               return false;
             // Before any wait: a plugin quieting the conversation, or its
             // mentions, meanwhile cancels the alert for good, as does

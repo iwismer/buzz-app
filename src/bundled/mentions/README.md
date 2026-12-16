@@ -612,14 +612,18 @@ A reader:
   that group and the handle names it unambiguously; otherwise the text stays
   text.
 
-Group members who aren't in the channel are handled as people outside the
-channel are (§7). A client shows one row per mentioned group that has any: it
-names the group and how many of its people aren't in the channel, and says
-they won't be notified. Where the viewer can add members, the row has an "Add
-when I send" switch, off by default. With it on, the client adds those people
-at send, waits for the relay to confirm each membership, and only then sends;
-a failed addition keeps the draft. With it off, or where the viewer can't add
-members, they aren't added and aren't notified.
+Group members who aren't in the channel or DM are shown as people outside it
+are (§7), with one difference: the relay notifies a group's members wherever
+they are, so the row never says they won't be notified. A client shows one
+row per mentioned group that has any: it names the group and how many of its
+people aren't in the channel or DM. In a channel where the viewer can add
+members, the row has an "Add when I send" switch, off by default; a DM has
+none. With it on, the client adds those people at send, waits for the relay
+to confirm each membership, and only then sends; a failed addition keeps the
+draft. It adds only the people the row showed when the switch was turned on:
+if send reads someone new, the client adds no one, shows the group as read,
+switches it off and keeps the draft. With the switch off, or where the
+viewer can't add members, no one is added.
 
 ## Conformance fixtures
 

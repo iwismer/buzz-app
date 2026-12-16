@@ -30,23 +30,28 @@ const directory = {
 };
 
 // Send checked the groups again: @design gained key(4) since the directory
-// read, so its people are added as the relay has them now.
+// read.
 const verified = [
   {
     id: "33333333-3333-4333-8333-333333333333",
+    handle: "design",
     members: [key(1), key(2), key(3), key(4)],
   },
-  { id: "44444444-4444-4444-8444-444444444444", members: [key(1)] },
+  {
+    id: "44444444-4444-4444-8444-444444444444",
+    handle: "ops",
+    members: [key(1)],
+  },
 ];
 
-function setup(canAdd = true) {
+function setup(canAdd = true, channelType = "stream") {
   const list = {
     status: "ready",
     channels: [
       {
         id: "room",
         name: "room",
-        channelType: "stream",
+        channelType,
         members: [viewer],
         viewerMembership: { pubkey: viewer, joined: true },
       },
@@ -89,14 +94,14 @@ function setup(canAdd = true) {
   return { add, view, api: () => api, Strip };
 }
 
-it("names a mentioned group's people outside the channel, and adds them before send only when switched on", async () => {
+it("names a mentioned group's people outside the channel, and adds only the people it showed, asking again when the group grew", async () => {
   const user = userEvent.setup();
   const h = setup();
   expect(screen.getByRole("group")).toHaveTextContent(
-    "2 people in @design aren't in this channel and won't be notified.",
+    "2 people in @design aren't in this channel.",
   );
   // Everyone in @ops is here, so it gets no row.
-  expect(screen.getAllByText(/won't be notified/)).toHaveLength(1);
+  expect(screen.getAllByText(/aren't in this channel/)).toHaveLength(1);
   // Off by default: send adds nobody.
   await act(() =>
     h.api().prepare(new AbortController().signal, () => true, verified),
@@ -110,6 +115,23 @@ it("names a mentioned group's people outside the channel, and adds them before s
   expect(screen.getByRole("group")).toHaveTextContent(
     "2 people in @design will be added to this channel when you send.",
   );
+  // The relay has a third person the row didn't show: nobody is added, and
+  // the row shows all three, switched off, to agree to again.
+  act(() =>
+    expect(() => h.api().confirm(verified)).toThrow(
+      "@design has new people since you switched on adding them. Check who will be added, then send again.",
+    ),
+  );
+  expect(h.add).not.toHaveBeenCalled();
+  expect(screen.getByRole("group")).toHaveTextContent(
+    "3 people in @design aren't in this channel.",
+  );
+  await user.click(
+    screen.getByRole("switch", {
+      name: "Add the people in @design when I send",
+    }),
+  );
+  h.api().confirm(verified);
   await act(() =>
     h.api().prepare(new AbortController().signal, () => true, verified),
   );
@@ -134,4 +156,12 @@ it("keeps the draft when an addition fails, and offers no switch to someone who 
   expect(screen.getByRole("group")).toHaveTextContent(
     "You can't add members here.",
   );
+});
+
+it("names a group's people outside a DM, which adds no one from a mention", () => {
+  setup(true, "dm");
+  expect(
+    screen.getByRole("group", { name: "Group members outside this DM" }),
+  ).toHaveTextContent("2 people in @design aren't in this DM.");
+  expect(screen.queryByRole("switch")).toBeNull();
 });

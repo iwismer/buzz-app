@@ -501,14 +501,14 @@ it("binds a mentioned group's handle to the group, and leaves other handles text
     {
       ...row,
       mentions: [],
-      content: "@design and @designers, cc @ops",
+      content: "@design and @designers, @design-system, cc @ops",
       groupHandles,
     },
     profiles,
   );
   expect(bound).toEqual([
     { text: "@design", target: groupMentionTarget(group) },
-    { text: " and @designers, cc @ops" },
+    { text: " and @designers, @design-system, cc @ops" },
   ]);
   // Without the reader knowing the group, its handle stays text.
   expect(

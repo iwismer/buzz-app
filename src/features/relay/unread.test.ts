@@ -2001,13 +2001,28 @@ it("counts a g mention indexed before the viewer's group roster once it arrives"
     mentionableGroups: true,
   });
   h.grant("room");
-  const early = message(h.alice, "room", "@team look", 20, [["g", "team"]]);
-  h.emit([early]);
+  // Live: within the window a live alert waits.
+  const now = Math.floor(Date.now() / 1000);
+  const early = message(h.alice, "room", "@team look", now, [["g", "team"]]);
+  const elsewhere = message(h.alice, "room", "@ops look", now, [["g", "ops"]]);
+  // History never waits on a roster.
+  const old = message(h.alice, "room", "@ops old", 20, [["g", "ops"]]);
+  h.emit([early, elsewhere, old]);
+  expect(h.session.unread.attention("room", old.id)).not.toHaveProperty(
+    "category",
+  );
   const mentions = () =>
     h.session.unread
       .activity("room")
       .mentions?.map(({ messageId }) => messageId) ?? [];
   expect(mentions()).toEqual([]);
+  // A live alert waits on the rosters rather than dropping the mention.
+  for (const id of [early.id, elsewhere.id])
+    expect(h.session.unread.attention("room", id)).toMatchObject({
+      status: "unknown",
+      category: "mention",
+      pending: true,
+    });
   // A group is never a listed channel, so only its roster changes here.
   h.emit([
     roster(h.relay, "team", [h.viewer.pubkey], 11),
@@ -2016,8 +2031,24 @@ it("counts a g mention indexed before the viewer's group roster once it arrives"
       ["handle", "team"],
       ["mentionable"],
     ]),
+    roster(h.relay, "ops", [h.alice.pubkey], 11),
+    metadata(h.relay, "ops", "Ops", 11, [
+      ["t", "group"],
+      ["handle", "ops"],
+      ["mentionable"],
+    ]),
   ]);
   expect(mentions()).toEqual([early.id]);
+  expect(h.session.unread.attention("room", early.id)).toMatchObject({
+    status: "eligible",
+    category: "mention",
+    viaGroup: true,
+  });
+  // A group the viewer isn't in never becomes theirs: it never counts, and
+  // its live alert waits out the window without alerting.
+  expect(h.session.unread.attention("room", elsewhere.id).status).not.toBe(
+    "eligible",
+  );
 });
 
 it("counts no g tag as a mention where the relay doesn't advertise group mentions", () => {

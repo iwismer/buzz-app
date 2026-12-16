@@ -124,6 +124,9 @@ export function rowUnread(
   );
 }
 
+/** How old a live message may be and still alert. */
+export const LIVE_ALERT_WINDOW_SECONDS = 120;
+
 export type MessageAttention = Readonly<{
   status: "unknown" | "ineligible" | "eligible";
   category?: "mention" | "direct" | "thread";
@@ -1055,6 +1058,21 @@ export function createUnread({
       return group?.channelType === "group" && !!group.viewerMembership?.joined;
     });
   }
+  /** A `g` tag names a group whose roster hasn't arrived, so whether it
+   * mentions the viewer is still unknown. A group the viewer isn't in may
+   * never arrive, so this holds only within a live alert's window. */
+  function groupUnsettled(event: RelayEvent): boolean {
+    if (event.pubkey === viewer || !channels.viewerGroups) return false;
+    if (Date.now() / 1000 - event.created_at > LIVE_ALERT_WINDOW_SECONDS)
+      return false;
+    return event.tags.some((tag) => {
+      if (tag.length !== 2 || tag[0] !== "g" || !tag[1]) return false;
+      const group = channels.get?.(tag[1]);
+      return (
+        !group || (group.channelType === "group" && !group.viewerMembership)
+      );
+    });
+  }
   function markReferenced(event: RelayEvent) {
     for (const [name, id] of event.tags)
       if (name === "e" && id) referenced.add(id.toLowerCase());
@@ -1591,6 +1609,19 @@ export function createUnread({
       });
     const dm = isDm(channelId);
     const kind = category(entry, dm);
+    // A live group mention can arrive before the viewer's group rosters:
+    // it waits on them, as a relayed mention waits on its attestation, and
+    // the roster settles it either way.
+    if (!kind && !entry.parentId && groupUnsettled(event))
+      return Object.freeze({
+        status: "unknown",
+        category: "mention",
+        pending: true,
+        mentioned: true,
+        viaGroup: true,
+        unread: false,
+        viewing: false,
+      });
     // A queued or running lookup may still make this reply thread attention.
     // A read reply is never looked up, so it is undecided but not pending.
     // A broadcast is never undecided: its lookup can still raise it from

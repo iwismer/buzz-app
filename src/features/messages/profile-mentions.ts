@@ -130,6 +130,9 @@ export function profileMentionParts(
     const keys = names.get(handle) ?? new Set<string>();
     keys.add(groupMentionTarget(id));
     names.set(handle, keys);
+    // A handle continues through `-` and `.` as a username does: @design
+    // never binds inside @design-system.
+    usernames.add(handle.toLowerCase());
   }
   // Ambiguous long names must still consume their span, never fall back to a prefix.
   const candidates = [...names].sort(([a], [b]) => b.length - a.length);

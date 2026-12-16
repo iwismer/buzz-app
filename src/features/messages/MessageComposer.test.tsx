@@ -19106,28 +19106,29 @@ function groupChips(
       };
     },
   );
+  const session = {
+    ...h.session,
+    groupMentions: {
+      ...h.session.groupMentions,
+      available: true,
+      snapshot: () => listed,
+      subscribe: () => () => {},
+      ensure,
+    },
+    channels: {
+      ...h.session.channels,
+      readGroupMentions: findGroups,
+      ...(room ? { list: () => roomList } : {}),
+    },
+    ...(room ? { viewer, memberAdditions: { add: room.add } } : {}),
+  } as unknown as RelaySession;
   h.retarget({
     extensions: {
       tools: none,
       inline: none,
       completions: { snapshot: () => providers, subscribe: () => () => {} },
     },
-    session: {
-      ...h.session,
-      groupMentions: {
-        ...h.session.groupMentions,
-        available: true,
-        snapshot: () => listed,
-        subscribe: () => () => {},
-        ensure,
-      },
-      channels: {
-        ...h.session.channels,
-        readGroupMentions: findGroups,
-        ...(room ? { list: () => roomList } : {}),
-      },
-      ...(room ? { viewer, memberAdditions: { add: room.add } } : {}),
-    } as unknown as RelaySession,
+    session,
   });
   let signed: readonly VerifiedGroupMention[] = [];
   h.messages.send.mockImplementation(() => {
@@ -19137,6 +19138,7 @@ function groupChips(
   return {
     h,
     id,
+    session,
     findGroups,
     ensure,
     signed: () => signed,
@@ -19292,6 +19294,49 @@ it("refuses a full group plus an outside person switched on before adding anyone
   expect(g.h.messages.send).not.toHaveBeenCalled();
 });
 
+it("refuses a full group plus an agent who hasn't joined a Solo chat before adding the agent", async () => {
+  const full = Array.from({ length: 32 }, (_, n) =>
+    n.toString(16).padStart(64, "c"),
+  );
+  const g = groupChips(async () => [designGroup(full)]);
+  const list = {
+    status: "ready",
+    channels: [{ id: "channel", channelType: "solo", members: [] as string[] }],
+  };
+  const library = { status: "ready", definitions: [], identities: [first] };
+  const addAgents = vi.fn(async () => {});
+  g.h.retarget({
+    session: {
+      ...g.session,
+      channels: {
+        ...g.session.channels,
+        list: () => list,
+        subscribeList: () => () => {},
+      },
+      agentLibrary: {
+        snapshot: () => library,
+        subscribe: () => () => {},
+        refresh: async () => {},
+        retain: () => () => {},
+      },
+      channelWrites: {
+        addAgents,
+        refreshMembership: vi.fn(async () => list.channels[0]),
+      },
+    } as unknown as RelaySession,
+    soloConversation: true,
+  });
+  g.pick("Look @des");
+  await g.mention("Hon", first);
+  g.h.submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "A message can notify at most 32 people, counting everyone in the groups it mentions.",
+  );
+  expect(addAgents).not.toHaveBeenCalled();
+  expect(list.channels[0]?.members).toEqual([]);
+  expect(g.h.messages.send).not.toHaveBeenCalled();
+});
+
 it("turns a group that stopped being mentionable into text at send, keeping the draft, and the next send carries no group", async () => {
   // Renamed since the picker listed it.
   const g = groupChips(async () => [
@@ -19330,14 +19375,26 @@ it("adds a group-only message's missing people when switched on, before it publi
     return "channel-id";
   });
   g.pick("Look @des");
-  fireEvent.click(
-    await screen.findByRole("switch", {
+  const toggle = () =>
+    screen.findByRole("switch", {
       name: "Add the people in @design when I send",
-    }),
+    });
+  fireEvent.click(await toggle());
+  g.h.submit();
+  // The directory showed one person; the relay has two now. No one joins
+  // whom the sender didn't see: the row shows both, switched off.
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "@design has new people since you switched on adding them. Check who will be added, then send again.",
   );
+  expect(add).not.toHaveBeenCalled();
+  expect(g.h.messages.send).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("group", { name: "Group members outside this channel" }),
+  ).toHaveTextContent("2 people in @design aren't in this channel.");
+  expect(await toggle()).not.toBeChecked();
+  fireEvent.click(await toggle());
   g.h.submit();
   await waitFor(() => expect(g.h.messages.send).toHaveBeenCalledOnce());
-  // The relay's current members join, not the directory's older list.
   expect(calls).toEqual([
     `add ${first.pubkey}`,
     `add ${second.pubkey}`,
