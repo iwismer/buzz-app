@@ -1995,7 +1995,7 @@ it("counts a workflow message naming the viewer only as its owner as a mention o
   );
 });
 
-it("counts a g mention indexed before the viewer's group roster once it arrives", () => {
+it("counts a g mention indexed before the viewer's group roster once it arrives", async () => {
   const h = setup({}, true, undefined, false, {
     groups: true,
     mentionableGroups: true,
@@ -2007,7 +2007,14 @@ it("counts a g mention indexed before the viewer's group roster once it arrives"
   const elsewhere = message(h.alice, "room", "@ops look", now, [["g", "ops"]]);
   // History never waits on a roster.
   const old = message(h.alice, "room", "@ops old", 20, [["g", "ops"]]);
-  h.emit([early, elsewhere, old]);
+  // A reply in someone else's known conversation waits too.
+  const topic = message(h.alice, "room", "Topic", now - 1);
+  const reply = message(h.alice, "room", "@team see", now, [
+    ["g", "team"],
+    ["e", topic.id, "", "reply"],
+  ]);
+  h.emit([topic]);
+  h.emit([early, elsewhere, old, reply]);
   expect(h.session.unread.attention("room", old.id)).not.toHaveProperty(
     "category",
   );
@@ -2017,12 +2024,22 @@ it("counts a g mention indexed before the viewer's group roster once it arrives"
       .mentions?.map(({ messageId }) => messageId) ?? [];
   expect(mentions()).toEqual([]);
   // A live alert waits on the rosters rather than dropping the mention.
-  for (const id of [early.id, elsewhere.id])
+  // Once the reply's conversation is known, it waits on the roster too.
+  await vi.waitFor(() =>
+    expect(h.session.unread.attention("room", reply.id).category).toBe(
+      "mention",
+    ),
+  );
+  for (const id of [early.id, elsewhere.id, reply.id])
     expect(h.session.unread.attention("room", id)).toMatchObject({
       status: "unknown",
       category: "mention",
       pending: true,
     });
+  expect(h.session.unread.attention("room", reply.id)).toMatchObject({
+    rootId: topic.id,
+    reply: true,
+  });
   // A group is never a listed channel, so only its roster changes here.
   h.emit([
     roster(h.relay, "team", [h.viewer.pubkey], 11),
@@ -2038,7 +2055,11 @@ it("counts a g mention indexed before the viewer's group roster once it arrives"
       ["mentionable"],
     ]),
   ]);
-  expect(mentions()).toEqual([early.id]);
+  expect(h.session.unread.attention("room", reply.id)).toMatchObject({
+    status: "eligible",
+    category: "mention",
+    rootId: topic.id,
+  });
   expect(h.session.unread.attention("room", early.id)).toMatchObject({
     status: "eligible",
     category: "mention",

@@ -1609,25 +1609,28 @@ export function createUnread({
       });
     const dm = isDm(channelId);
     const kind = category(entry, dm);
-    // A live group mention can arrive before the viewer's group rosters:
-    // it waits on them, as a relayed mention waits on its attestation, and
-    // the roster settles it either way.
-    if (!kind && !entry.parentId && groupUnsettled(event))
-      return Object.freeze({
-        status: "unknown",
-        category: "mention",
-        pending: true,
-        mentioned: true,
-        viaGroup: true,
-        unread: false,
-        viewing: false,
-      });
     // A queued or running lookup may still make this reply thread attention.
     // A read reply is never looked up, so it is undecided but not pending.
     // A broadcast is never undecided: its lookup can still raise it from
     // ineligible to thread attention, but its unread state never waits.
     const open = undecided(entry, dm);
     if (open) want(entry, dm);
+    // A live group mention can arrive before the viewer's group rosters:
+    // it waits on them, as a relayed mention waits on its attestation, and
+    // the roster settles it either way. A reply still being looked up
+    // waits on that lookup first.
+    if (!kind && !open && groupUnsettled(event))
+      return Object.freeze({
+        status: "unknown",
+        category: "mention",
+        pending: true,
+        mentioned: true,
+        viaGroup: true,
+        ...(entry.rootId ? { rootId: entry.rootId } : {}),
+        ...(entry.parentId ? { reply: true as const } : {}),
+        unread: false,
+        viewing: false,
+      });
     const pending =
       open &&
       lookups.get(conversationKey(channelId, entry.parentId ?? ""))?.done ===
