@@ -100,7 +100,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.14",
+    "@biomejs/biome": "2.6.11",
     "@hypothesi/tauri-mcp-server": "0.13.3",
     "@playwright/test": "1.66.0",
     "@tailwindcss/postcss": "4.3.5",
