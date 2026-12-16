@@ -6,10 +6,6 @@
   width: min(20rem, calc(100vw - var(--space-8)));
 }
 
-.summary {
-  margin: 0;
-}
-
 .pickerActions {
   display: flex;
   justify-content: flex-end;

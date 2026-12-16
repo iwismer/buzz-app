@@ -20,7 +20,6 @@ import {
   SendIcon,
 } from "../../shared/design-system/icons";
 import { Button } from "../../shared/design-system/ui/Button";
-import { DateTimePicker } from "../../shared/design-system/ui/DateTimePicker";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -43,6 +42,11 @@ import {
 } from "../../shared/design-system/ui/Popover";
 import type { RelaySession } from "../relay/session";
 import { ComposerSheet } from "./ComposerSheet";
+import {
+  FutureTimePicker,
+  FutureTimeSummary,
+  useFutureTime,
+} from "./FutureTime";
 import { useComposerHost, useComposerScope } from "./composer-overlay";
 import { MessageListRow } from "./MessageListRow";
 import { schedulePresets } from "./schedule-presets";
@@ -65,31 +69,6 @@ export function sendTimePhrase(at: number, now = nowSeconds()) {
   return /^(Today|Tomorrow|Yesterday) /.test(label)
     ? `${label[0]?.toLowerCase() ?? ""}${label.slice(1)}`
     : label;
-}
-
-/** The local time zone's everyday name ("Eastern Time"), or its zone id. */
-function zoneName(at: Date) {
-  for (const timeZoneName of ["longGeneric", "short"] as const) {
-    try {
-      const name = new Intl.DateTimeFormat([], { timeZoneName })
-        .formatToParts(at)
-        .find((part) => part.type === "timeZoneName")?.value;
-      if (name) return name;
-    } catch {
-      // An older engine without this style tries the next one.
-    }
-  }
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
-const STEP_MINUTES = 15;
-
-/** An hour from now, on the next whole `STEP_MINUTES`. */
-function defaultTime(now: number) {
-  const date = new Date((now + 3600) * 1000);
-  const minutes = date.getMinutes() + (date.getSeconds() ? 1 : 0);
-  date.setMinutes(Math.ceil(minutes / STEP_MINUTES) * STEP_MINUTES, 0, 0);
-  return date;
 }
 
 /** Choose a send time, inside a popover anchored to the control that asked. */
@@ -154,19 +133,10 @@ function ScheduleTimeForm({
   close(): void;
   confirm(at: number): Promise<void> | void;
 }) {
-  const [opened] = useState(nowSeconds);
-  const [value, setValue] = useState(() =>
-    initial !== undefined && initial > opened && initial <= opened + maxAhead
-      ? new Date(initial * 1000)
-      : defaultTime(opened),
-  );
+  const time = useFutureTime({ initial, maxAhead });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const min = new Date((opened + 60) * 1000);
-  const max = new Date((opened + maxAhead) * 1000);
-  const at = Math.floor(value.getTime() / 1000);
-  const now = nowSeconds();
-  const valid = at > now && at <= now + maxAhead;
+  const { at, valid } = time;
   const submit = async () => {
     if (!valid || pending) return;
     setPending(true);
@@ -190,29 +160,13 @@ function ScheduleTimeForm({
       }}
     >
       <PopoverTitle>{title}</PopoverTitle>
-      <DateTimePicker
-        value={value}
-        onChange={(next) => {
-          setValue(next);
-          setError(undefined);
-        }}
-        min={min}
-        max={max}
-        step={STEP_MINUTES}
+      <FutureTimePicker
+        time={time}
         label="Send"
         disabled={pending}
+        onChange={() => setError(undefined)}
       />
-      <p role="status" className={`text-body-sm text-subtle ${styles.summary}`}>
-        {valid
-          ? `Sends ${value.toLocaleString([], {
-              weekday: "short",
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            })} · ${zoneName(value)}`
-          : `Choose a time in the future, within ${Math.floor(maxAhead / 86_400)} days.`}
-      </p>
+      <FutureTimeSummary time={time} verb="Sends" />
       {error && (
         <p role="alert" className="text-body-sm text-danger">
           {error}
