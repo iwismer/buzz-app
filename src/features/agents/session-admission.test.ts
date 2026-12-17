@@ -464,6 +464,12 @@ it.each([false, true])("restores quiet replies (intent %s)", async (marked) => {
     [ask, answer].find((e) => e.id === id),
   );
   expect(await next.admissions.route(input(reply(ask.id, 13)))).toEqual(route);
+  const switched = { ...input(reply(answer.id, 17)), harness: "example/other" };
+  expect(
+    next.admissions.controlSource(agent, switched.harness, source, ask.id)
+      ?.root,
+  ).toBe(ask.id);
+  expect(await next.admissions.route(switched)).toEqual(route);
   const nested = input(reply(answer.id, 14));
   expect(await next.admissions.route(nested)).toEqual(route);
   const restarted = await setup(declines, first.storage);

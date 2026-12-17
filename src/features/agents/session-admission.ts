@@ -244,25 +244,39 @@ export function createSessionAdmissions(
   // Plugin routes resolve their own ancestry. Only a built-in quiet request
   // makes the host responsible for recovering parents after restart.
   // Ordinary nested mentions must not depend on a relay round trip.
-  const routeRoots = storeMemo<Set<string>>(storage);
-  function hasBranch(
-    agent: AgentKey,
-    harness: string,
-    channelId: string,
-    root: string,
-  ) {
-    const prefix = routeConversationPrefix(agent, harness, channelId);
-    return routeRoots(prefix, () => {
-      const roots = new Set<string>();
+  // The signed opener identifies the branch across harness changes. Only
+  // reuse host quiet placement, never another harness's session or plugin route.
+  const routeRoots = storeMemo<Map<string, Set<string>>>(storage);
+  function quietBranches(agent: AgentKey, channelId: string, root: string) {
+    const prefix =
+      SESSION_ADMISSION_PREFIX +
+      JSON.stringify(["route-conversation", agent]).slice(0, -1) +
+      ",";
+    return routeRoots(JSON.stringify([agent, channelId]), () => {
+      const roots = new Map<string, Set<string>>();
       for (const key of storage.keys()) {
         if (!key.startsWith(prefix)) continue;
+        const [, , harness, channel, parent] = parse<unknown[]>(
+          key.slice(SESSION_ADMISSION_PREFIX.length),
+        );
+        if (
+          channel !== channelId ||
+          typeof harness !== "string" ||
+          typeof parent !== "string"
+        )
+          continue;
         const saved = storage.get(key);
         if (!saved) continue;
         const receipt = parse<{ quiet?: boolean }>(saved);
-        if (receipt?.quiet === true) roots.add(checkedRoute(receipt).root);
+        if (receipt?.quiet !== true) continue;
+        const route = checkedRoute(receipt);
+        if (route.parent !== parent) continue;
+        const branches = roots.get(route.root) ?? new Set<string>();
+        branches.add(parent);
+        roots.set(route.root, branches);
       }
       return roots;
-    }).has(root);
+    }).get(root);
   }
   async function quietAncestor(
     input: AdmissionRequest,
@@ -274,7 +288,7 @@ export function createSessionAdmissions(
     if (
       !parent ||
       parent === rootId ||
-      !hasBranch(input.agent, input.harness, input.source.channelId, rootId)
+      !quietBranches(input.agent, input.source.channelId, rootId)
     )
       return;
     for (let depth = 0; parent && parent !== rootId && depth < 32; depth++) {
@@ -319,6 +333,13 @@ export function createSessionAdmissions(
             root: parent,
           }),
         );
+        if (
+          saved === null &&
+          quietBranches(input.agent, input.source.channelId, rootId)?.has(
+            parent,
+          )
+        )
+          return { root: rootId, parent };
         return quietRoute(saved, rootId, parent);
       }
       parent = thread.parentId;
@@ -360,10 +381,7 @@ export function createSessionAdmissions(
         (branch !== null &&
           branch.signer === owner &&
           branch.recipient === pubkeyOf(agent));
-      if (
-        !needsReceipt &&
-        !hasBranch(agent, harness, source.channelId, source.root)
-      )
+      if (!needsReceipt && !quietBranches(agent, source.channelId, source.root))
         return source;
       if (branch === null) return undefined;
       if (typeof branch !== "string") {
@@ -377,6 +395,11 @@ export function createSessionAdmissions(
       const receipt = storage.get(
         routeConversationKey(agent, harness, candidate),
       );
+      if (
+        receipt === null &&
+        quietBranches(agent, source.channelId, source.root)?.has(branch)
+      )
+        return candidate;
       return quietRoute(receipt, source.root, branch) ? candidate : undefined;
     },
     routed(agent: AgentKey, harness: string, source: AgentSessionSource) {
