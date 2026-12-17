@@ -327,6 +327,8 @@ export function useOutsideGroupMembers({
 
   return {
     strip,
+    /** The people the groups switched on will add, as their rows showed. */
+    adds: [...new Set(Object.values(agreed).flat())],
     /** Some group is switched on, so send must add its people first. */
     adding: Object.keys(agreed).length > 0,
     confirm,

@@ -19380,6 +19380,58 @@ it.each([
   },
 );
 
+it("tells someone outside a private channel they'll be added when a group switched on includes them", async () => {
+  // The directory lists Honey in @design; neither is in the channel.
+  const g = groupChips(async () => [designGroup([first.pubkey])], {
+    add: vi.fn(async () => {}),
+  });
+  const viewer = "e".repeat(64);
+  const list = {
+    status: "ready",
+    channels: [
+      {
+        id: "channel",
+        name: "channel",
+        channelType: "stream",
+        visibility: "private",
+        private: true,
+        members: [viewer],
+        viewerMembership: { pubkey: viewer, joined: true },
+      },
+    ],
+  };
+  g.h.retarget({
+    session: {
+      ...g.session,
+      channels: {
+        ...g.session.channels,
+        list: () => list,
+        subscribeList: () => () => {},
+      },
+    } as unknown as RelaySession,
+  });
+  g.pick("Look @des");
+  await g.mention("Hon", first);
+  const people = await screen.findByRole("group", {
+    name: "People outside this channel",
+  });
+  expect(people).toHaveTextContent(
+    "Honey isn't in this channel and won't be notified.",
+  );
+  fireEvent.click(
+    await screen.findByRole("switch", {
+      name: "Add the people in @design when I send",
+    }),
+  );
+  expect(people).toHaveTextContent(
+    "Honey will be added to this channel with a group you're adding when you send. This channel is private, so they'll see its full history.",
+  );
+  // Their own switch stays theirs.
+  expect(
+    screen.getByRole("switch", { name: "Add Honey when I send" }),
+  ).not.toBeChecked();
+});
+
 it("turns a group that stopped being mentionable into text at send, keeping the draft, and the next send carries no group", async () => {
   // Renamed since the picker listed it.
   const g = groupChips(async () => [

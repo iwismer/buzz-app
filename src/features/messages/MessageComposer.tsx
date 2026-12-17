@@ -1601,6 +1601,7 @@ function Composer({
     channelName,
     recipients: value.recipients,
     groupsMentioned: !!value.groups?.length,
+    groupAdds: outsideGroups.adds,
     sending: sending || admitting,
     focusComposer: () => {
       if (permitted.current) input.current?.focus();

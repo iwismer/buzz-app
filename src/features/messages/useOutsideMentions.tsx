@@ -101,6 +101,7 @@ export function useOutsideMentions({
   channelName,
   recipients,
   groupsMentioned = false,
+  groupAdds = [],
   sending,
   focusComposer,
 }: {
@@ -111,6 +112,8 @@ export function useOutsideMentions({
   /** The draft mentions a group, which may notify people outside the
    * channel: any group's roster may have changed since it was read. */
   groupsMentioned?: boolean;
+  /** People a group switched on to "Add when I send" will add. */
+  groupAdds?: readonly string[];
   /** A send is preparing: the switches it read are fixed until it ends. */
   sending: boolean;
   focusComposer(): void;
@@ -439,7 +442,10 @@ export function useOutsideMentions({
       data-outside-mentions=""
     >
       {outside.map((person) => {
-        const on = canAdd && chosen.includes(person.pubkey);
+        const own = canAdd && chosen.includes(person.pubkey);
+        // A group switched on adds them too, before the message goes out.
+        const throughGroup = !own && groupAdds.includes(person.pubkey);
+        const on = own || throughGroup;
         const control = `${id}-${person.pubkey}`;
         return (
           <div
@@ -463,6 +469,7 @@ export function useOutsideMentions({
               {on ? (
                 <>
                   <strong>{person.name}</strong> will be added to this {place}{" "}
+                  {throughGroup ? "with a group you're adding " : null}
                   when you send.
                   {dm ? (
                     <span className={styles.warning}>
@@ -497,7 +504,7 @@ export function useOutsideMentions({
                 <Switch
                   id={control}
                   aria-label={`Add ${person.name} when I send`}
-                  checked={on}
+                  checked={own}
                   disabled={sending}
                   onKeyDown={refuseEnter}
                   onCheckedChange={(checked) => choose(person.pubkey, checked)}
@@ -517,7 +524,9 @@ export function useOutsideMentions({
     muted: outside
       .filter(
         (person) =>
-          (!canAdd || !chosen.includes(person.pubkey)) && !groupMayReach,
+          (!canAdd || !chosen.includes(person.pubkey)) &&
+          !groupMayReach &&
+          !groupAdds.includes(person.pubkey),
       )
       .map((person) => person.pubkey),
     /** The keys a send now would leave as references, adding no one. */

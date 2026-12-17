@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { GroupMentionsContext } from "../../features/messages/selected-mention-context";
 import type { ComposerSession } from "../../features/messages/composer-session";
 import type { MentionableGroup } from "../../features/relay/group-mentions";
+import { normalizeName } from "../../features/search/person-match";
 
 const none: readonly MentionableGroup[] = Object.freeze([]);
 const idle = () => () => {};
@@ -56,7 +57,8 @@ export function spaceGroup(
   );
   const [group] = continuing;
   if (continuing.length !== 1 || group?.handle.toLowerCase() !== needle) return;
-  if (names.some((name) => name.trim().toLowerCase().startsWith(needle)))
-    return;
+  // Names compare as the mention rules compare them, without accents or
+  // case: José Luis continues `jose`.
+  if (names.some((name) => normalizeName(name).startsWith(needle))) return;
   return group;
 }

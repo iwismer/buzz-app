@@ -1684,6 +1684,12 @@ it("lets Space select a group only by its exact, unique handle", async () => {
   expect(view.result()?.spaceId).toBeUndefined();
   // A name that is or continues the handle keeps Space from choosing.
   expect(spaceGroup(groups, "design", ["Design Lead"])).toBeUndefined();
+  // Compared without accents or case, as the mention rules compare names.
+  expect(
+    spaceGroup([{ ...groups[0], handle: "jose" }] as never, "jose", [
+      "José Luis",
+    ]),
+  ).toBeUndefined();
   expect(
     spaceGroup(
       [...groups, { ...groups[0], id: "x", handle: "design-team" }] as never,
