@@ -9743,7 +9743,12 @@ it("planCarryover preserves local-only explicit marks with empty synced maps, sc
     ["e", discussion.id, "", "root"],
     ["e", answer.id, "", "reply"],
   ]);
-  const previews = [discussion, other, joined, answer];
+  const sibling = opener(302);
+  const hiddenReply = message(peer, chOwnPreview, "reply", 305, [
+    ["e", discussion.id, "", "root"],
+    ["e", sibling.id, "", "reply"],
+  ]);
+  const previews = [discussion, other, joined, answer, sibling, hiddenReply];
   let mutateDuringRead = false;
   let seenCutMention: RelayEvent | undefined;
   const cutUnread = createUnread({
@@ -9866,7 +9871,7 @@ it("planCarryover preserves local-only explicit marks with empty synced maps, sc
 
     // A reply in one quiet branch must not subscribe its sibling, and
     // the cached miss for the sibling must not suppress the joined branch.
-    for (const event of [other, joined]) {
+    for (const event of [hiddenReply, other, joined, answer]) {
       const plan = await cutUnread.planCarryover({
         channels: [{ id: chOwnPreview, dm: false }],
         muted: new Set<string>(),
@@ -9888,7 +9893,7 @@ it("planCarryover preserves local-only explicit marks with empty synced maps, sc
       expect(plan).toEqual({
         kind: "ready",
         targets:
-          event === joined
+          event === joined || event === answer
             ? [{ channelId: chOwnPreview, rootId: discussion.id }]
             : [],
       });
