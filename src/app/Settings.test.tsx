@@ -3912,6 +3912,114 @@ const managedPolicy = (...states: ("missing" | "current" | "outdated")[]) => ({
   })),
 });
 
+it("ignores retained search when entering a category through the heading", async () => {
+  const options: Partial<Parameters<typeof Settings>[0]> = {
+    pluginsPage: true,
+    activePluginTab: "all",
+    onMarketplaceCategory: (category) => {
+      options.navigation = {
+        entryId: "agents",
+        target: {
+          version: 1,
+          kind: "settings",
+          section: "plugins",
+          route: { version: 1, params: { marketplace: true, category } },
+        },
+        complete: vi.fn(),
+        savePosition: vi.fn(),
+      } as unknown as Parameters<typeof Settings>[0]["navigation"];
+      showSettings(true);
+    },
+  };
+  const { showSettings } = reviewPluginFixture(options);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Search plugins" }));
+  await user.type(screen.getByRole("searchbox"), "alphabet");
+  await user.click(
+    within(
+      screen.getByRole("heading", { name: /Make Buzz your own/ }),
+    ).getByRole("button", {
+      name: "agents",
+    }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Your plugins (1)" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "View Alphabet bundled details" }),
+  ).toBeNull();
+});
+
+it.each([false, true])(
+  "restores focus after the last preview item disappears unless focus moved (%s)",
+  async (moved) => {
+    const { snapshot, publish } = reviewPluginFixture({
+      pluginsPage: true,
+      activePluginTab: "core",
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Your plugins (1)" }));
+    const tile = await screen.findByRole("button", {
+      name: "Alphabet bundled",
+    });
+    await waitFor(() => expect(tile).toHaveFocus());
+    fireEvent.contextMenu(tile);
+    await user.click(await screen.findByRole("menuitem", { name: "Disable" }));
+    await waitFor(() => expect(tile).toHaveFocus());
+    const back = screen.getByRole("button", { name: "Back" });
+    if (moved) back.focus();
+    const catalog = snapshot.configuration.catalog;
+    snapshot.configuration.catalog = {
+      ...catalog,
+      plugins: catalog.plugins.map((p) => ({ ...p, enabled: false })),
+    };
+    act(publish);
+    expect(
+      screen.getByRole("button", { name: "Enable Alphabet bundled" }),
+    ).toBeVisible();
+    expect(
+      moved ? back : screen.getByRole("region", { name: "Explore plugins" }),
+    ).toHaveFocus();
+  },
+);
+
+it("preserves recommendation order when the first plugin is installed", () => {
+  const { manager, snapshot, publish, showSettings, external } =
+    reviewPluginFixture({ pluginsPage: true, activePluginTab: "marketplace" });
+  showSettings(false);
+  Object.assign(manager, { imports: {} });
+  const policy = managedPolicy("missing", "missing");
+  Object.assign(snapshot.configuration, { managed: policy });
+  act(publish);
+  showSettings(true);
+  const rows = () =>
+    within(
+      screen.getByRole("region", { name: "Recommended by Example Org" }),
+    ).getAllByRole("article");
+  expect(rows()[0]).toHaveTextContent("example.managed0");
+  const catalog = snapshot.configuration.catalog;
+  snapshot.configuration.catalog = {
+    ...catalog,
+    plugins: [
+      ...catalog.plugins,
+      {
+        ...external,
+        manifest: {
+          ...external.manifest,
+          id: "example.managed0",
+          name: "Zebra",
+        },
+      },
+    ],
+  };
+  const first = policy.plugins[0];
+  if (!first) throw new Error("Missing recommendation fixture");
+  first.state = "current";
+  act(publish);
+  expect(rows()[0]).toHaveTextContent("Zebra");
+  expect(rows()[1]).toHaveTextContent("example.managed1");
+});
+
 it("keeps paused and failed plugins in Your plugins and ignores stale activation errors", async () => {
   const { manager, snapshot, publish, showSettings, external } =
     reviewPluginFixture({

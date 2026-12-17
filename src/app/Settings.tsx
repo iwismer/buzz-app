@@ -325,13 +325,14 @@ function isEssentialsTag(tag: string) {
   return tag.trim().toLowerCase() === "essentials";
 }
 
+function comparePluginNames(a: string, b: string) {
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+}
+
 function compareDiscovery(a: PluginCard, b: PluginCard) {
   return (
     Number(!!a.installed) - Number(!!b.installed) ||
-    a.name.localeCompare(b.name, undefined, {
-      sensitivity: "base",
-      numeric: true,
-    })
+    comparePluginNames(a.name, b.name)
   );
 }
 
@@ -497,6 +498,7 @@ function belongsToYourPlugins(plugin: PluginInfo) {
 }
 
 function InstalledPreview({
+  section,
   onViewAll,
   statusFor,
   plugins,
@@ -505,6 +507,7 @@ function InstalledPreview({
   onOpen,
   onToggle,
 }: {
+  section: RefObject<HTMLElement | null>;
   onViewAll: () => void;
   statusFor: (plugin: PluginInfo) => string | undefined;
   plugins: readonly PluginInfo[];
@@ -513,6 +516,15 @@ function InstalledPreview({
   onOpen: (key: string) => void;
   onToggle: (plugin: PluginInfo) => void;
 }) {
+  const content = useRef<HTMLDivElement>(null);
+  // Removing the last tile unmounts the trigger as well as the popup.
+  useLayoutEffect(
+    () => () => {
+      if (content.current?.contains(document.activeElement))
+        section.current?.focus({ preventScroll: true });
+    },
+    [section],
+  );
   const reducedMotion = useReducedMotion();
   const transition = {
     duration: reducedMotion ? 0 : 0.18,
@@ -546,7 +558,7 @@ function InstalledPreview({
       aria-label="Your plugins"
       style={{ width: "49rem" }}
     >
-      <div className={styles.installedPreview}>
+      <div ref={content} className={styles.installedPreview}>
         <ul className={styles.installedGrid}>
           {plugins.map((plugin, index) => {
             const status = statusFor(plugin);
@@ -1845,7 +1857,9 @@ export function Settings({
       }}
     />
   );
-  const pluginFiltersActive = currentPluginQuery.trim() !== "";
+  // Categories hide search and leave the All query intact for Back.
+  const pluginFiltersActive =
+    !publisherCategory && currentPluginQuery.trim() !== "";
   const publisherOnly = marketplaceView && !pluginFiltersActive;
   const showBrowseRows = !pluginsPage || pluginFiltersActive || flatAll;
   const reducedMotion = useReducedMotion();
@@ -2319,9 +2333,10 @@ export function Settings({
             // describe the exact package offered by the policy.
             const installed =
               action === "Manage" && installedById.get(entry.id);
-            const listing = installed
-              ? undefined
-              : managedPluginListing(entry, publisherCatalog.listings);
+            const listing = managedPluginListing(
+              entry,
+              publisherCatalog.listings,
+            );
             const card = installed
               ? pluginCard(installed)
               : {
@@ -2334,6 +2349,8 @@ export function Settings({
             return {
               ...card,
               id: entry.id,
+              // The installed manifest can have a different display name.
+              sortName: listing?.name ?? entry.id,
               inPreview: previewIds.has(entry.id),
               installed: installedById.has(entry.id),
               rowAction: pluginRowAction(
@@ -3378,6 +3395,7 @@ export function Settings({
                         </motion.span>
                       </PopoverTrigger>
                       <InstalledPreview
+                        section={pluginSection}
                         plugins={previewPlugins}
                         statusFor={previewStatus}
                         onViewAll={() => {
@@ -3710,8 +3728,8 @@ export function Settings({
                                     ? `Recommended by ${managed.source}`
                                     : "Recommended plugins"
                                 }
-                                cards={[...recommendationCards].sort(
-                                  compareDiscovery,
+                                cards={[...recommendationCards].sort((a, b) =>
+                                  comparePluginNames(a.sortName, b.sortName),
                                 )}
                               />
                             )}
