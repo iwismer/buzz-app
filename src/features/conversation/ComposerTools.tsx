@@ -3,7 +3,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -79,26 +78,28 @@ const OwnedTool = memo(function OwnedTool({
   useLayoutEffect(() => {
     current.current = props;
   });
-  const [commands, setCommands] =
-    useState<
-      Pick<
-        ComposerToolProps,
-        | "insertText"
-        | "insertMention"
-        | "insertMentions"
-        | "replaceRecipients"
-        | "replaceRecipientsIfEmpty"
-        | "insertResource"
-        | "focus"
-        | "capture"
-      >
-    >();
-  useLayoutEffect(() => {
-    let live = true;
-    let release: (() => void) | undefined;
+  // Made during render, so the tool draws on its first render instead of
+  // after a second commit; each set stops working once its effect is cleaned up.
+  const { commands, lifetime } = useMemo(() => {
+    const lifetime: { live: boolean; release: (() => void) | undefined } = {
+      live: true,
+      release: undefined,
+    };
     const active = () =>
-      live && registry.snapshot().includes(tool) && !current.current.disabled;
-    setCommands({
+      lifetime.live &&
+      registry.snapshot().includes(tool) &&
+      !current.current.disabled;
+    const commands: Pick<
+      ComposerToolProps,
+      | "insertText"
+      | "insertMention"
+      | "insertMentions"
+      | "replaceRecipients"
+      | "replaceRecipientsIfEmpty"
+      | "insertResource"
+      | "focus"
+      | "capture"
+    > = {
       capture: (Capture) => {
         if (!active() || !current.current.capture) return false;
         const cancel = current.current.capture((props) => (
@@ -108,10 +109,10 @@ const OwnedTool = memo(function OwnedTool({
           />
         ));
         if (!cancel) return false;
-        release = cancel;
+        lifetime.release = cancel;
         return () => {
           cancel();
-          if (release === cancel) release = undefined;
+          if (lifetime.release === cancel) lifetime.release = undefined;
         };
       },
       insertText: (text) =>
@@ -133,16 +134,20 @@ const OwnedTool = memo(function OwnedTool({
       focus: () => {
         if (active()) current.current.focus();
       },
-    });
-    return () => {
-      live = false;
-      release?.();
     };
+    return { commands, lifetime };
   }, [tool, registry]);
+  useLayoutEffect(() => {
+    lifetime.live = true;
+    return () => {
+      lifetime.live = false;
+      lifetime.release?.();
+      lifetime.release = undefined;
+    };
+  }, [lifetime]);
   const opener = useTargetOpener(registry, tool);
   const Tool = tool.component;
   // A host that cannot attach withholds capture, so capture tools hide.
-  if (!commands) return null;
   const { capture, ...rest } = commands;
   return (
     <Tool

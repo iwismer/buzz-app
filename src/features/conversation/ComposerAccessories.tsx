@@ -3,7 +3,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from "react";
 import type { Contribution } from "../../plugins/contributions";
@@ -82,18 +81,19 @@ const OwnedAccessory = memo(function OwnedAccessory({
     current.current = props;
   });
   const canOpenThread = !!props.openThread;
-  const [commands, setCommands] =
-    useState<
-      Pick<ComposerAccessoryProps, "open" | "openThread" | "onFocusedRemoval">
-    >();
-  useLayoutEffect(() => {
-    let live = true;
-    const session = props.session;
+  // Made during render, so the accessory draws on its first render instead of
+  // after a second commit; each set stops working once its effect is cleaned up.
+  const session = props.session;
+  const { commands, lifetime } = useMemo(() => {
+    const lifetime = { live: true };
     const active = () =>
-      live &&
+      lifetime.live &&
       registry.snapshot().includes(entry) &&
       current.current.session === session;
-    setCommands({
+    const commands: Pick<
+      ComposerAccessoryProps,
+      "open" | "openThread" | "onFocusedRemoval"
+    > = {
       open: (target) => active() && current.current.open(target),
       onFocusedRemoval: () => {
         if (active()) current.current.onFocusedRemoval?.();
@@ -101,11 +101,15 @@ const OwnedAccessory = memo(function OwnedAccessory({
       openThread: canOpenThread
         ? () => active() && (current.current.openThread?.() ?? false)
         : undefined,
-    });
-    return () => {
-      live = false;
     };
-  }, [entry, registry, props.session, canOpenThread]);
+    return { commands, lifetime };
+  }, [entry, registry, session, canOpenThread]);
+  useLayoutEffect(() => {
+    lifetime.live = true;
+    return () => {
+      lifetime.live = false;
+    };
+  }, [lifetime]);
   // Availability is read during render, so it follows this render's host;
   // dispatch goes through the committed one. Both end when this mount retires.
   const retired = useRef(false);
@@ -124,9 +128,5 @@ const OwnedAccessory = memo(function OwnedAccessory({
     [registry, entry, hostCanOpen],
   );
   const Accessory = entry.component;
-  return commands ? (
-    <Accessory {...props} {...commands} canOpen={canOpen} />
-  ) : (
-    (props.renderMessageSummary?.() ?? null)
-  );
+  return <Accessory {...props} {...commands} canOpen={canOpen} />;
 });
