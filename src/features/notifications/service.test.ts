@@ -226,6 +226,52 @@ it("a message alert click asks its opening to focus the composer; a plugin alert
     "content",
   ]);
 });
+it("a category decided later waits under the same rules, then applies that category's preference; a fixed category is judged as before", async () => {
+  const t = setup();
+  t.service.updatePreferences({
+    categories: {
+      ...t.service.snapshot().preferences.categories,
+      thread: false,
+    },
+  });
+  // A fixed category whose preference is off is dropped at once, as before.
+  expect(
+    await t.service.admit(
+      "thread",
+      "Thread replies",
+      { sourceKey: "fixed", target },
+      () => true,
+    ),
+  ).toBe(false);
+  let later: string | undefined;
+  const wanted = async (sourceKey: string) =>
+    t.service.admit(
+      () => later,
+      "Mentions",
+      { sourceKey, target },
+      () => true,
+    );
+  // Unknown: it waits, though thread alerts are off.
+  later = undefined;
+  expect(await wanted("decided")).toBe(true);
+  await flush();
+  expect(t.platform.show).not.toHaveBeenCalled();
+  // Decided as a mention: it alerts once.
+  later = "mention";
+  t.service.revalidate();
+  await flush();
+  expect(t.platform.show).toHaveBeenCalledOnce();
+  // Decided as a thread reply, which is off: it's dropped.
+  later = undefined;
+  expect(await wanted("dropped")).toBe(true);
+  later = "thread";
+  t.service.revalidate();
+  await flush();
+  later = "mention";
+  t.service.revalidate();
+  await flush();
+  expect(t.platform.show).toHaveBeenCalledOnce();
+});
 it("more than 256 sequential alerts do not fill a persistent inbox or pause delivery", async () => {
   const t = setup();
   for (let i = 0; i < 300; i++) {

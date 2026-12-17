@@ -1291,12 +1291,130 @@ it("lets a waiting group reply through as it is before its window ends when the 
   h.emit([live], "live");
   await flush();
   expect(h.show).not.toHaveBeenCalled();
+  // Time passes the fallback point.
+  vi.spyOn(Date, "now").mockReturnValue(1_780_000_110_500);
   // Discovery never completes; the thread alert still goes out, once.
   await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce(), {
     timeout: 3000,
   });
   await flush();
   expect(h.show).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+  "a mute while a group reply waits still cancels it after unmute, unless the groups make it a mention (member=%s)",
+  async (member) => {
+    vi.spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
+    const h = await setup(
+      Promise.resolve(),
+      undefined,
+      undefined,
+      {
+        decode: async () => ({
+          sections: [],
+          assignments: {},
+          starred: [],
+          muted: [],
+        }),
+        write: async ({ muted }) => (muted ? ["room"] : []),
+      },
+      false,
+      undefined,
+      true,
+    );
+    await h.owner.session.sidebarPreferences.ensure();
+    // The viewer's own conversation: the reply is thread attention.
+    const root = message(h.viewer, "room", "root", 1_779_999_999);
+    h.emit([root], "replay");
+    const base = h.query.getMockImplementation();
+    h.query.mockImplementation(async (filters, ...rest) =>
+      filters.some((filter) => filter.kinds?.includes(39002))
+        ? filters.flatMap((filter) =>
+            filter.kinds?.includes(39002) && !filter["#t"]
+              ? [
+                  roster(h.relay, "room", [h.viewer.pubkey]),
+                  ...(member
+                    ? [roster(h.relay, "team", [h.viewer.pubkey])]
+                    : []),
+                ]
+              : filter.kinds?.includes(39000)
+                ? [
+                    metadata(h.relay, "room", "Room", 1_700_000_000, [
+                      ["t", "stream"],
+                    ]),
+                  ]
+                : [],
+          )
+        : ((await base?.(filters, ...rest)) ?? []),
+    );
+    await h.owner.session.sidebarPreferences.setMute("room", true);
+    h.emit(
+      [
+        message(h.peer, "room", "@team see", 1_780_000_000, [
+          ["e", root.id, "", "reply"],
+          ["g", "team"],
+        ]),
+      ],
+      "live",
+    );
+    await flush();
+    await h.owner.session.sidebarPreferences.setMute("room", false);
+    await flush();
+    if (member)
+      h.emit(
+        [
+          roster(h.relay, "team", [h.viewer.pubkey]),
+          metadata(h.relay, "team", "Team", 1_700_000_000, [
+            ["t", "group"],
+            ["handle", "team"],
+            ["mentionable"],
+          ]),
+        ],
+        "live",
+      );
+    h.owner.session.channels.ensureList();
+    await vi.waitFor(() =>
+      expect(h.owner.session.channels.list().rosterAsOf).toBeDefined(),
+    );
+    await flush();
+    if (member) await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+    await flush();
+    expect(h.show).toHaveBeenCalledTimes(member ? 1 : 0);
+  },
+);
+
+it("a group-only post alerts when its roster settles it late in the live window", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(1_780_000_105_000);
+  const h = await setup(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    true,
+  );
+  h.emit(
+    [message(h.peer, "room", "@team see", 1_780_000_000, [["g", "team"]])],
+    "live",
+  );
+  await flush();
+  expect(h.show).not.toHaveBeenCalled();
+  // Past the fallback point, still inside the window.
+  vi.spyOn(Date, "now").mockReturnValue(1_780_000_115_000);
+  h.emit(
+    [
+      roster(h.relay, "team", [h.viewer.pubkey]),
+      metadata(h.relay, "team", "Team", 1_700_000_000, [
+        ["t", "group"],
+        ["handle", "team"],
+        ["mentionable"],
+      ]),
+    ],
+    "live",
+  );
+  await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+  expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned a group");
 });
 
 it("explicit thread choices decide reply alerts; mentions still alert", async () => {
