@@ -1925,6 +1925,55 @@ it("a counted agent's group mention waits on the roster and alerts once it confi
   expect(h.show.mock.calls[0]?.[0].body).toContain("counted");
 });
 
+it("the viewer's relay of their agent's group reply opens its thread once the roster confirms it", async () => {
+  const quiet = quietRoom();
+  const h = await setup(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    quiet.registry,
+    true,
+  );
+  quiet.count();
+  const mine = keypair();
+  h.emit([agentProfile(mine, h.viewer, "Mine")]);
+  await vi.waitFor(() =>
+    expect(h.owner.session.profiles.owner?.(mine.pubkey)).toBe(h.viewer.pubkey),
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const root = message(h.peer, "room", "topic", now - 5);
+  h.emit([root], "replay");
+  h.emit(
+    [
+      message(h.viewer, "room", "@team relayed reply", now, [
+        ["e", root.id, "", "reply"],
+        ["g", "team"],
+        ["relayed-from", mine.pubkey],
+      ]),
+    ],
+    "live",
+  );
+  await flush();
+  h.emit(
+    [
+      roster(h.relay, "team", [h.viewer.pubkey]),
+      metadata(h.relay, "team", "Team", 1_700_000_000, [
+        ["t", "group"],
+        ["handle", "team"],
+        ["mentionable"],
+      ]),
+    ],
+    "live",
+  );
+  await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+  h.click();
+  expect(h.navigation.navigation.snapshot().entry.target).toMatchObject({
+    threadRootId: root.id,
+  });
+});
+
 it("quieting mentions cancels an alert waiting on its agent's Solo publish, even after counting again", async () => {
   const quiet = quietRoom();
   const h = await setup(

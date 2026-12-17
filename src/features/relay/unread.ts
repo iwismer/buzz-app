@@ -1621,6 +1621,8 @@ export function createUnread({
       return Object.freeze({
         status: "unknown",
         groupPending: true,
+        ...(entry.rootId ? { rootId: entry.rootId } : {}),
+        ...(entry.parentId ? { reply: true as const } : {}),
         unread: false,
         viewing: false,
       });
