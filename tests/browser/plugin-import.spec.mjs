@@ -3351,13 +3351,20 @@ publisherTest(
     ).toBeVisible();
     const coreOrder = page.getByRole("combobox", { name: "Core order" });
     await expect(coreOrder).toHaveText("By category");
-    await expect(button(page, "View Golf details")).toBeVisible();
+    const corePreview = page.getByRole("button", { name: /^Your plugins \(/ });
+    await corePreview.click();
+    const previewDialog = page.getByRole("dialog", { name: "Your plugins" });
+    await expect(
+      previewDialog.getByText("Golf", { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(previewDialog).toBeHidden();
     await coreOrder.click();
     await page.getByRole("option", { name: "Alphabetical" }).click();
     await expect(coreOrder).toHaveText("Alphabetical");
     await expect(
       page.getByRole("button", { name: /^View (Charts|Alpha|Zulu) details$/ }),
-    ).toHaveText([/Alpha/, /Charts/, /Zulu/]);
+    ).toHaveText([/Charts/, /Zulu/]);
     const chartsRow = button(page, "View Charts details");
     await expect(chartsRow.getByText("Bundled", { exact: true })).toBeVisible();
     await expect(chartsRow.getByText("By Buzz", { exact: true })).toBeVisible();
@@ -3374,7 +3381,7 @@ publisherTest(
     await page
       .getByRole("searchbox", { name: "Search plugins" })
       .fill("Charts");
-    await expect(button(page, "View Golf details")).toHaveCount(0);
+    await expect(button(page, "View Zulu details")).toHaveCount(0);
     await button(page, "Back").click();
     await page.getByRole("tab", { name: /^Your plugins/ }).click();
     await expect(button(page, "View Golf details")).toBeVisible();
@@ -3389,7 +3396,7 @@ publisherTest(
       allPlugins,
       "Explore all · Example Publisher Plugins 7 plugins",
     ).click();
-    await expect(rows).toHaveCount(7);
+    await expect(rows).toHaveCount(6);
     const recommendedRow = button(
       recommendedShelf,
       "View Example with video overview",
@@ -3461,7 +3468,7 @@ publisherTest(
     await button(recommendedDetails, "Close").click();
     await expect(
       button(allPlugins, "View Already installed listing"),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
       button(recommendedShelf, "View Example with video overview"),
     ).toBeVisible();
