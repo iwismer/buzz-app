@@ -6570,7 +6570,23 @@ it("keeps New and compaction checks on the saved quiet branch", async () => {
       ["buzz:subthread-audience", "agents", "participants"],
     ]),
   );
-  const ask = reply(root, 2, "participants");
+  // The accepted outbox row still projects the unsigned event until read-back.
+  const ask = message(author, channel, "Reply", 2, [
+    ["e", root, "", "reply"],
+    ["p", bot],
+    ["buzz:subthread-audience", "agents", "participants"],
+  ]);
+  const accepted = {
+    event: {
+      id: ask.id,
+      pubkey: viewer,
+      kind: ask.kind,
+      created_at: ask.created_at,
+      content: ask.content,
+      tags: ask.tags,
+    },
+    delivery: "accepted" as const,
+  };
   const parent = ask.id;
   const answer = reply(parent, 3);
   const shared = reply(answer.id, 4, "thread");
@@ -6578,11 +6594,14 @@ it("keeps New and compaction checks on the saved quiet branch", async () => {
   const rows = foldMessages(
     channel,
     keypair().pubkey,
-    [discussion, ask, answer, shared, nested, other],
+    [discussion, accepted.event, answer, shared, nested, other],
     { includeReplies: true },
   );
+  const projected = rows.map((row) =>
+    row.id === parent ? { ...row, delivery: accepted.delivery } : row,
+  );
   const targetFor = (id: string) =>
-    replySessionPlace(rows, channel, root, undefined, id);
+    replySessionPlace(projected, channel, root, undefined, id);
   const sheet = replySessionPlace(
     subthreadMessages(rows, answer.id),
     channel,
@@ -6626,9 +6645,11 @@ it("keeps New and compaction checks on the saved quiet branch", async () => {
     replyBranch: { id: parent, signer: viewer, recipient: bot, nested: false },
   };
   compacting = false;
-  await expect(service.session(bot, opening, "new")).rejects.toThrow();
-  expect(storage.get(pointer(root))).toBe(main);
-  expect(service.sessionState(bot, opening)).toBe("unavailable");
+  for (const target of [targetFor(parent), opening]) {
+    await expect(service.session(bot, target, "new")).rejects.toThrow();
+    expect(storage.get(pointer(root))).toBe(main);
+    expect(service.sessionState(bot, target)).toBe("unavailable");
+  }
   await storage.set(
     receipt(parent),
     JSON.stringify({ root, parent, quiet: true }),
