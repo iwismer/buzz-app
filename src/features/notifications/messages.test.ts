@@ -1417,6 +1417,74 @@ it("a group-only post alerts when its roster settles it late in the live window"
   expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned a group");
 });
 
+it.each(["thread alerts off", "muted"] as const)(
+  "a late fallback that couldn't alert keeps waiting, so a late roster still alerts once (%s)",
+  async (blocked) => {
+    vi.spyOn(Date, "now").mockReturnValue(1_780_000_105_000);
+    const h = await setup(
+      Promise.resolve(),
+      undefined,
+      undefined,
+      {
+        decode: async () => ({
+          sections: [],
+          assignments: {},
+          starred: [],
+          muted: [],
+        }),
+        write: async ({ muted }) => (muted ? ["room"] : []),
+      },
+      false,
+      undefined,
+      true,
+    );
+    await h.owner.session.sidebarPreferences.ensure();
+    if (blocked === "muted")
+      await h.owner.session.sidebarPreferences.setMute("room", true);
+    else
+      h.notifications.updatePreferences({
+        categories: {
+          ...h.notifications.snapshot().preferences.categories,
+          thread: false,
+        },
+      });
+    // The viewer's own conversation: the reply is thread attention.
+    const root = message(h.viewer, "room", "root", 1_779_999_990);
+    h.emit([root], "replay");
+    h.emit(
+      [
+        message(h.peer, "room", "@team see", 1_780_000_000, [
+          ["e", root.id, "", "reply"],
+          ["g", "team"],
+        ]),
+      ],
+      "live",
+    );
+    await flush();
+    // Past the fallback point with the roster still pending.
+    vi.spyOn(Date, "now").mockReturnValue(1_780_000_111_000);
+    h.notifications.revalidate();
+    await flush();
+    expect(h.show).not.toHaveBeenCalled();
+    vi.spyOn(Date, "now").mockReturnValue(1_780_000_115_000);
+    h.emit(
+      [
+        roster(h.relay, "team", [h.viewer.pubkey]),
+        metadata(h.relay, "team", "Team", 1_700_000_000, [
+          ["t", "group"],
+          ["handle", "team"],
+          ["mentionable"],
+        ]),
+      ],
+      "live",
+    );
+    await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+    await flush();
+    expect(h.show).toHaveBeenCalledOnce();
+    expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned a group");
+  },
+);
+
 it("explicit thread choices decide reply alerts; mentions still alert", async () => {
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -1759,6 +1827,52 @@ it("quieting mentions cancels an alert waiting on permission, even after countin
     release("granted");
   }
   // A fresh candidate drains the presentation turn after permission resolves.
+  h.emit([h.make("@you fresh", 0, mine)], "live");
+  const bodies = () => h.show.mock.calls.map(([item]) => item.body);
+  await vi.waitFor(() =>
+    expect(bodies().some((body) => body?.includes("fresh"))).toBe(true),
+  );
+  expect(bodies().some((body) => body?.includes("cancelled"))).toBe(false);
+});
+
+it("quieting mentions cancels an agent's group mention waiting on the roster, even after counting again", async () => {
+  const quiet = quietRoom();
+  const h = await setup(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    quiet.registry,
+    true,
+  );
+  quiet.count();
+  const mine = keypair();
+  h.emit([agentProfile(mine, h.viewer, "Mine")]);
+  await vi.waitFor(() =>
+    expect(h.owner.session.profiles.owner?.(mine.pubkey)).toBe(h.viewer.pubkey),
+  );
+  const now = Math.floor(Date.now() / 1000);
+  h.emit(
+    [message(mine, "room", "@team cancelled", now, [["g", "team"]])],
+    "live",
+  );
+  await flush();
+  quiet.quiet();
+  quiet.count();
+  await flush();
+  h.emit(
+    [
+      roster(h.relay, "team", [h.viewer.pubkey]),
+      metadata(h.relay, "team", "Team", 1_700_000_000, [
+        ["t", "group"],
+        ["handle", "team"],
+        ["mentionable"],
+      ]),
+    ],
+    "live",
+  );
+  // A fresh counted mention drains the presentation turn.
   h.emit([h.make("@you fresh", 0, mine)], "live");
   const bodies = () => h.show.mock.calls.map(([item]) => item.body);
   await vi.waitFor(() =>

@@ -164,9 +164,14 @@ export function useOutsideGroupMembers({
       .channels.find((item) => item.id === channelId);
     const changed = verified.filter((group) => {
       const seen = current[group.id];
+      // Someone new would join, or someone the row promised left the group.
       return (
         seen &&
-        joining(group, channel?.members).some((key) => !seen.includes(key))
+        (joining(group, channel?.members).some((key) => !seen.includes(key)) ||
+          seen.some(
+            (key) =>
+              !channel?.members?.includes(key) && !group.members.includes(key),
+          ))
       );
     });
     if (!changed.length) return;
@@ -189,7 +194,7 @@ export function useOutsideGroupMembers({
       )
       .join(", ");
     throw new Error(
-      `${names} ${changed.length === 1 ? "has" : "have"} new people since you switched on adding them. Check who will be added, then send again.`,
+      `${names} ${changed.length === 1 ? "has" : "have"} changed since you switched on adding them. Check who will be added, then send again.`,
     );
   }
 

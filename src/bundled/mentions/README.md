@@ -626,8 +626,9 @@ members, the row has an "Add when I send" switch, off by default; a DM has
 none. With it on, the client adds those people at send, waits for the relay
 to confirm each membership, and only then sends; a failed addition keeps the
 draft. It adds only the people the row showed when the switch was turned on:
-if send reads someone new, the client adds no one, shows the group as read,
-switches it off and keeps the draft. With the switch off, or where the
+if send reads the group changed (someone new, or someone the row showed
+gone), the client adds no one, shows the group as read, switches it off and
+keeps the draft. With the switch off, or where the
 viewer can't add members, no one is added.
 
 ## Conformance fixtures

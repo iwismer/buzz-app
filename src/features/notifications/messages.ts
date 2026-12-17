@@ -185,18 +185,35 @@ export function bindMessageNotifications(
         const late = () =>
           Date.now() - message.createdAt * 1000 >
           (LIVE_ALERT_WINDOW_SECONDS - FALLBACK_MARGIN_SECONDS) * 1000;
+        const muted = () => {
+          const preferences = owned.sidebarPreferences.snapshot();
+          return (
+            !preferences.cached &&
+            !!preferences.data?.muted.includes(message.channelId)
+          );
+        };
+        let mutedWhileWaiting = false;
         const current = () => {
           const now = owned.unread.attention(
             message.channelId,
             message.messageId,
           );
-          if (now.groupPending && !late()) return undefined;
           // A reply whose conversation lookup is pending may become thread
           // attention; admission waits until the lookup decides it.
-          return now.category ?? (now.pending ? "thread" : undefined);
+          const known = now.category ?? (now.pending ? "thread" : undefined);
+          if (!now.groupPending) return known;
+          // Late, it goes through as it is, but only where that could alert:
+          // otherwise it keeps waiting for the groups to make it a mention.
+          if (
+            late() &&
+            known &&
+            notifications.snapshot().preferences.categories[known] !== false &&
+            (known === "mention" || !(mutedWhileWaiting || muted()))
+          )
+            return known;
+          return undefined;
         };
         const waiting = !!attention.groupPending;
-        let mutedWhileWaiting = false;
         if (waiting)
           setTimeout(
             () => notifications.revalidate(),
@@ -292,18 +309,14 @@ export function bindMessageNotifications(
               message.channelId,
               message.messageId,
             );
-            const muted = () => {
-              const preferences = owned.sidebarPreferences.snapshot();
-              return (
-                !preferences.cached &&
-                !!preferences.data?.muted.includes(message.channelId)
-              );
-            };
             const category = current();
             if (category === undefined) {
               // A mute while it waits still cancels it, unless the groups
               // then make it a mention, which bypasses mute.
               if (muted()) mutedWhileWaiting = true;
+              // Quiet even as a confirmed mention: nothing the groups settle
+              // could let it alert, so it's cancelled now.
+              if (owned.quietAgentIncoming(message, true)) return false;
               return attention.groupPending ? "wait" : false;
             }
             if (

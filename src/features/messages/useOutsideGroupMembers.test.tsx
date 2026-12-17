@@ -119,7 +119,7 @@ it("names a mentioned group's people outside the channel, and adds only the peop
   // the row shows all three, switched off, to agree to again.
   act(() =>
     expect(() => h.api().confirm(verified)).toThrow(
-      "@design has new people since you switched on adding them. Check who will be added, then send again.",
+      "@design has changed since you switched on adding them. Check who will be added, then send again.",
     ),
   );
   expect(h.add).not.toHaveBeenCalled();
@@ -140,6 +140,38 @@ it("names a mentioned group's people outside the channel, and adds only the peop
     ["room", key(3)],
     ["room", key(4)],
   ]);
+});
+
+it("asks again when someone its row promised to add has left the group, adding no one", async () => {
+  const user = userEvent.setup();
+  const h = setup();
+  await user.click(
+    screen.getByRole("switch", {
+      name: "Add the people in @design when I send",
+    }),
+  );
+  // key(2) left @design since its row was switched on.
+  const shrunk = [
+    {
+      id: "33333333-3333-4333-8333-333333333333",
+      handle: "design",
+      members: [key(1), key(3)],
+    },
+  ];
+  act(() =>
+    expect(() => h.api().confirm(shrunk)).toThrow(
+      "@design has changed since you switched on adding them. Check who will be added, then send again.",
+    ),
+  );
+  expect(h.add).not.toHaveBeenCalled();
+  expect(screen.getByRole("group")).toHaveTextContent(
+    "1 person in @design isn't in this channel.",
+  );
+  expect(
+    screen.getByRole("switch", {
+      name: "Add the people in @design when I send",
+    }),
+  ).not.toBeChecked();
 });
 
 it("keeps the draft when an addition fails, and offers no switch to someone who can't add members", async () => {

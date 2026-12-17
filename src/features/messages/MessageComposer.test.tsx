@@ -19479,7 +19479,7 @@ it("adds a group-only message's missing people when switched on, before it publi
   // The directory showed one person; the relay has two now. No one joins
   // whom the sender didn't see: the row shows both, switched off.
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "@design has new people since you switched on adding them. Check who will be added, then send again.",
+    "@design has changed since you switched on adding them. Check who will be added, then send again.",
   );
   expect(add).not.toHaveBeenCalled();
   expect(g.h.messages.send).not.toHaveBeenCalled();
