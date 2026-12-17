@@ -189,6 +189,7 @@ function clearObstacles(
   y: number,
   total: number,
   height: number,
+  expanded: boolean,
   gap: Gap,
 ) {
   const clear = 2;
@@ -226,11 +227,18 @@ function clearObstacles(
         .map((box) => box.bottom),
       line && line.top < y ? line.bottom : undefined,
     ].filter((edge): edge is number => edge !== undefined);
+    const above = aboveEdges.length ? Math.max(...aboveEdges) - y : undefined;
+    if (expanded) {
+      // The tray separates the mark from the row below. Its top edge
+      // still needs room for the mark above the first title.
+      if (above !== undefined)
+        gap.before = Math.max(gap.before, Math.ceil(above + clear + up));
+      continue;
+    }
     const belowEdges = [
       after && paintedEdge(after, band, false),
       line && line.top >= y ? line.top : undefined,
     ].filter((edge): edge is number => edge !== undefined);
-    const above = aboveEdges.length ? Math.max(...aboveEdges) - y : undefined;
     const below = belowEdges.length
       ? Math.min(...belowEdges) - y - total
       : undefined;
@@ -348,7 +356,7 @@ export function GutterMarkRun({
   const root = useRef<HTMLDivElement>(null);
   const notice = expanded ? undefined : combinedNotice(memberships);
   const noticeRef = useRef<HTMLDivElement>(null);
-  const hasNotice = !!notice;
+  const hasNotice = memberships.length > 0;
   const [gap, setGap] = useState(emptyGap);
   const appliedGap = useRef(emptyGap);
   const refreshGap = useRef<() => boolean>(() => true);
@@ -474,7 +482,7 @@ export function GutterMarkRun({
       return next;
     };
     const update = () => {
-      if (expanded) return true;
+      if (expanded && !hasNotice) return true;
       const previous = find(previousId);
       const next = find(nextId);
       if (previous !== before || next !== after) {
@@ -527,7 +535,17 @@ export function GutterMarkRun({
               ? Math.min(0, (n ?? 0) - 16 + result.after)
               : 0;
       }
-      clearObstacles(list, node, before, after, y, total, height, result);
+      clearObstacles(
+        list,
+        node,
+        before,
+        after,
+        y,
+        total,
+        height,
+        expanded,
+        result,
+      );
       const unchanged = Object.keys(result).every(
         (key) =>
           appliedGap.current[key as keyof Gap] === result[key as keyof Gap],
@@ -727,7 +745,7 @@ export function GutterMarkRun({
       className={styles.run}
       data-gutter-run={first.id}
       data-gutter-next-message={nextId}
-      data-with-notice={hasNotice || undefined}
+      data-with-notice={!!notice || undefined}
       data-expanded={expanded || undefined}
       style={
         {

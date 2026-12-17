@@ -132,6 +132,7 @@ export const MembershipRow = memo(function MembershipRow({
               <button
                 key={key}
                 type="button"
+                data-membership-profile={part.id}
                 className={`${referenceStyles.link} ${styles.membershipName}`}
                 aria-label={
                   part.id === viewer

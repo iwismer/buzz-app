@@ -1058,6 +1058,26 @@ for (const [query, divider] of [
   });
 }
 
+test("opening a notice tray keeps the preceding avatar clickable", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("buzz-message-avatar-size.v1", "large"),
+  );
+  const history = await openNoticeHistory(page, "notices=single");
+  const avatar = history
+    .locator('[data-message-id="activity-0"]')
+    .getByRole("button", { name: "View Avery profile" });
+  const mark = history.locator('[data-gutter-side="left"]');
+  await mark.click();
+  await expect(mark).toHaveAttribute("aria-expanded", "true");
+  await virtuaIdle(page, history);
+  const box = await avatar.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 2);
+  await expect(mark).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("output")).toHaveText("Opened profile");
+});
+
 test("live membership changes move the gutter mark with its title callout and never announce a notice", async ({
   page,
 }) => {
@@ -1073,8 +1093,17 @@ test("live membership changes move the gutter mark with its title callout and ne
   await expect(history.locator("[data-membership-row]")).toHaveCount(2);
   await virtuaIdle(page, history);
   await expect(callout).toHaveCount(0);
-  await arrive.click();
+  const profile = history
+    .locator("[data-membership-row]")
+    .last()
+    .getByRole("button", { name: "View your profile" });
+  await profile.focus();
+  // Deliver the title without moving keyboard focus to the fixture control.
+  await arrive.evaluate((button) => button.click());
   await expect(callout).toBeVisible();
+  await expect(profile).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("output")).toHaveText("Opened profile");
   await expect(
     history
       .locator("[data-gutter-run]")
