@@ -349,7 +349,7 @@ it("accepts a tool placed beside Send and rejects any other placement", async ()
   ]);
 });
 
-it("rejects a message action popover without a title and component", async () => {
+it("rejects a message action popover without a title and component, or off a menu action", async () => {
   const h = harness({
     inject: ["conversation"],
     apply(ctx) {
@@ -370,6 +370,14 @@ it("rejects a message action popover without a title and component", async () =>
           ctx.conversation.registerMessageAction({
             ...base,
             popover,
+          } as never),
+        ).toThrow("popover");
+      for (const placement of ["toolbar", "open", undefined])
+        expect(() =>
+          ctx.conversation.registerMessageAction({
+            ...base,
+            placement,
+            popover: { title: "Other language", component: Component },
           } as never),
         ).toThrow("popover");
       ctx.conversation.registerMessageAction({

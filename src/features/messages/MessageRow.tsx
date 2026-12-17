@@ -930,8 +930,9 @@ function MessageRowContent({
     action: RowAction;
     session: RelaySession;
     messageId: string;
-    /** Where the menu item that opened the action's popover was; without
-     * it, the action's component mounts. */
+    /** Where the menu item that opened the action's popover was, relative
+     * to the row, so the popover moves with it; without it, the action's
+     * component mounts. */
     popoverAt?: DOMRect;
   }>();
   const openedAction = openAction?.action;
@@ -941,7 +942,10 @@ function MessageRowContent({
     session,
     (action) => action === openedAction,
   );
+  // Hidden, such as after moving to another view, the row retires the
+  // action's dialog or popover with it.
   const opened =
+    active &&
     openAction &&
     openAction.session === session &&
     openAction.messageId === row.id &&
@@ -1082,6 +1086,7 @@ function MessageRowContent({
                   session,
                   close: () => setOpenAction(undefined),
                 }}
+                row={rowRef}
                 openPopover={
                   action.popover
                     ? (at) => activateAction(action, at)
@@ -1585,7 +1590,8 @@ function MessageRowContent({
               <PopoverPopup
                 // Left of where the chosen menu item was: submenus open
                 // rightward, so the menus it came from, now closed, were there.
-                anchor={{ getBoundingClientRect: () => popoverAt }}
+                // It moves with the row as the timeline scrolls.
+                anchor={besideRow(rowRef, popoverAt)}
                 side="left"
                 align="start"
                 // The menu that opened it is gone; its button stays.
@@ -3305,11 +3311,14 @@ function MenuActionMount({
   action,
   registry,
   props,
+  row,
   openPopover,
 }: {
   action: RowAction;
   registry: NonNullable<ConversationExtensions["actions"]>;
   props: { message: ChannelMessage; session: RelaySession; close(): void };
+  row: RefObject<HTMLElement | null>;
+  /** Takes where the chosen item is, relative to `row`. */
   openPopover: ((at: DOMRect) => void) | undefined;
 }) {
   const afterClose = useAfterMessageMenuClose();
@@ -3321,7 +3330,14 @@ function MenuActionMount({
         openPopover:
           openPopover &&
           ((from: Element) => {
-            const at = from.getBoundingClientRect();
+            const item = from.getBoundingClientRect();
+            const origin = row.current?.getBoundingClientRect();
+            const at = new DOMRect(
+              item.x - (origin?.x ?? 0),
+              item.y - (origin?.y ?? 0),
+              item.width,
+              item.height,
+            );
             const open = () => openPopover(at);
             if (afterClose) afterClose(open);
             else open();
@@ -3331,6 +3347,22 @@ function MenuActionMount({
       entry={action}
     />
   );
+}
+/** A popover anchor at `at`, relative to `row`, that follows the row. */
+function besideRow(row: RefObject<HTMLElement | null>, at: DOMRect) {
+  return {
+    getBoundingClientRect: () => {
+      const origin = row.current?.getBoundingClientRect();
+      return new DOMRect(
+        at.x + (origin?.x ?? 0),
+        at.y + (origin?.y ?? 0),
+        at.width,
+        at.height,
+      );
+    },
+    // Repositions on its scroll containers' scrolls.
+    contextElement: row.current ?? undefined,
+  };
 }
 function RowActions({
   registry,

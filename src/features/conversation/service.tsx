@@ -578,6 +578,9 @@ export class ConversationService extends Service implements Conversation {
         typeof popover.component !== "function")
     )
       throw new Error("A message action popover needs a title and component");
+    // Only a `menu` component is given `openPopover`.
+    if (popover !== undefined && value.placement !== "menu")
+      throw new Error("Only a menu message action can have a popover");
     // An unknown group is not an error: an older host files it under `more`.
     if (value.order !== undefined && typeof value.order !== "number")
       throw new Error("A message action order must be a number");

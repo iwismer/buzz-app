@@ -68,7 +68,12 @@ import { AgentResponsePreview } from "./AgentResponsePreview";
 import { OpenPinnedMessagesContext } from "./use-pins";
 import { ReportMessageProvider } from "./ReportMessageDialog";
 import { MessageContextMenus } from "./MessageActionBar";
-import { MenuItem } from "../../shared/design-system/ui/Menu";
+import {
+  MenuItem,
+  MenuSubmenu,
+  MenuSubmenuPopup,
+  MenuSubmenuTrigger,
+} from "../../shared/design-system/ui/Menu";
 import {
   openSelectedMessageThread,
   registerMessageList,
@@ -5391,7 +5396,7 @@ it("lets a menu action in a list's shared menu open targets as its row", async (
 });
 
 it.each(["more button", "context menu"] as const)(
-  "opens a menu action's popover beside its menu item from the %s after the menu closes",
+  "opens a menu action's popover from a submenu item of the %s after the menu closes, until the conversation is hidden",
   async (path) => {
     type MenuProps = {
       openPopover?: ((from: Element) => void) | undefined;
@@ -5409,9 +5414,14 @@ it.each(["more button", "context menu"] as const)(
       {
         ...entry("Translate"),
         component: ({ openPopover }: MenuProps) => (
-          <MenuItem onClick={(event) => openPopover?.(event.currentTarget)}>
-            Other language…
-          </MenuItem>
+          <MenuSubmenu>
+            <MenuSubmenuTrigger>Translate</MenuSubmenuTrigger>
+            <MenuSubmenuPopup aria-label="Translate">
+              <MenuItem onClick={(event) => openPopover?.(event.currentTarget)}>
+                Other language…
+              </MenuItem>
+            </MenuSubmenuPopup>
+          </MenuSubmenu>
         ),
         popover: {
           title: "Other language",
@@ -5451,45 +5461,58 @@ it.each(["more button", "context menu"] as const)(
       messages: { report: undefined },
       channels: { subscribeList: () => () => {}, list: () => channelList },
     } as unknown as RelaySession;
-    const message = (
-      <MessageRow
-        row={{ ...row, replyCount: 0 }}
-        session={session}
-        profile={undefined}
-        media={() => undefined}
-        onOpenLink={() => false}
-        day={false}
-        retry={undefined}
-        extensions={{
-          tools: empty,
-          inline: empty,
-          actions: { snapshot: () => actions, subscribe: () => () => {} },
-        }}
-      />
+    const message = (active = true) => (
+      <ConversationPresentation value={active}>
+        <MessageRow
+          row={{ ...row, replyCount: 0 }}
+          session={session}
+          profile={undefined}
+          media={() => undefined}
+          onOpenLink={() => false}
+          day={false}
+          retry={undefined}
+          extensions={{
+            tools: empty,
+            inline: empty,
+            actions: { snapshot: () => actions, subscribe: () => () => {} },
+          }}
+        />
+      </ConversationPresentation>
     );
+    const tree = (active?: boolean) =>
+      path === "context menu" ? (
+        <MessageContextMenus>
+          <div>{message(active)}</div>
+        </MessageContextMenus>
+      ) : (
+        message(active)
+      );
+    const openMenu = () =>
+      path === "context menu"
+        ? fireEvent.contextMenu(screen.getByText("Root"))
+        : fireEvent.click(
+            screen.getByRole("button", { name: "More message actions" }),
+          );
+    const openPopover = async () => {
+      const trigger = await screen.findByRole("menuitem", {
+        name: "Translate",
+      });
+      act(() => trigger.focus());
+      fireEvent.keyDown(trigger, { key: "ArrowRight" });
+      fireEvent.click(
+        within(
+          await screen.findByRole("menu", { name: "Translate" }),
+        ).getByRole("menuitem", { name: "Other language…" }),
+      );
+      return screen.findByRole("dialog", { name: "Other language" });
+    };
     try {
-      if (path === "context menu") {
-        renderDom(
-          <MessageContextMenus>
-            <div>{message}</div>
-          </MessageContextMenus>,
-        );
-        fireEvent.contextMenu(screen.getByText("Root"));
-      } else {
-        renderDom(message);
-        fireEvent.click(
-          screen.getByRole("button", { name: "More message actions" }),
-        );
-      }
+      const view = renderDom(tree());
+      openMenu();
       expect(
         await screen.findByRole("menuitem", { name: "Flag" }),
       ).toBeInTheDocument();
-      fireEvent.click(
-        screen.getByRole("menuitem", { name: "Other language…" }),
-      );
-      const popover = await screen.findByRole("dialog", {
-        name: "Other language",
-      });
+      const popover = await openPopover();
       expect(screen.queryByRole("menu")).toBeNull();
       await waitFor(() =>
         expect(within(popover).getByLabelText("Language")).toHaveFocus(),
@@ -5499,6 +5522,11 @@ it.each(["more button", "context menu"] as const)(
       expect(
         screen.getByRole("button", { name: "More message actions" }),
       ).toHaveFocus();
+
+      openMenu();
+      await openPopover();
+      view.rerender(tree(false));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     } finally {
       cleanup();
     }

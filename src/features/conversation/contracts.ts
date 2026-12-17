@@ -533,17 +533,19 @@ export type MessageAction = Readonly<{
   >;
   /**
    * A short form for the message, such as a custom value after a menu
-   * component's presets. Only the action's `menu` component opens it, by
-   * calling `openPopover(from)` with the menu item that was chosen. The host
-   * draws the popover beside the spot that item had on screen, since the menu
-   * closes, with `title` as its heading and accessible name. It stays at that
-   * spot, and the host owns its dismissal (Escape or a press outside), focus
-   * and teardown: it closes when the component calls `close()`, the action
-   * stops matching, the row goes away or another of the row's actions opens.
-   * The plugin owns the title and the content. Pure presentation: it grants no authority beyond
-   * what the component already holds. Hosts that support it set
-   * `conversation.messageActionPopovers`; older hosts ignore it and never pass
-   * `openPopover`.
+   * component's presets. Only a `menu` action can have one, and its
+   * component opens it by calling `openPopover(from)` from a menu item that
+   * closes the menu, with that item. The host reads where the item is at
+   * that call, then draws the popover beside that spot once the menu has
+   * closed, with `title` as its heading and accessible name. It moves with
+   * the message as the timeline scrolls. The host owns its dismissal (Escape
+   * or a press outside), focus and teardown: it closes when the component
+   * calls `close()`, the action stops matching, the row goes away, the
+   * conversation is hidden or another of the row's actions opens. The plugin
+   * owns the title and the content. Pure presentation: it grants no
+   * authority beyond what the component already holds. Hosts that support
+   * it set `conversation.messageActionPopovers`; older hosts ignore it and
+   * never pass `openPopover`.
    */
   popover?: Readonly<{
     title: string;

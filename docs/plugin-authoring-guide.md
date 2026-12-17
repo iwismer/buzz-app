@@ -657,12 +657,16 @@ ctx.conversation.registerMessageAction({
 });
 ```
 
+- Call `openPopover` from an item that closes the menu. The host reads where
+  the item is at that call.
 - The host opens the popover once the menu has closed, beside the spot that
-  item had, and keeps it there. `title` is its heading and accessible name.
-  Render only the form, with `ui` controls and no popup frame of your own.
+  item had, and moves it with the message as the timeline scrolls. `title` is
+  its heading and accessible name. Render only the form, with `ui` controls
+  and no popup frame of your own.
 - It closes on Escape, a press outside, `close()`, when the action stops
-  matching, when the row goes away or when another of the row's actions opens.
-  Focus returns to the row's actions button.
+  matching, when the row goes away, when the conversation is hidden or when
+  another of the row's actions opens. Focus returns to the row's actions
+  button.
 - Older hosts ignore `popover` and pass no `openPopover`: leave out the item
   that would open it.
 
