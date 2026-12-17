@@ -459,6 +459,7 @@ test.describe("Share access profiles", () => {
     // An agent's profile opens its owner's in its place. Closing the owner's
     // still returns to Share access.
     const agent = page.getByRole("tab", { name: "Scout", exact: true });
+    const presence = agentProfile(page).getByText("Online", { exact: true });
     await share.click();
     await dialog.getByRole("tab", { name: /^Agents\b/ }).click();
     await dialog
@@ -466,6 +467,9 @@ test.describe("Share access profiles", () => {
       .press("Enter");
     await expect(dialog).toHaveCount(0);
     await expect(agent).toBeFocused();
+    // Presence inserts a line above the owner button. Tab focus alone is
+    // ready before that read, so a response between down/up can lose the click.
+    await expect(presence).toBeVisible();
     await agentProfile(page)
       .getByRole("button", {
         name: "Open owner profile: Sam Rivera",
@@ -491,6 +495,7 @@ test.describe("Share access profiles", () => {
       .getByRole("button", { name: /^Open profile for Scout\b/ })
       .press("Enter");
     await expect(agent).toBeFocused();
+    await expect(presence).toBeVisible();
     await agentProfile(page)
       .getByRole("button", {
         name: "Open owner profile: Sam Rivera",
