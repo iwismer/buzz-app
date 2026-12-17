@@ -6620,13 +6620,27 @@ it("keeps New and compaction checks on the saved quiet branch", async () => {
     expect(service.sessionState(bot, targetFor(other.id))).toBe("compacting");
   };
   await checkOther();
+  const opening = {
+    channelId: channel,
+    root,
+    replyBranch: { id: parent, signer: viewer, recipient: bot, nested: false },
+  };
+  compacting = false;
+  await expect(service.session(bot, opening, "new")).rejects.toThrow();
+  expect(storage.get(pointer(root))).toBe(main);
+  expect(service.sessionState(bot, opening)).toBe("unavailable");
   await storage.set(
     receipt(parent),
     JSON.stringify({ root, parent, quiet: true }),
   );
   await checkOther();
   const place = { channelId: channel, root };
-  for (const target of [targetFor(parent), targetFor(answer.id), sheet]) {
+  for (const target of [
+    opening,
+    targetFor(parent),
+    targetFor(answer.id),
+    sheet,
+  ]) {
     await vi.waitFor(() =>
       expect(service.sessionState(bot, target)).toBe("idle"),
     );

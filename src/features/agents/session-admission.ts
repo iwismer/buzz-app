@@ -352,9 +352,16 @@ export function createSessionAdmissions(
             return sheet;
         }
       }
+      if (branch === undefined || !source.root) return source;
+      // A verified request to this agent can precede the first saved route.
+      // Never let its controls fall through to the parent during startup.
+      const addressed =
+        branch !== null &&
+        typeof branch !== "string" &&
+        branch.signer === owner &&
+        branch.recipient === pubkeyOf(agent);
       if (
-        branch === undefined ||
-        !source.root ||
+        !addressed &&
         !hasBranch(agent, harness, source.channelId, source.root)
       )
         return source;
