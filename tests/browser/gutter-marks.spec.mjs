@@ -349,6 +349,18 @@ test("a single mark whose plugin mark has a destination expands on click and Ent
   await expect(page.locator("output")).toHaveText(/^Opened thread review /);
 });
 
+async function expectFollowingIncomingMessages(page, history) {
+  // Deliver fixture data without reader input: a real click would end even
+  // a stale handoff and hide a later render taking the viewport back.
+  await page
+    .getByRole("button", { name: "Receive messages" })
+    .evaluate((button) => button.click());
+  await virtuaIdle(page, history);
+  await expect(
+    history.getByText("Incoming message 79", { exact: true }),
+  ).toBeInViewport();
+}
+
 test("closing the tray with Escape leaves incoming messages free to follow the bottom", async ({
   page,
 }) => {
@@ -371,15 +383,7 @@ test("closing the tray with Escape leaves incoming messages free to follow the b
   await virtuaIdle(page, history);
   await expect(mark).toBeFocused();
   await expect(mark).toBeInViewport({ ratio: 1 });
-  // Deliver fixture data without reader input: a real click would end even
-  // a stale handoff and hide a later render taking the viewport back.
-  await page
-    .getByRole("button", { name: "Receive messages" })
-    .evaluate((button) => button.click());
-  await virtuaIdle(page, history);
-  await expect(
-    history.getByText("Incoming message 79", { exact: true }),
-  ).toBeInViewport();
+  await expectFollowingIncomingMessages(page, history);
   await expect(mark).not.toBeInViewport();
 });
 
@@ -425,6 +429,15 @@ test("the unread divider and message stay still after collapsing a viewer gutter
     return samples;
   }, unread);
   expect(positions).toEqual(positions.map(() => positions[0]));
+  const markBottom = await mark.evaluate((button) =>
+    Math.max(
+      ...[button, ...button.querySelectorAll("*")].map(
+        (part) => part.getBoundingClientRect().bottom,
+      ),
+    ),
+  );
+  expect(markBottom).toBeLessThan(positions[0][0]);
+  await expectFollowingIncomingMessages(page, history);
 });
 
 // The line splits the titles in two runs: one ends at it, one starts below.
