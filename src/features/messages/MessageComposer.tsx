@@ -328,9 +328,13 @@ type RecoveredSend = {
   picks?: DraftPicks;
   preparationError?: unknown;
 };
+type RecoveryListener = {
+  recover: (recovered: RecoveredSend) => void;
+  currentRows: () => readonly ChannelMessage[] | undefined;
+};
 const recoveryListeners = new WeakMap<
   ComposerSession,
-  Map<string, Set<(recovered: RecoveredSend) => void>>
+  Map<string, Set<RecoveryListener>>
 >();
 // A recovery that no mounted composer consumed replays on remount. Only the
 // unpersisted parts need it: the pick snapshot and a preparation failure. The
@@ -357,7 +361,7 @@ function notifyRecovered(
   }
   byKey.set(key, recovered);
   for (const listener of recoveryListeners.get(session)?.get(key) ?? [])
-    listener(recovered);
+    listener.recover(recovered);
 }
 function errorForRecovery(reason: unknown) {
   return reason instanceof Error
@@ -391,7 +395,7 @@ type PendingRefusal = { name: string; reason: keyof typeof pendingRefusals };
 function subscribeRecovery(
   session: ComposerSession,
   key: string,
-  listener: (recovered: RecoveredSend) => void,
+  listener: RecoveryListener,
 ) {
   let byKey = recoveryListeners.get(session);
   if (!byKey) {
@@ -1449,18 +1453,27 @@ function Composer({
   const compactingNow = (
     recipients = sendRecipients().map((item) => item.pubkey),
   ) => {
-    const place =
-      threadRootId &&
-      "replyBranch" in sessionPlace &&
-      sessionPlace.replyBranch === null
-        ? replySessionPlace(
-            currentRows(),
-            channelId,
-            threadRootId,
-            sourceRootId,
-            replyParentId,
-          )
-        : sessionPlace;
+    let place = sessionPlace;
+    if (threadRootId && "replyBranch" in place && place.replyBranch === null) {
+      const resolve = (rows: readonly ChannelMessage[] | undefined) =>
+        replySessionPlace(
+          rows,
+          channelId,
+          threadRootId,
+          sourceRootId,
+          replyParentId,
+        );
+      // Uploads outlive tabs. Keep the sender's last known history, then
+      // check composers reopened on this draft for a missing opener.
+      let target = resolve(currentRows());
+      for (const listener of recoveryListeners.get(session)?.get(recoveryKey) ??
+        []) {
+        if (target.replyBranch !== null) break;
+        if (listener.currentRows !== currentRows)
+          target = resolve(listener.currentRows());
+      }
+      place = target;
+    }
     return sessionTargets(recipients).some((pubkey) => {
       const key = agents?.find(pubkey)?.key;
       return !!key && agents?.sessionState(key, place) === "compacting";
@@ -2561,9 +2574,10 @@ function Composer({
     }
   });
   useEffect(() => {
-    const stop = subscribeRecovery(session, recoveryKey, (recovered) =>
-      receiveRecovery(recovered),
-    );
+    const stop = subscribeRecovery(session, recoveryKey, {
+      recover: (recovered) => receiveRecovery(recovered),
+      currentRows,
+    });
     // Recovery may have completed between unmount and this subscription. Replay
     // only if its saved caption still owns the draft; never attach an old error
     // to a replacement written while the composer was away.
@@ -2574,7 +2588,7 @@ function Composer({
       else takeMissedRecovery(session, recoveryKey);
     }
     return stop;
-  }, [session, recoveryKey, scope, draftKey]);
+  }, [session, recoveryKey, scope, draftKey, currentRows]);
   function resolveDraft(keep: boolean) {
     cancelDraftSave();
     const current = viewRevision(scope, draftKey);
