@@ -3945,10 +3945,16 @@ export function createRelaySession(
         ? ("wait" as const)
         : ("lost" as const);
     },
-    quietAgentIncoming(message: IncomingMessage, mentioned = false) {
+    quietAgentIncoming(
+      message: IncomingMessage,
+      mentioned = false,
+      /** Ask the current policy, not how unread classed it: a message still
+       * waiting on the groups it names isn't classed for good yet. */
+      policy = false,
+    ) {
       // Classified once, a message stays as unread classed it, as in
       // `quietAgentEvent`.
-      const held = retainedQuiet?.(message.messageId);
+      const held = policy ? undefined : retainedQuiet?.(message.messageId);
       if (held) return held === "quiet";
       return (
         !!quietAgents?.names(message.channelId) &&

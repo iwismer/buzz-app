@@ -2376,6 +2376,19 @@ it("marks a mention the message named only as a reference, since it notified nob
   });
   expect(reference).toContain("data-mention-reference");
   expect(reference).toContain("Sam wasn&#x27;t notified");
+  // A group the message also mentions may have notified them: the reference
+  // stays, the claim doesn't.
+  const grouped = render("@Sam and @design can you look", {
+    participantProfiles: profiles,
+    patch: {
+      mentions: [],
+      mentionReferences: [other],
+      mentionGroups: ["33333333-3333-4333-8333-333333333333"],
+    },
+  });
+  expect(grouped).toContain("data-mention-reference");
+  expect(grouped).toContain("Sam may have been notified through a group");
+  expect(grouped).not.toContain("wasn&#x27;t notified");
   const addressed = render("@Sam can you look", {
     participantProfiles: profiles,
     patch: { mentions: [other], mentionReferences: [other] },

@@ -1881,6 +1881,50 @@ it("quieting mentions cancels an agent's group mention waiting on the roster, ev
   expect(bodies().some((body) => body?.includes("cancelled"))).toBe(false);
 });
 
+it("a counted agent's group mention waits on the roster and alerts once it confirms membership", async () => {
+  const quiet = quietRoom();
+  const h = await setup(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    quiet.registry,
+    true,
+  );
+  quiet.count();
+  const mine = keypair();
+  h.emit([agentProfile(mine, h.viewer, "Mine")]);
+  await vi.waitFor(() =>
+    expect(h.owner.session.profiles.owner?.(mine.pubkey)).toBe(h.viewer.pubkey),
+  );
+  const now = Math.floor(Date.now() / 1000);
+  h.emit(
+    [message(mine, "room", "@team counted", now, [["g", "team"]])],
+    "live",
+  );
+  // Delivery runs before the roster confirms anything.
+  await flush();
+  h.notifications.revalidate();
+  await flush();
+  expect(h.show).not.toHaveBeenCalled();
+  h.emit(
+    [
+      roster(h.relay, "team", [h.viewer.pubkey]),
+      metadata(h.relay, "team", "Team", 1_700_000_000, [
+        ["t", "group"],
+        ["handle", "team"],
+        ["mentionable"],
+      ]),
+    ],
+    "live",
+  );
+  await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+  await flush();
+  expect(h.show).toHaveBeenCalledOnce();
+  expect(h.show.mock.calls[0]?.[0].body).toContain("counted");
+});
+
 it("quieting mentions cancels an alert waiting on its agent's Solo publish, even after counting again", async () => {
   const quiet = quietRoom();
   const h = await setup(

@@ -316,7 +316,7 @@ export function bindMessageNotifications(
               if (muted()) mutedWhileWaiting = true;
               // Quiet even as a confirmed mention: nothing the groups settle
               // could let it alert, so it's cancelled now.
-              if (owned.quietAgentIncoming(message, true)) return false;
+              if (owned.quietAgentIncoming(message, true, true)) return false;
               return attention.groupPending ? "wait" : false;
             }
             if (

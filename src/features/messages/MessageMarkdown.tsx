@@ -788,6 +788,7 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
             !row.mentions.includes(key) &&
             !!row.mentionReferences?.includes(key)
           }
+          groupReach={!!row.mentionGroups?.length}
           profiles={profiles}
           agents={directory.agents}
           viewer={session?.viewer}
