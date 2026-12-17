@@ -1441,13 +1441,31 @@ function Composer({
       ? soloAudience(text, typed, routed, (key) => !referenced(key)).recipients
       : typed;
   };
+  // The reply target can clear as soon as an upload starts. Keep its IDs
+  // but let newly loaded history resolve a previously missing ancestor.
+  const { currentRows } = useLatestCallbacks({
+    currentRows: () => editMessages,
+  });
   const compactingNow = (
     recipients = sendRecipients().map((item) => item.pubkey),
-  ) =>
-    sessionTargets(recipients).some((pubkey) => {
+  ) => {
+    const place =
+      threadRootId &&
+      "replyBranch" in sessionPlace &&
+      sessionPlace.replyBranch === null
+        ? replySessionPlace(
+            currentRows(),
+            channelId,
+            threadRootId,
+            sourceRootId,
+            replyParentId,
+          )
+        : sessionPlace;
+    return sessionTargets(recipients).some((pubkey) => {
       const key = agents?.find(pubkey)?.key;
-      return !!key && agents?.sessionState(key, sessionPlace) === "compacting";
+      return !!key && agents?.sessionState(key, place) === "compacting";
     });
+  };
 
   const caret = useRef<number | undefined>(undefined);
   const input = useRef<ComposerInputElement>(null);

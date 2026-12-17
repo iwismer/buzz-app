@@ -2346,6 +2346,8 @@ async function mountUploadComposer(
   let twin: boolean | undefined;
   // Work that runs in the commit that holds the composer.
   let onHeld: (() => (() => void) | undefined) | undefined;
+  let replyParentId = options.replyParentId;
+  let editMessages: readonly ChannelMessage[] | undefined;
   const one = (active: boolean, shown: boolean, probe = false) => (
     <StillHeld active={active}>
       <MessageComposer
@@ -2366,9 +2368,8 @@ async function mountUploadComposer(
           : {})}
         allowChannelBroadcast={options.allowChannelBroadcast ?? false}
         sourceRootId={options.sourceRootId}
-        {...(options.replyParentId
-          ? { replyParentId: options.replyParentId }
-          : {})}
+        replyParentId={replyParentId}
+        editMessages={editMessages}
         {...(options.onSend ? { onSend: options.onSend } : {})}
       />
       {probe && <InHeldCommit run={onHeld} />}
@@ -2406,6 +2407,11 @@ async function mountUploadComposer(
     otherMembership,
     retargetChannel: (id: string) => {
       destination = id;
+      view.rerender(composer());
+    },
+    showThread(rows: readonly ChannelMessage[], parent?: string) {
+      editMessages = rows;
+      replyParentId = parent;
       view.rerender(composer());
     },
     reopen() {
@@ -4959,6 +4965,51 @@ it("keeps task drafts separate while replying in their source thread", async () 
   await waitFor(() => expect(h.messages.reply).toHaveBeenCalledOnce());
   expect(h.messages.reply.mock.calls[0]?.[1]).toBe(source);
   expect(h.messages.reply.mock.calls[0]?.[5]).toBe(task.id);
+});
+
+it("rechecks the original reply when its quiet opener loads during upload", async () => {
+  const agents = sessionAgents("thread");
+  const root = "b".repeat(64);
+  const opener = editableMessage({
+    id: "d".repeat(64),
+    threadRootId: root,
+    replyParentId: root,
+    sessionBoundary: "agents",
+  });
+  const answer = editableMessage({
+    threadRootId: root,
+    replyParentId: opener.id,
+  });
+  const state = agents.sessionState;
+  vi.spyOn(agents, "sessionState").mockImplementation((key, place) =>
+    place.replyBranch === opener.id
+      ? state(key, place)
+      : place.replyBranch === null
+        ? "unavailable"
+        : "idle",
+  );
+  const h = await mountUploadComposer({
+    agents,
+    members: [first.pubkey],
+    defaultMention: first,
+    threadRootId: root,
+  });
+  h.showThread([answer], answer.id);
+  attachByPaste(h.input(), attachmentFile("waiting.txt"));
+  await userEvent.type(h.input(), "keep this caption");
+  fireEvent.click(h.send());
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+  await waitFor(() => expect(h.input()).toHaveValue(""));
+  h.showThread([opener, answer]);
+  act(() => agents.setSessionState("compacting"));
+  await act(async () => {
+    h.uploadCalls[0]?.result.resolve(uploadDescriptor("waiting.txt"));
+  });
+  await waitFor(() =>
+    expect(h.input()).toHaveValue("keep this caption@Honey "),
+  );
+  expect(screen.getByText("waiting.txt")).toBeVisible();
+  expect(h.publish).not.toHaveBeenCalled();
 });
 
 it("restores an attachment draft instead of publishing when compaction starts during upload", async () => {
