@@ -819,6 +819,41 @@ test("a visit's root is verified only for the message its reader confirmed", () 
   expect(visit()).toMatchObject({ rootId: "y", verified: true });
 });
 
+test("a fresh bare reply visit reuses its retained tab without inheriting verification", () => {
+  const session = {} as RelaySession;
+  const h = renderHook(() => useChannelTabState(session, "alpha"));
+  const route = { channelId: "alpha", messageId: "reply", rootId: "reply" };
+  act(() => h.result.current.enterVisit("first:thread", route));
+  act(() =>
+    h.result.current.resolveThreadRoot("thread:alpha:reply", "root", "reply"),
+  );
+  // Settings covers the retained reader before Activity opens the same reply.
+  act(() => h.result.current.enterVisit("settings:channel", undefined, true));
+  act(() => h.result.current.setSettings({ channelId: "alpha" }));
+  act(() => h.result.current.select("settings"));
+  act(() => h.result.current.enterVisit("fresh:thread", route));
+  expect(h.result.current.tabs).toHaveLength(1);
+  expect(h.result.current.selected).toBe("thread:alpha:reply");
+  expect(h.result.current.routedVisits?.fresh).toEqual(route);
+  // Placement is not proof: only confirmation for this message verifies it.
+  act(() =>
+    h.result.current.resolveThreadRoot("thread:alpha:reply", "root", "root"),
+  );
+  expect(h.result.current.routedVisits?.fresh).toEqual(route);
+  act(() =>
+    h.result.current.resolveThreadRoot("thread:alpha:reply", "root", "reply"),
+  );
+  expect(h.result.current.routedVisits?.fresh).toEqual({
+    ...route,
+    rootId: "root",
+    verified: true,
+  });
+  expect(h.result.current.threadVisits("alpha", "root")).toEqual([
+    "first",
+    "fresh",
+  ]);
+});
+
 test("Back to a visit whose only side content is a retained drawer shows that drawer", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));

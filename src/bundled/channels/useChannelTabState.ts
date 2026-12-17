@@ -241,7 +241,21 @@ function withThread(
   relocate = false,
   unreadSince?: number,
 ): State {
-  const existing = threadTab(state.tabs, channelId, rootId);
+  // A bare message address knows no root yet. Reuse the reader already
+  // selected at that message instead of opening a provisional duplicate that
+  // later merges over it (and takes focus back from the revealed reply).
+  // This chooses only a host: the new visit still needs its own reader proof.
+  // Explicit root hints keep their normal lookup and wrong-root diversion.
+  const existing =
+    threadTab(state.tabs, channelId, rootId) ??
+    (rootId === messageId
+      ? state.tabs.find(
+          (tab) =>
+            tab.kind === "thread" &&
+            tab.channelId === channelId &&
+            tab.messageId === messageId,
+        )
+      : undefined);
   const baseId = `thread:${channelId}:${rootId}`;
   const id =
     existing?.id ??
