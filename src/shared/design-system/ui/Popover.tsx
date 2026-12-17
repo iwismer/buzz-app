@@ -64,8 +64,8 @@ type PopoverPopupProps = Omit<
     /** Compact account/action surfaces use 8px corners as well as a narrower width.
      * Fit takes the width its content asks for, up to the space available. */
     size?: "compact" | "default" | "wide" | "fit";
-    /** Embedded pickers own their internal spacing. */
-    padding?: "content" | "list" | "none";
+    /** Cards wrap inset rows with matching corners. Embedded pickers use none. */
+    padding?: "content" | "list" | "cards" | "none";
     /** Overlay lifts a surface above the whole app, such as a tour. */
     elevation?: "default" | "overlay";
   };

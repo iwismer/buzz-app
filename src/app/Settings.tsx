@@ -542,12 +542,9 @@ function InstalledPreview({
     <PopoverPopup
       align="center"
       size="fit"
-      padding="none"
+      padding="cards"
       aria-label="Your plugins"
-      style={{
-        width: "49rem",
-        borderRadius: "calc(var(--radius-row) + var(--space-2))",
-      }}
+      style={{ width: "49rem" }}
     >
       <div className={styles.installedPreview}>
         <ul className={styles.installedGrid}>

@@ -3575,6 +3575,11 @@
   .buzz-popover-popup[data-size="fit"][data-padding="list"] > .navigation-item {
     flex: none;
   }
+  .buzz-popover-popup[data-padding="cards"] {
+    --floating-inset: var(--space-2);
+    --floating-radius: calc(var(--radius-row) + var(--floating-inset));
+    padding: var(--floating-inset);
+  }
   .buzz-popover-popup[data-padding="none"] {
     --floating-inset: 0px;
     padding: 0;
