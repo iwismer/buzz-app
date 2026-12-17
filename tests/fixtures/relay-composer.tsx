@@ -191,6 +191,9 @@ Object.assign(window, {
   },
 });
 const navigationHost = provideNavigation(root);
+// Registrations share the module-owned context's lifetime, not React renders.
+const panels = new PanelsService(root);
+const pages = new PagesService(root);
 const snapshot = Object.freeze({
   scope: `${attachmentOrigin}:${viewer.pubkey}`,
   status: "ready" as const,
@@ -215,8 +218,8 @@ function Fixture() {
         <ChannelWorkspaceFixture
           host={navigationHost}
           relay={data}
-          panels={new PanelsService(root)}
-          pages={new PagesService(root)}
+          panels={panels}
+          pages={pages}
         />
       </div>
     </ToastProvider>
