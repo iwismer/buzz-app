@@ -2047,49 +2047,65 @@ it("keeps verified relayed titles in their own disclosure next to a gutter mark"
   }
 });
 
-it("restores the exact title's offset inside a measured gutter run", () => {
-  const { owner, updates, content } = activityFixture();
-  const frames: FrameRequestCallback[] = [];
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    frames.push(callback);
-    return frames.length;
-  });
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-    function (this: HTMLElement) {
-      return {
-        top: this.dataset.messageId === "activity-4" ? 240 : 0,
-        left: 0,
-        right: 800,
-        bottom: 0,
-        width: 800,
-        height: 0,
-        x: 0,
-        y: 0,
-        toJSON() {},
-      };
-    },
-  );
-  setThreadTitlePresentation("activity-folding", "alpha", "gutter");
-  writeView("activity-folding", "scroll:alpha", {
-    bottom: false,
-    anchor: { id: "activity-4", y: 20 },
-  });
-  const rows = updates(6).map(({ audience: _audience, ...row }) => ({
-    ...row,
-    threadTitle: true as const,
-  }));
-  try {
-    render(content(rows, undefined, false, owner.session, true));
-    expect(screen.getByText("Update 4")).toBeVisible();
-    viewport.scrollToIndex.mockClear();
-    act(() => {
-      for (const callback of frames.splice(0)) callback(0);
+it.each(["title", "notice"])(
+  "restores the %s at its rendered offset inside a measured gutter run",
+  (anchor) => {
+    const { owner, updates, content } = activityFixture();
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
     });
-    expect(viewport.scrollToIndex).toHaveBeenCalledWith(0, {
-      align: "start",
-      offset: 220,
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return {
+          top: this.dataset.messageId === "activity-4" ? 240 : 0,
+          left: 0,
+          right: 800,
+          bottom: 0,
+          width: 800,
+          height: 0,
+          x: 0,
+          y: 0,
+          toJSON() {},
+        };
+      },
+    );
+    setThreadTitlePresentation("activity-folding", "alpha", "gutter");
+    writeView("activity-folding", "scroll:alpha", {
+      bottom: false,
+      anchor: { id: anchor === "notice" ? "activity-1" : "activity-4", y: 20 },
     });
-  } finally {
-    owner.dispose();
-  }
-});
+    const rows = updates(6).map(({ audience: _audience, ...row }, index) =>
+      anchor === "notice" && (index === 1 || index === 4)
+        ? {
+            ...row,
+            membership: {
+              type: "member_joined" as const,
+              actor: "author",
+              target: row.id,
+            },
+          }
+        : { ...row, threadTitle: true as const },
+    );
+    try {
+      render(content(rows, undefined, false, owner.session, true));
+      if (anchor === "notice") {
+        expect(
+          screen.getByRole("button", { name: "4 updates" }),
+        ).toHaveAttribute("aria-expanded", "false");
+        expect(screen.getByText(/activity-1.*activity-4/)).toBeVisible();
+      } else expect(screen.getByText("Update 4")).toBeVisible();
+      viewport.scrollToIndex.mockClear();
+      act(() => {
+        for (const callback of frames.splice(0)) callback(0);
+      });
+      expect(viewport.scrollToIndex).toHaveBeenCalledWith(0, {
+        align: "start",
+        offset: 220,
+      });
+    } finally {
+      owner.dispose();
+    }
+  },
+);

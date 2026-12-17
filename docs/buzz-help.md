@@ -312,8 +312,9 @@ if that desktop app is up and running.
   default) or **Gutter marks** for title-only thread roots. This choice is
   local to your device and channel. Hover a mark to preview its title rows.
   Click a preview row to open its thread, or press Escape to dismiss the card.
-  Click the mark to show its title rows inline. Click the mark again or press
-  Escape to close the rows.
+  Membership changes between titles share one notice beside the marks.
+  Click a mark to see the titles and notices in order. Click the mark again
+  or press Escape to close the rows.
   Command- or Control-click a single mark to open it directly.
   With **Gutter marks**, newly arriving messages briefly pop out beside their
   mark (in full when short, or as a two-line preview when longer or with

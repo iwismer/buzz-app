@@ -147,6 +147,46 @@ it("folds eligible title runs without breaking the surrounding author's group", 
   ).toEqual([["title-1"], ["title-2"]]);
 });
 
+it("keeps adjacent notices with titles up to the next divider or conversation row", () => {
+  const title = { ...first, id: "title", threadTitle: true as const };
+  const next = { ...title, id: "next" };
+  const member = {
+    ...first,
+    id: "added",
+    membership: {
+      type: "member_joined" as const,
+      actor: "author",
+      target: "peer",
+    },
+  };
+  const removed = {
+    ...member,
+    id: "removed",
+    membership: { ...member.membership, type: "member_removed" as const },
+  };
+  const notice = { ...removed, membershipRows: [member, removed] };
+  const eligible = (row: ChannelMessage) => !!row.threadTitle;
+  const rows = [title, notice, next];
+  const runs = gutterRuns(rows, eligible);
+  expect(runs).toHaveLength(1);
+  expect(runs[0]?.items).toEqual(rows);
+  expect(runs[0]?.gutter).toEqual([title, next]);
+  expect(runs[0]?.memberships).toEqual([notice]);
+  expect(gutterRuns(rows, eligible, member.id).map((run) => run.ids)).toEqual([
+    [title.id],
+    [notice.id, next.id],
+  ]);
+  expect(
+    gutterRuns(
+      [title, notice, { ...next, createdAt: next.createdAt + 86400 }],
+      eligible,
+    ).map((run) => run.ids),
+  ).toEqual([[title.id, notice.id], [next.id]]);
+  expect(
+    gutterRuns([notice, first, title], eligible).map((run) => run.ids),
+  ).toEqual([[title.id]]);
+});
+
 it("stacks a live typing preview only when the sole live agent matches the previous author", () => {
   expect(liveAgentsStackWithPrevious(["agent-a"], "agent-a")).toBe(true);
   expect(liveAgentsStackWithPrevious(["agent-a", "agent-b"], "agent-a")).toBe(

@@ -1,3 +1,4 @@
+import type { TimelineRow } from "./membership-rows";
 import type { ChannelMessage } from "../relay/contracts";
 import { safeMessageUrl } from "../relay/message-content";
 import type { MessageRenderer } from "../conversation/contracts";
@@ -87,31 +88,45 @@ export function newestRow(
   return undefined;
 }
 
-/** Consecutive eligible titles share a measured seam. Day and unread dividers
- * remain in chronological order rather than disappearing inside a stack. */
+export type GutterRun = {
+  ids: string[];
+  items: TimelineRow[];
+  gutter: ChannelMessage[];
+  memberships: TimelineRow[];
+};
+
+/** Titles can share their gutter with a visible membership notice. Keep the
+ * original order for the tray and never take ownership of a notice alone. */
 export function gutterRuns(
-  rows: readonly ChannelMessage[],
+  rows: readonly TimelineRow[],
   eligible: (row: ChannelMessage) => boolean,
   boundary?: string,
 ) {
-  const runs: { ids: string[]; gutter: ChannelMessage[] }[] = [];
-  let run: (typeof runs)[number] | undefined;
+  const runs: GutterRun[] = [];
+  let run: GutterRun | undefined;
   for (const row of rows) {
-    if (!eligible(row)) {
+    if (!row.membership && !eligible(row)) {
       run = undefined;
       continue;
     }
+    const first = run?.items[0];
     if (
       !run ||
+      !first ||
       row.id === boundary ||
-      calendarDay(run.gutter[0]?.createdAt ?? row.createdAt) !==
-        calendarDay(row.createdAt)
+      (boundary &&
+        row.membershipRows?.some((member) => member.id === boundary)) ||
+      calendarDay(first.createdAt) !== calendarDay(row.createdAt)
     ) {
-      run = { ids: [], gutter: [] };
-      runs.push(run);
+      run = { ids: [], items: [], gutter: [], memberships: [] };
     }
     run.ids.push(row.id);
-    run.gutter.push(row);
+    run.items.push(row);
+    if (row.membership) run.memberships.push(row);
+    else {
+      if (!run.gutter.length) runs.push(run);
+      run.gutter.push(row);
+    }
   }
   return runs;
 }

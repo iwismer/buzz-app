@@ -26,6 +26,7 @@ import { createAppearance } from "../../src/shared/theme/service";
 const relayed = new URLSearchParams(location.search).get("relayed");
 const titles = new URLSearchParams(location.search).has("thread-title");
 const gutter = new URLSearchParams(location.search).has("gutter");
+const notices = new URLSearchParams(location.search).get("notices");
 const splitDays = new URLSearchParams(location.search).has("split-days");
 const tailHistory = new URLSearchParams(location.search).has("tail-history");
 // Peer rows from this ID on are unread, so the New messages line lands there.
@@ -57,13 +58,14 @@ const sourceDetails = metadata(
 const sourceRoster = roster(relay, source, [viewer.pubkey]);
 const sampleThumb =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='6' fill='%234f46e5'/%3E%3Ccircle cx='13' cy='13' r='4' fill='%23ffffff' fill-opacity='0.85'/%3E%3Cpath d='M4 28l9-9 6 6 5-5 8 8v4H4z' fill='%23ffffff' fill-opacity='0.6'/%3E%3C/svg%3E";
-const fixtureProfiles = liveArrivals
-  ? [
-      profile(viewer, { name: "Jordan" }),
-      profile(agentKey, { name: "Avery", is_agent: true }),
-      profile(peerTwoKey, { name: "Morgan" }),
-    ]
-  : [];
+const fixtureProfiles =
+  liveArrivals || notices
+    ? [
+        profile(viewer, { name: "Jordan" }),
+        profile(agentKey, { name: "Avery", is_agent: true }),
+        profile(peerTwoKey, { name: notices ? "Morgan Longfellow" : "Morgan" }),
+      ]
+    : [];
 const owner = createRelaySession({
   viewer: viewer.pubkey,
   relayAuthor: relay.pubkey,
@@ -76,7 +78,7 @@ const owner = createRelaySession({
       ),
     ),
 });
-if (liveArrivals) {
+if (liveArrivals || notices) {
   void owner.session.profiles.ensure(
     [viewer.pubkey, agentKey.pubkey, peerTwoKey.pubkey],
     "foreground",
@@ -153,6 +155,12 @@ const update = (index: number, activity = true): ChannelMessage => ({
   reactions: [],
   replyCount: 0,
   participants: [],
+});
+const notice = (index: number, target: string): ChannelMessage => ({
+  ...update(index, false),
+  id: `notice-${index}`,
+  content: "",
+  membership: { type: "member_joined", actor: viewer.pubkey, target },
 });
 const note = "The complete handoff remains readable when this preview opens.";
 function Fixture() {
@@ -247,6 +255,7 @@ function Fixture() {
               replyCount: 4,
               participants: [agent, owner.session.viewer],
             },
+            ...(notices === "multiple" ? [notice(1, agent)] : []),
             {
               ...update(2, false),
               id: "2".repeat(64),
@@ -260,6 +269,7 @@ function Fixture() {
                 },
               ],
             },
+            ...(notices ? [notice(splitDays ? 3 : 2, peerTwo)] : []),
             ...(gutter
               ? [
                   {
@@ -383,8 +393,36 @@ function Fixture() {
             <Button onClick={() => appearance?.setDensity("compact")}>
               Compact
             </Button>
+            {notices === "multiple" && (
+              <Button
+                onClick={() =>
+                  setTarget({
+                    messageId: "notice-1",
+                    signal: new AbortController().signal,
+                  })
+                }
+              >
+                Visit notice
+              </Button>
+            )}
             {liveArrivals && (
               <>
+                {notices && (
+                  <Button
+                    onClick={() =>
+                      appendLiveRow({
+                        content: "",
+                        membership: {
+                          type: "member_removed",
+                          actor: viewer.pubkey,
+                          target: agent,
+                        },
+                      })
+                    }
+                  >
+                    Remove member
+                  </Button>
+                )}
                 <Button
                   onClick={() =>
                     appendLiveRow({
@@ -550,7 +588,9 @@ function Fixture() {
       </nav>
       {opened && (
         <output style={{ overflowWrap: "anywhere" }}>
-          Opened thread {opened}
+          {opened.startsWith("profile ")
+            ? "Opened profile"
+            : `Opened thread ${opened}`}
         </output>
       )}
       <div
@@ -570,7 +610,12 @@ function Fixture() {
             extensions={extensions}
             inlineTarget={inlineTarget}
             window={channelWindow}
-            onOpenLink={() => false}
+            canOpenLink={() => !!notices}
+            onOpenLink={(url) => {
+              if (!notices) return false;
+              setOpened(`profile ${url}`);
+              return true;
+            }}
             {...(titles
               ? {
                   onOpenThread: (_id: string, rootId: string) =>

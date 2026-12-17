@@ -206,7 +206,8 @@
   background: var(--border-standard);
 }
 /* A notice under its day reads as that day's caption, not a new section. */
-[data-membership-row] > .day {
+[data-membership-row] > .day,
+.day:has(+ [data-gutter-run][data-with-notice]) {
   margin-block-end: 0;
 }
 .feed[data-chat-presentation] ol > li:first-child .day {
@@ -5505,7 +5506,7 @@ html[data-keyboard-navigation]
    A seam's overflowing mark must paint and hit-test above adjacent messages.
    Keep the item wrapper transparent to pointers so a divider-led gutter item
    below cannot intercept events over an earlier seam mark, and restore
-   hit-testing on the mark and its expanded tray unless Virtua suppresses list
+   hit-testing on the mark, notice and expanded tray unless Virtua suppresses list
    pointers while scrolling. */
 .feed ol > li:has([data-gutter-run]) {
   z-index: 2;
@@ -5514,7 +5515,7 @@ html[data-keyboard-navigation]
 .feed
   ol:not([style*="pointer-events: none"])
   [data-gutter-run]
-  > :is([data-gutter-side], [data-gutter-tray]) {
+  > :is([data-gutter-side], [data-gutter-tray], [data-gutter-notice]) {
   pointer-events: auto;
 }
 

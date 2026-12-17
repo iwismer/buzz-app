@@ -16,7 +16,14 @@ import type { ChannelMessage } from "../relay/contracts";
 import type { GutterMark } from "../conversation/contracts";
 import type { Contribution } from "../../plugins/contributions";
 import { FlagIcon } from "../../shared/design-system/icons";
+import { gutterRuns } from "./message-grouping";
 import { GutterMarkRun } from "./GutterMarkRun";
+
+function runFor(rows: readonly ChannelMessage[]) {
+  const [run] = gutterRuns(rows, (entry) => !!entry.threadTitle);
+  if (!run) throw new Error("Expected a title run");
+  return run;
+}
 
 stubAvatarBrowserApis();
 afterEach(() => {
@@ -91,7 +98,8 @@ it("keeps the matching mark stable across reactivation and falls back after refu
       <ol>
         <li>
           <GutterMarkRun
-            rows={rows}
+            run={runFor(rows)}
+            renderMembership={(entry) => entry.content}
             session={owner.session}
             profiles={new Map([["author", { name: "Avery" }]])}
             agentPubkeys={new Set()}
@@ -203,7 +211,8 @@ it("shows one face per author, counts the threads without one, and opens rows an
     <ol>
       <li>
         <GutterMarkRun
-          rows={rows}
+          run={runFor(rows)}
+          renderMembership={(entry) => entry.content}
           session={owner.session}
           profiles={
             new Map([
@@ -251,13 +260,29 @@ it("shows one face per author, counts the threads without one, and opens rows an
     result.rerender(view([thread("a", "avery"), thread("b", "blake")]));
     expect(shown()).toEqual({ faces: 2, chip: undefined });
 
-    const rows = [thread("a", "avery"), thread("unmatched", "blake")];
+    const rows = [
+      thread("a", "avery"),
+      {
+        ...row,
+        id: "notice",
+        content: "Casey joined",
+        membership: {
+          type: "member_joined" as const,
+          actor: "blake",
+          target: "casey",
+        },
+      },
+      thread("unmatched", "blake"),
+    ];
     result.rerender(view(rows));
     const user = userEvent.setup();
     await user.hover(screen.getByRole("button", { name: "2 updates" }));
+    expect(screen.getByText("Casey joined")).toBeVisible();
     // A row the mark opens is named for its destination.
     const hoverRow = (name: string) => screen.findByRole("button", { name });
-    await user.click(await hoverRow("Review: Thread a by Avery"));
+    const preview = await hoverRow("Review: Thread a by Avery");
+    expect(screen.getAllByText("Casey joined")).toHaveLength(1);
+    await user.click(preview);
     expect(open).toHaveBeenLastCalledWith(rows[0]);
     expect(fallback).not.toHaveBeenCalled();
     for (const refuse of [
@@ -320,7 +345,8 @@ it("expands a single mark on a plain click or Enter, even when its mark has a de
     <ol>
       <li>
         <GutterMarkRun
-          rows={rows}
+          run={runFor(rows)}
+          renderMembership={(entry) => entry.content}
           session={owner.session}
           profiles={new Map([["author", { name: "Avery" }]])}
           agentPubkeys={new Set()}

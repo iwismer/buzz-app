@@ -15,6 +15,8 @@ import {
   type ReactNode,
 } from "react";
 import type { ChannelMessage, Profile } from "../relay/contracts";
+import type { GutterRun } from "./message-grouping";
+import type { TimelineRow } from "./membership-rows";
 import type { RelaySession } from "../relay/session";
 import { useChannelIdentityNames } from "../identity-names/react";
 import { Avatar } from "../../shared/design-system/ui/Avatar";
@@ -186,6 +188,7 @@ function clearObstacles(
   after: HTMLElement | undefined,
   y: number,
   total: number,
+  height: number,
   gap: Gap,
 ) {
   const clear = 2;
@@ -231,24 +234,27 @@ function clearObstacles(
     const below = belowEdges.length
       ? Math.min(...belowEdges) - y - total
       : undefined;
-    let at = gap.before + gap[side];
+    const origin = gap.before + height / 2;
+    let at = origin + gap[side];
     if (above !== undefined && at - up < above + clear)
       at = Math.ceil(above + clear + up);
     if (
       below !== undefined &&
-      at + down > gap.before + gap.after + below - clear
+      at + down > gap.before + height + gap.after + below - clear
     ) {
-      const raised = Math.floor(gap.before + gap.after + below - clear - down);
+      const raised = Math.floor(
+        gap.before + height + gap.after + below - clear - down,
+      );
       at =
         above === undefined || raised - up >= above + clear
           ? raised
           : Math.ceil(above + clear + up);
       gap.after = Math.max(
         gap.after,
-        Math.ceil(at + down + clear - gap.before - below),
+        Math.ceil(at + down + clear - gap.before - height - below),
       );
     }
-    gap[side] = at - gap.before;
+    gap[side] = at - origin;
   }
 }
 const emptyGap: Gap = { before: 0, after: 0, left: 0, right: 0 };
@@ -287,8 +293,20 @@ export type GutterRunArrivalProps = Readonly<{
   ): void;
 }>;
 
+function combinedNotice(memberships: readonly TimelineRow[]) {
+  const first = memberships[0];
+  const last = memberships.at(-1);
+  if (!first || !last || first === last) return first;
+  return {
+    ...last,
+    createdAt: first.createdAt,
+    membershipRows: memberships.flatMap((row) => row.membershipRows ?? [row]),
+  };
+}
+
 export function GutterMarkRun({
-  rows,
+  run: { gutter: rows, items, memberships },
+  renderMembership,
   session,
   profiles,
   agentPubkeys,
@@ -307,7 +325,8 @@ export function GutterMarkRun({
   onReveal?(target: HTMLElement): boolean;
   gutterMarks?: ConversationExtensions["gutterMarks"] | undefined;
   arrival?: GutterRunArrivalProps | undefined;
-  rows: readonly ChannelMessage[];
+  run: GutterRun;
+  renderMembership(row: TimelineRow): ReactNode;
   session: RelaySession;
   profiles: ReadonlyMap<string, Profile>;
   agentPubkeys: ReadonlySet<string>;
@@ -327,6 +346,9 @@ export function GutterMarkRun({
   const compact = density === "compact";
   const resolveName = useChannelIdentityNames(session, rows[0]?.channelId);
   const root = useRef<HTMLDivElement>(null);
+  const notice = expanded ? undefined : combinedNotice(memberships);
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const hasNotice = !!notice;
   const [gap, setGap] = useState(emptyGap);
   const appliedGap = useRef(emptyGap);
   const refreshGap = useRef<() => boolean>(() => true);
@@ -464,7 +486,10 @@ export function GutterMarkRun({
       // commit of the result from the first one.
       const { top: y, height: total } = node.getBoundingClientRect();
       const result = { ...emptyGap };
+      const height = noticeRef.current?.getBoundingClientRect().height ?? 0;
       for (const side of sides.split(",") as ("left" | "right")[]) {
+        // A visible notice supplies its own center instead of a seam.
+        if (hasNotice) break;
         const faceEdge = (row: HTMLElement | undefined, last: boolean) => {
           if (!row) return;
           if (compact) {
@@ -500,7 +525,7 @@ export function GutterMarkRun({
               ? Math.min(0, (n ?? 0) - 16 + result.after)
               : 0;
       }
-      clearObstacles(list, node, before, after, y, total, result);
+      clearObstacles(list, node, before, after, y, total, height, result);
       const unchanged = Object.keys(result).every(
         (key) =>
           appliedGap.current[key as keyof Gap] === result[key as keyof Gap],
@@ -530,6 +555,7 @@ export function GutterMarkRun({
     mutations = new MutationObserver(schedule);
     observeMutations();
     observer.observe(list);
+    if (noticeRef.current) observer.observe(noticeRef.current);
     if (before) observer.observe(before);
     if (after) observer.observe(after);
     return () => {
@@ -537,7 +563,7 @@ export function GutterMarkRun({
       mutations?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [compact, sides, previousId, nextId, expanded]);
+  }, [compact, sides, previousId, nextId, expanded, hasNotice]);
   useLayoutEffect(() => {
     if (expanded) {
       focusAfterCollapse.current = false;
@@ -689,7 +715,7 @@ export function GutterMarkRun({
     };
   }, [activeArrivalSide, activeArrivalVersion, onArrivalPauseChange]);
 
-  const first = rows[0];
+  const first = items[0];
   if (!first) return null;
   const updatesLabel = `${rows.length} ${rows.length === 1 ? "update" : "updates"}`;
   return (
@@ -699,6 +725,7 @@ export function GutterMarkRun({
       className={styles.run}
       data-gutter-run={first.id}
       data-gutter-next-message={nextId}
+      data-with-notice={hasNotice || undefined}
       data-expanded={expanded || undefined}
       style={
         {
@@ -934,6 +961,11 @@ export function GutterMarkRun({
           </Fragment>
         );
       })}
+      {notice && (
+        <div ref={noticeRef} className={styles.notice} data-gutter-notice="">
+          {renderMembership(notice)}
+        </div>
+      )}
       {expanded && (
         <section
           id={trayId}
@@ -941,8 +973,12 @@ export function GutterMarkRun({
           data-gutter-tray=""
           aria-label={updatesLabel}
         >
-          {rows.map((row) => (
-            <div key={row.id}>{renderHistory(row, titleOpener(row.id))}</div>
+          {items.map((row) => (
+            <div key={row.id}>
+              {row.membership
+                ? renderMembership(row)
+                : renderHistory(row, titleOpener(row.id))}
+            </div>
           ))}
         </section>
       )}
