@@ -990,10 +990,13 @@ for (const density of ["default", "compact"]) {
     for (const width of [860, 420]) {
       await page.setViewportSize({ width, height: 800 });
       await virtuaIdle(page, history);
-      const profile =
-        width === 860 ? "View Avery profile" : "View Morgan Longfellow profile";
-      await notice.getByRole("button", { name: profile }).click();
-      await expect(page.locator("output")).toHaveText("Opened profile");
+      const member = width === 860 ? "Avery" : "Morgan Longfellow";
+      await notice
+        .getByRole("button", { name: `View ${member} profile` })
+        .click();
+      await expect(page.locator("output")).toHaveText(
+        `Opened profile ${member}`,
+      );
       await expect(marks.first()).toHaveAttribute("aria-expanded", "false");
       for (const mark of await marks.all()) {
         await hoverRow(page, mark, history);
@@ -1075,7 +1078,7 @@ test("opening a notice tray keeps the preceding avatar clickable", async ({
   const box = await avatar.boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height - 2);
   await expect(mark).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator("output")).toHaveText("Opened profile");
+  await expect(page.locator("output")).toHaveText("Opened profile Avery");
 });
 
 test("live membership changes move the gutter mark with its title callout and never announce a notice", async ({
@@ -1103,7 +1106,7 @@ test("live membership changes move the gutter mark with its title callout and ne
   await expect(callout).toBeVisible();
   await expect(profile).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.locator("output")).toHaveText("Opened profile");
+  await expect(page.locator("output")).toHaveText("Opened profile Jordan");
   await expect(
     history
       .locator("[data-gutter-run]")

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { useMemo, useState, useRef, type ReactNode } from "react";
 import { ChannelTimeline } from "../../src/features/messages/ChannelTimeline";
 import { MessageManagement } from "../../src/features/messages/MessageManagement";
+import { profilePanelKey } from "../../src/features/profiles/target";
 import { createRelaySession } from "../../src/features/relay/session";
 import {
   keypair,
@@ -589,7 +590,7 @@ function Fixture() {
       {opened && (
         <output style={{ overflowWrap: "anywhere" }}>
           {opened.startsWith("profile ")
-            ? "Opened profile"
+            ? `Opened ${opened}`
             : `Opened thread ${opened}`}
         </output>
       )}
@@ -613,7 +614,11 @@ function Fixture() {
             canOpenLink={() => !!notices}
             onOpenLink={(url) => {
               if (!notices) return false;
-              setOpened(`profile ${url}`);
+              const id = profilePanelKey(url);
+              if (!id) return false;
+              setOpened(
+                `profile ${session.profiles.snapshot().get(id)?.name ?? id}`,
+              );
               return true;
             }}
             {...(titles
