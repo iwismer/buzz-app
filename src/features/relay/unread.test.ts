@@ -9726,6 +9726,24 @@ it("planCarryover preserves local-only explicit marks with empty synced maps, sc
     debounceMs: 60_000,
   });
 
+  const discussion = message(peer, chOwnPreview, "topic", 70);
+  const opener = (time: number) =>
+    message(peer, chOwnPreview, "ask", time, [
+      ["e", discussion.id, "", "reply"],
+      ["p", keypair().pubkey],
+      ["buzz:subthread-audience", "agents", "participants"],
+    ]);
+  const other = opener(310),
+    joined = opener(320);
+  const answer = message(peer, chOwnPreview, "answer", 325, [
+    ["e", discussion.id, "", "root"],
+    ["e", joined.id, "", "reply"],
+  ]);
+  const witness = message(viewer, chOwnPreview, "joined", 330, [
+    ["e", discussion.id, "", "root"],
+    ["e", answer.id, "", "reply"],
+  ]);
+  const previews = [discussion, other, joined, answer];
   let mutateDuringRead = false;
   let seenCutMention: RelayEvent | undefined;
   const cutUnread = createUnread({
@@ -9739,6 +9757,14 @@ it("planCarryover preserves local-only explicit marks with empty synced maps, sc
         }[],
       ) => {
         const f = filters[0];
+        if (
+          f?.limit === 500 &&
+          "authors" in f &&
+          f["#h"]?.includes(chOwnPreview)
+        )
+          return [witness];
+        if (f?.ids?.some((id) => previews.some((row) => row.id === id)))
+          return previews.filter((row) => f.ids?.includes(row.id));
         if (f?.["#h"] && f.limit !== 200) {
           // Repair sample omits unseenBroadcast and olderPeerPost.
           return [...filler(chOwnPreview), ...filler(chUnseenBroadcast)];
@@ -9837,6 +9863,36 @@ it("planCarryover preserves local-only explicit marks with empty synced maps, sc
       kind: "ready",
       targets: [],
     });
+
+    // A reply in one quiet branch must not subscribe its sibling, and
+    // the cached miss for the sibling must not suppress the joined branch.
+    for (const event of [other, joined]) {
+      const plan = await cutUnread.planCarryover({
+        channels: [{ id: chOwnPreview, dm: false }],
+        muted: new Set<string>(),
+        rows: activityRows([
+          { kind: "channel", id: chOwnPreview, channelId: chOwnPreview },
+          {
+            kind: "thread",
+            id: discussion.id,
+            rootId: discussion.id,
+            channelId: chOwnPreview,
+            preview: {
+              id: event.id,
+              pubkey: peer.pubkey,
+              createdAt: event.created_at,
+            },
+          },
+        ]),
+      });
+      expect(plan).toEqual({
+        kind: "ready",
+        targets:
+          event === joined
+            ? [{ channelId: chOwnPreview, rootId: discussion.id }]
+            : [],
+      });
+    }
 
     // Second pass: if reads.version() mutates during an async history scan
     // (user reads chOwnPreview while planCarryover is awaiting network I/O),

@@ -1411,8 +1411,13 @@ export function createUnread({
     }
     return undefined;
   }
-  function quietBranchRoot(event: RelayEvent, channel: string, rootId: string) {
-    const branch = branchAncestry(event, channel, rootId);
+  function quietBranchRoot(
+    event: RelayEvent,
+    channel: string,
+    rootId: string,
+    resolve = structural,
+  ) {
+    const branch = branchAncestry(event, channel, rootId, resolve);
     return branch && "missing" in branch ? undefined : branch;
   }
   function joinThread(event: RelayEvent, channel: string, rootId?: string) {
@@ -3422,10 +3427,12 @@ export function createUnread({
   const decides = (
     event: RelayEvent,
     { channelId, parentId, rootId, branchId }: Target,
+    resolve = structural,
   ) => {
     if (branchId)
       return (
-        quietBranchRoot(event, channelId, rootId ?? parentId)?.id === branchId
+        quietBranchRoot(event, channelId, rootId ?? parentId, resolve)?.id ===
+        branchId
       );
     const reference = threadReference(event);
     return (
@@ -5330,6 +5337,16 @@ export function createUnread({
     }
     return { pending, failed };
   }
+  // A thread follow, root authorship or a cached reply elsewhere in the
+  // thread cannot establish participation in a quiet preview.
+  function previewScope(entry: Evidence, rootId: string) {
+    const branch = quietBranch(entry);
+    const branchId = branch && "id" in branch ? branch.id : undefined;
+    const key = branchId
+      ? branchKey(entry.channelId, branchId)
+      : conversationKey(entry.channelId, rootId);
+    return { key, branchId };
+  }
   function sharedPreviewUnreadOf(
     channelId: string,
     messageId: string,
@@ -5369,12 +5386,12 @@ export function createUnread({
         byId.get(rootId)?.event ??
         lookupEvents.get(rootId) ??
         previewEvents.get(rootId);
-      const key = conversationKey(channelId, rootId);
+      const { key, branchId } = previewScope(entry, rootId);
       const inThread =
-        explicitChoice === true ||
+        (!branchId &&
+          (explicitChoice === true || rootEvent?.pubkey === viewer)) ||
         entry.mentioned ||
         conversation(entry) ||
-        rootEvent?.pubkey === viewer ||
         previewMembership.get(key) === true;
       if (inThread) return afterFrontier(entry, state, dm);
       if (previewMembership.get(key) === false) return false;
@@ -5493,9 +5510,6 @@ export function createUnread({
     for (const { channelId, messageId, rootId } of targets) {
       if (!rootId || !allowed(channelId)) continue;
       if (closed || generation !== epoch) return false;
-      const key = conversationKey(channelId, rootId);
-      if (previewMembership.has(key)) continue;
-      if (choices().get(key) !== undefined) continue;
       const previewEvent =
         byId.get(messageId)?.event ??
         previewEvents.get(messageId) ??
@@ -5512,22 +5526,36 @@ export function createUnread({
         conversation(entry)
       )
         continue;
-      const rootEvent =
-        byId.get(rootId)?.event ??
-        lookupEvents.get(rootId) ??
-        previewEvents.get(rootId);
-      if (rootEvent?.pubkey === viewer) continue;
+      const { key, branchId } = previewScope(entry, rootId);
+      const choice = choices().get(conversationKey(channelId, rootId));
+      if (previewMembership.has(key) || choice === false) continue;
+      if (!branchId) {
+        const rootEvent =
+          byId.get(rootId)?.event ??
+          lookupEvents.get(rootId) ??
+          previewEvents.get(rootId);
+        if (choice === true || rootEvent?.pubkey === viewer) continue;
+      }
       if (byId.has(messageId) && !isDm(channelId)) continue;
-      // Preview membership is cached for the whole thread.
       const target: Target = {
         channelId,
         parentId: reference.parentId,
         rootId,
-        branchId: undefined,
+        branchId,
       };
       let replies: readonly RelayEvent[];
+      const parents = new Map<string, RelayEvent>();
       try {
         replies = await viewerReplies(channelId, [target]);
+        if (branchId) {
+          const path = await recoverReplyParents(
+            channelId,
+            [target],
+            [previewEvent],
+            replies,
+          );
+          for (const row of path) parents.set(row.id, row);
+        }
       } catch {
         return false;
       }
@@ -5540,7 +5568,7 @@ export function createUnread({
           channelOf(event) === channelId &&
           !deletedBy(replyDeletions, event) &&
           !retracted.has(event.id) &&
-          decides(event, target),
+          decides(event, target, (id) => parents.get(id) ?? structural(id)),
       );
       previewMembership.set(key, participated);
     }
