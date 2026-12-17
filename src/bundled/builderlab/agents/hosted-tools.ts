@@ -18,6 +18,21 @@ const MAX_BACKOFF_MS = 30_000;
  * started or signed in is gone after this long, so an agent with no turn in
  * view is asked only until then. */
 const CALL_DEADLINE_MS = 120_000;
+/** The most UTF-8 bytes Beekeeper takes as a call's result. */
+const MAX_RESULT_BYTES = 32 * 1024;
+const CUT = "\n[Result cut: it was over 32 KiB.]";
+
+/** `text` within the result limit. A larger result is refused, which would
+ * leave the call unsettled and run its tool again on each later claim. */
+function withinLimit(text: string) {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= MAX_RESULT_BYTES) return text;
+  const kept = new TextDecoder()
+    .decode(bytes.subarray(0, MAX_RESULT_BYTES - CUT.length))
+    // The cut may split a character, which decodes to U+FFFD.
+    .replace(/\uFFFD+$/, "");
+  return kept + CUT;
+}
 
 function sleep(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -69,8 +84,13 @@ export function createHostedTools(client: AgentClient) {
     let stopActivity: (() => void) | undefined;
     // Sign-ins whose server has no tool call routes; they are not asked again.
     const absent = new WeakSet<Credential>();
-    const claiming = new Set<string>();
-    const running = new Map<string, { claim: ToolCallClaim }>();
+    // The scope each agent's claim loop serves. A loop of an ended scope
+    // leaves only after its request rejects, so it must not hold off the next.
+    const claiming = new Map<string, NonNullable<typeof scope>>();
+    const running = new Map<
+      string,
+      { claim: ToolCallClaim; signal: AbortSignal }
+    >();
 
     function wanted(agent: Agent, active: NonNullable<typeof scope>) {
       if (
@@ -132,11 +152,12 @@ export function createHostedTools(client: AgentClient) {
       const key = `${agent.key}:${claim.id}`;
       const prior = running.get(key);
       // The lease ran out while the tool still runs: settle with the new one.
-      if (prior) {
+      // A run that an ended scope stopped settles nothing, so the call runs again.
+      if (prior?.signal === signal) {
         prior.claim = claim;
         return;
       }
-      const state = { claim };
+      const state = { claim, signal };
       running.set(key, state);
       if (!names.includes(claim.name)) names.push(claim.name);
       void (async () => {
@@ -170,7 +191,12 @@ export function createHostedTools(client: AgentClient) {
             isError: true,
           };
         }
-        await settle(agent, state, result, signal);
+        await settle(
+          agent,
+          state,
+          { ...result, text: withinLimit(result.text) },
+          signal,
+        );
       })()
         .catch((error) => {
           if (!signal.aborted)
@@ -180,7 +206,9 @@ export function createHostedTools(client: AgentClient) {
               error,
             });
         })
-        .finally(() => running.delete(key));
+        .finally(() => {
+          if (running.get(key) === state) running.delete(key);
+        });
     }
 
     async function claim(agent: Agent, active: NonNullable<typeof scope>) {
@@ -213,7 +241,7 @@ export function createHostedTools(client: AgentClient) {
       } catch {
         // The sign-in or connection ended; `attach` starts over.
       } finally {
-        claiming.delete(agent.key);
+        if (claiming.get(agent.key) === active) claiming.delete(agent.key);
       }
     }
 
@@ -221,8 +249,9 @@ export function createHostedTools(client: AgentClient) {
       const active = scope;
       if (!active) return;
       for (const agent of agents.snapshot().agents) {
-        if (claiming.has(agent.key) || !wanted(agent, active)) continue;
-        claiming.add(agent.key);
+        if (claiming.get(agent.key) === active || !wanted(agent, active))
+          continue;
+        claiming.set(agent.key, active);
         void claim(agent, active);
       }
     }

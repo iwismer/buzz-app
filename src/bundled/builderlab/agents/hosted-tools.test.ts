@@ -57,19 +57,26 @@ async function fixture() {
     claimToolCall,
     settleToolCall,
   } as unknown as AgentClient);
+  const connect = () => ({
+    agentActivity: {
+      snapshot: () => ({ turns: [] }),
+      subscribe: () => () => {},
+    },
+  });
+  let connection = connect();
+  const watchers = new Set<() => void>();
   const relay = {
-    snapshot: () => ({
-      status: "ready",
-      cached: false,
-      session: {
-        agentActivity: {
-          snapshot: () => ({ turns: [] }),
-          subscribe: () => () => {},
-        },
-      },
-    }),
-    subscribe: () => () => {},
+    snapshot: () => ({ status: "ready", cached: false, session: connection }),
+    subscribe: (watcher: () => void) => {
+      watchers.add(watcher);
+      return () => watchers.delete(watcher);
+    },
   } as unknown as RelayData;
+  /** The relay session changes with no state between the two. */
+  const reconnect = () => {
+    connection = connect();
+    for (const watcher of watchers) watcher();
+  };
   const start = () =>
     tools.start({
       agents: {
@@ -85,6 +92,7 @@ async function fixture() {
     tools,
     session,
     start,
+    reconnect,
     claimToolCall,
     settleToolCall,
     callHostedTool,
@@ -181,5 +189,51 @@ it("stops asking a server that has no tool call routes", async () => {
   const stop = h.start();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(h.claimToolCall).toHaveBeenCalledTimes(1);
+  stop();
+});
+
+it("claims again when the connection changes with no state between", async () => {
+  const h = await fixture();
+  const reply = deferred<string>();
+  h.callHostedTool.mockReturnValueOnce(reply.promise);
+  h.claimToolCall
+    .mockResolvedValueOnce(claimed("lease-1"))
+    // The old connection's request ends only when its signal stops it.
+    .mockImplementationOnce(
+      (_agent, _id, signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason)),
+        ),
+    )
+    .mockResolvedValueOnce(claimed("lease-2"));
+  const stop = h.start();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(h.claimToolCall).toHaveBeenCalledTimes(2);
+  h.reconnect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(h.claimToolCall).toHaveBeenCalledTimes(3);
+  // The stopped run settles nothing, so the call runs again when claimed.
+  expect(h.callHostedTool).toHaveBeenCalledTimes(2);
+  expect(h.settleToolCall).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    expect.objectContaining({ lease: "lease-2" }),
+    { text: "done", isError: false },
+    expect.any(AbortSignal),
+  );
+  reply.reject(new DOMException("stopped", "AbortError"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(h.settleToolCall).toHaveBeenCalledTimes(1);
+  stop();
+});
+
+it("cuts a result that is over the provider's limit", async () => {
+  const h = await fixture();
+  h.callHostedTool.mockResolvedValueOnce("é".repeat(20_000));
+  h.claimToolCall.mockResolvedValueOnce(claimed("lease-1"));
+  const stop = h.start();
+  await vi.advanceTimersByTimeAsync(0);
+  const text = h.settleToolCall.mock.calls[0]?.[2].text ?? "";
+  expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(32 * 1024);
+  expect(text).toMatch(/^é+\n\[Result cut: it was over 32 KiB\.\]$/);
   stop();
 });
