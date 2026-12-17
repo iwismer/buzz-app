@@ -1605,6 +1605,22 @@ export function createUnread({
         viewing: false,
       });
     }
+    // The viewer's relay of an agent that names a group not loaded yet may
+    // become that agent's counted mention: it waits on the groups too.
+    if (
+      entry &&
+      !entry.quiet &&
+      !entry.mentioned &&
+      entry.event.pubkey === viewer &&
+      sentEvent(entry.event, quietRoot).relayedFrom &&
+      groupUnsettled(entry.event)
+    )
+      return Object.freeze({
+        status: "unknown",
+        groupPending: true,
+        unread: false,
+        viewing: false,
+      });
     if (!entry || entry.quiet || selfAuthored(entry))
       return Object.freeze({
         status: "ineligible",

@@ -363,6 +363,22 @@ it("agent mentions stay quiet unless an overlapping list counts them, then count
 it("the viewer's relay of their agent's group mention counts as the agent's, as a p mention does", async () => {
   const h = setup({ groupMentions: true });
   await h.profiles();
+  h.lists.add("example-ci", [{ channelId: "room" }]);
+  h.lists.add("example-review", [{ channelId: "room" }]).mentions("count");
+  // Live, before the viewer's groups load: it waits on them rather than
+  // passing as the viewer's own message.
+  const relay = relayed(
+    h,
+    "room",
+    "@team relayed",
+    Math.floor(Date.now() / 1000),
+    [["g", "team"]],
+  );
+  h.emit([relay]);
+  expect(h.unread.attention("room", relay.id)).toMatchObject({
+    status: "unknown",
+    groupPending: true,
+  });
   h.emit([
     roster(h.relay, "team", [h.viewer.pubkey], 11),
     metadata(h.relay, "team", "Team", 11, [
@@ -371,10 +387,6 @@ it("the viewer's relay of their agent's group mention counts as the agent's, as 
       ["mentionable"],
     ]),
   ]);
-  h.lists.add("example-ci", [{ channelId: "room" }]);
-  h.lists.add("example-review", [{ channelId: "room" }]).mentions("count");
-  const relay = relayed(h, "room", "@team relayed", 12, [["g", "team"]]);
-  h.emit([relay]);
   expect(h.unread.attention("room", relay.id)).toMatchObject({
     status: "eligible",
     category: "mention",
