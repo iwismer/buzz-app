@@ -180,7 +180,7 @@ function paintedEdge(
  * messages line. The seam measurement places marks first; this only moves a
  * mark that would overlap, so other placements are unchanged. */
 function clearObstacles(
-  list: HTMLElement,
+  line: DOMRect | undefined,
   node: HTMLElement,
   before: HTMLElement | undefined,
   after: HTMLElement | undefined,
@@ -189,9 +189,6 @@ function clearObstacles(
   gap: Gap,
 ) {
   const clear = 2;
-  const line = list
-    .querySelector("[data-new-messages-boundary]")
-    ?.getBoundingClientRect();
   // Dividers draw their rules with pseudo elements, so they count whole.
   const siblings = [...(node.parentElement?.children ?? [])];
   const dividers = siblings
@@ -299,10 +296,12 @@ export function GutterMarkRun({
   onOpenThread,
   previousId,
   nextId,
+  unreadAfter = false,
   onReveal,
   gutterMarks,
   arrival,
 }: {
+  unreadAfter?: boolean;
   /** Place the mark and report whether its virtual neighbors have measured. */
   onReveal?(target: HTMLElement): boolean;
   gutterMarks?: ConversationExtensions["gutterMarks"] | undefined;
@@ -460,9 +459,16 @@ export function GutterMarkRun({
         after = watch(after, next);
         observeMutations();
       }
-      // Read committed padding: a second measurement can precede React's
-      // commit of the result from the first one.
-      const { top: y, height: total } = node.getBoundingClientRect();
+      const boundary = list.querySelector("[data-new-messages-boundary]");
+      const { top: y, height } = node.getBoundingClientRect();
+      // Virtua can still place the unread divider using the old tray height
+      // after React commits new padding. When the divider follows this run,
+      // measure from its item's top so the pending change can't feed back
+      // into the gap.
+      const nextItem = unreadAfter ? boundary?.closest("li") : undefined;
+      const total = nextItem
+        ? nextItem.getBoundingClientRect().top - y
+        : height;
       const result = { ...emptyGap };
       for (const side of sides.split(",") as ("left" | "right")[]) {
         const faceEdge = (row: HTMLElement | undefined, last: boolean) => {
@@ -500,7 +506,8 @@ export function GutterMarkRun({
               ? Math.min(0, (n ?? 0) - 16 + result.after)
               : 0;
       }
-      clearObstacles(list, node, before, after, y, total, result);
+      const line = boundary?.getBoundingClientRect();
+      clearObstacles(line, node, before, after, y, total, result);
       const unchanged = Object.keys(result).every(
         (key) =>
           appliedGap.current[key as keyof Gap] === result[key as keyof Gap],
@@ -537,7 +544,7 @@ export function GutterMarkRun({
       mutations?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [compact, sides, previousId, nextId, expanded]);
+  }, [compact, sides, previousId, nextId, expanded, unreadAfter]);
   useLayoutEffect(() => {
     if (expanded) {
       focusAfterCollapse.current = false;

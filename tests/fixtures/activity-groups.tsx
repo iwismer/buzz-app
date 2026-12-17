@@ -34,6 +34,8 @@ const newMessages = new URLSearchParams(location.search).get("new-messages");
 const relayedNeighbor = new URLSearchParams(location.search).has(
   "relayed-neighbor",
 );
+// A viewer bubble and title just before the first unread message.
+const viewerMark = new URLSearchParams(location.search).has("viewer-mark");
 // A plugin gutter mark with a destination claims the third title.
 const reviewMark = new URLSearchParams(location.search).has("review-mark");
 // Earlier history above a gutter mark on the newest message.
@@ -251,20 +253,24 @@ function Fixture() {
               ...update(2, false),
               id: "2".repeat(64),
               authorId: owner.session.viewer,
-              content: "Second thread title",
-              threadTitle: true,
-              reactions: [
-                {
-                  content: "🎉",
-                  events: [{ id: "3".repeat(64), authorId: agent }],
-                },
-              ],
+              content: viewerMark
+                ? "The draft is ready."
+                : "Second thread title",
+              threadTitle: !viewerMark,
+              reactions: viewerMark
+                ? []
+                : [
+                    {
+                      content: "🎉",
+                      events: [{ id: "3".repeat(64), authorId: agent }],
+                    },
+                  ],
             },
             ...(gutter
               ? [
                   {
                     ...update(3, false),
-                    ...(relayedNeighbor
+                    ...(relayedNeighbor || viewerMark
                       ? { authorId: owner.session.viewer }
                       : {}),
                     threadTitle: true,
@@ -291,8 +297,15 @@ function Fixture() {
                           : {
                               ...update(4, false),
                               id: "4".repeat(64),
-                              content:
-                                "The surrounding conversation continues here.",
+                              content: viewerMark
+                                ? "Thanks for sharing.\nI added a few comments.\nLet’s discuss."
+                                : "The surrounding conversation continues here.",
+                              ...(viewerMark
+                                ? {
+                                    replyCount: 1,
+                                    participants: [owner.session.viewer],
+                                  }
+                                : {}),
                             },
                       ]),
                 ]

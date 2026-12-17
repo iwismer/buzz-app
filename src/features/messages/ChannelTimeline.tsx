@@ -3286,6 +3286,11 @@ function Timeline({
                         viewer={viewer ?? queries.viewer}
                         expanded={disclosure.expanded}
                         onToggle={toggleDisclosure}
+                        unreadAfter={
+                          !!newMessageBoundaryId &&
+                          rows[index + disclosure.ids.length]?.id ===
+                            newMessageBoundaryId
+                        }
                         onReveal={(target) => {
                           const list = handle.current;
                           const element = scroller.current;
