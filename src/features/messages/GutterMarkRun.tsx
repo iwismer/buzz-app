@@ -487,9 +487,11 @@ export function GutterMarkRun({
       const { top: y, height: total } = node.getBoundingClientRect();
       const result = { ...emptyGap };
       const height = noticeRef.current?.getBoundingClientRect().height ?? 0;
-      for (const side of sides.split(",") as ("left" | "right")[]) {
-        // A visible notice supplies its own center instead of a seam.
-        if (hasNotice) break;
+      // A visible notice supplies its own center instead of a seam.
+      const seamSides = hasNotice
+        ? []
+        : (sides.split(",") as ("left" | "right")[]);
+      for (const side of seamSides) {
         const faceEdge = (row: HTMLElement | undefined, last: boolean) => {
           if (!row) return;
           if (compact) {
