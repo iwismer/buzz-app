@@ -390,6 +390,10 @@ export interface ChannelQueries {
   /** Ids of the groups the viewer is in, from what discovery holds. Present
    * only where the relay advertises `buzz-mentionable-groups`. */
   viewerGroups?(): readonly string[];
+  /** A roster pass has read the viewer's groups completely, so a group
+   * `viewerGroups` lacks isn't theirs. A failed group scan leaves it false
+   * even when the channel roster completes. */
+  viewerGroupsSettled?(): boolean;
   /** Mentionable groups with their members, one page. Present only where the
    * relay advertises `buzz-mentionable-groups`. */
   findMentionableGroups?(

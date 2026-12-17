@@ -1065,15 +1065,18 @@ export function createUnread({
     });
   }
   /** A live event names a group before the viewer's groups have loaded:
-   * until a complete roster read commits (it reads the viewer's group
-   * rosters too), whether it mentions the viewer is unknown. After that, a
-   * group the viewer isn't in is known not to be theirs. */
+   * until a complete roster read commits with a complete scan of the
+   * viewer's group rosters, whether it mentions the viewer is unknown. After
+   * that, a group the viewer isn't in is known not to be theirs. */
   function groupUnsettled(event: RelayEvent): boolean {
     if (!channels.viewerGroups) return false;
     if (Date.now() / 1000 - event.created_at > LIVE_ALERT_WINDOW_SECONDS)
       return false;
+    const settled =
+      channels.list().rosterAsOf !== undefined &&
+      (channels.viewerGroupsSettled?.() ?? true);
     return (
-      channels.list().rosterAsOf === undefined &&
+      !settled &&
       event.tags.some((tag) => tag.length === 2 && tag[0] === "g" && !!tag[1])
     );
   }

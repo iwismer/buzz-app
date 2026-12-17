@@ -549,6 +549,9 @@ export function createChannelStore(
       : UNAVAILABLE;
   let allowed: Set<string> | undefined;
   let coverage: "partial" | undefined;
+  /** A roster pass has read the viewer's group rosters completely; until
+   * then a group missing from `viewerGroups` may still be theirs. */
+  let groupsScanned = false;
   const discovery = transport
     ? new DiscoveryState(
         transport.viewer,
@@ -2946,6 +2949,9 @@ export function createChannelStore(
       // it: applying commits the list as ready.
       // Groups are opted in the same way, and join the same complete set.
       let system: RelayEvent[] = [];
+      // This pass read the viewer's group rosters completely; they count as
+      // known only once applied with the first roster page.
+      let scannedGroups = false;
       const optIns = transport.channelIdentity
         ? transport.groups
           ? ["system", "group"]
@@ -3039,6 +3045,7 @@ export function createChannelStore(
           if (id) ids.add(id);
         }
         system.push(...found);
+        if (optIn === "group") scannedGroups = true;
       }
       // Bound scanned bytes as well as retained evidence, including repeated versions.
       for (;;) {
@@ -3090,6 +3097,11 @@ export function createChannelStore(
         const pageComplete = shortPage ? ids : undefined;
         const evidence = system.length ? [...system, ...rosters] : rosters;
         system = [];
+        // Applying is synchronous: the groups just scanned and the flag that
+        // says they are known land together.
+        const groupsBefore = groupsScanned;
+        if (scannedGroups) groupsScanned = true;
+        scannedGroups = false;
         if (
           !applyDiscovery(evidence, {
             complete: !paged ? pageComplete : undefined,
@@ -3097,8 +3109,10 @@ export function createChannelStore(
             observedAt,
             scanObservations,
           })
-        )
+        ) {
+          groupsScanned = groupsBefore;
           return;
+        }
         const overflowed = discovery.overflowRevision !== overflowRevision;
         if (overflowed) complete = undefined;
         if (disposed || (!shortPage && generation !== epoch)) return;
@@ -4928,6 +4942,10 @@ export function createChannelStore(
             disposed || !discovery
               ? []
               : discovery.viewerGroups().map(({ id }) => id),
+          // Without NIP-CL no pass can scan groups, so there is nothing more
+          // to wait for than the roster read itself.
+          viewerGroupsSettled: () =>
+            groupsScanned || !transport.channelIdentity,
         }
       : {}),
     matchPublic,

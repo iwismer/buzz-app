@@ -276,6 +276,49 @@ it("keeps a confirmed system channel's saved history when a full pass completes"
   }
 });
 
+it("doesn't count the viewer's groups as loaded when the group scan fails, though the channel roster completes", async () => {
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const owner = createRelaySession({
+    ...wire.transport,
+    channelIdentity: true,
+    groups: true,
+    mentionableGroups: true,
+  });
+  const channels = owner.session.channels;
+  async function pass(groupScan: "fail" | "succeed") {
+    const before = channels.list().rosterAsOf;
+    await vi.waitFor(() => expect(wire.pending).toHaveLength(1));
+    wire.next().respond([]);
+    await vi.waitFor(() => expect(wire.pending).toHaveLength(1));
+    const groupRead = wire.next();
+    expect(groupRead.filters[0]).toMatchObject({ "#t": ["group"] });
+    if (groupScan === "fail") groupRead.fail(new Error("Group scan failed"));
+    else groupRead.respond([]);
+    await vi.waitFor(() => expect(wire.pending).toHaveLength(1));
+    wire.next().respond([roster(relay, other, [viewer.pubkey])]);
+    await vi.waitFor(() => {
+      for (const request of wire.pending.splice(0))
+        request.respond(
+          (request.filters[0]?.["#d"] ?? []).map((id) =>
+            metadata(relay, id, "Existing", undefined, [["public"]]),
+          ),
+        );
+      expect(channels.list().rosterAsOf).toBeDefined();
+      expect(channels.list().rosterAsOf).not.toBe(before);
+    });
+  }
+  try {
+    channels.ensureList();
+    await pass("fail");
+    expect(channels.viewerGroupsSettled?.()).toBe(false);
+    channels.refreshList?.();
+    await pass("succeed");
+    expect(channels.viewerGroupsSettled?.()).toBe(true);
+  } finally {
+    owner.dispose();
+  }
+});
+
 it("keeps a group the viewer is in readable across full passes, never listed", async () => {
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
   const owner = createRelaySession({
