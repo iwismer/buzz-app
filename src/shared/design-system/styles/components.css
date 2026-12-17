@@ -2920,6 +2920,26 @@
     transition: var(--navigation-item-transition);
   }
 
+  .navigation-item[data-variant="tile"] {
+    padding: var(--space-2);
+    gap: var(--space-3);
+    position: relative;
+    isolation: isolate;
+  }
+
+  /* Fade only the tile surface, keeping artwork and text at full contrast. */
+  .navigation-item[data-variant="tile"]:not(
+    [data-selected],
+    [data-highlighted]
+  )::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--interaction-row-hover);
+    transition: opacity var(--duration-state) var(--easing-state);
+  }
+
   .navigation-item[data-spring-loaded] {
     --navigation-item-transition: color 0s, background-color 0s;
   }
@@ -2928,11 +2948,23 @@
      stronger statement. Keeping them separate prevents a selected destination
      from becoming indistinguishable the moment a pointer passes over it. */
   @media (hover: hover) and (pointer: fine) {
-    .navigation-item:hover:not([data-selected], [data-disabled], :disabled) {
+    .navigation-item:hover:not(
+        [data-variant="tile"],
+        [data-selected],
+        [data-disabled],
+        :disabled
+      ) {
       --text-subtle: var(--interaction-row-text);
       --text-metadata: var(--interaction-row-metadata);
       background: var(--interaction-row-hover);
       color: var(--navigation-item-text, var(--text-standard));
+    }
+    .navigation-item[data-variant="tile"]:hover:not(
+        [data-selected],
+        [data-disabled],
+        :disabled
+      )::before {
+      opacity: 0.7;
     }
   }
 

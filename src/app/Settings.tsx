@@ -589,23 +589,25 @@ function InstalledPreview({
                 <ContextMenuRoot>
                   <ContextMenuTrigger
                     render={
-                      <button
-                        type="button"
-                        className={styles.installedEntry}
+                      <NavigationItem
+                        variant="tile"
+                        icon={<PluginIcon plugin={plugin} />}
+                        label={
+                          <>
+                            <span className="block truncate text-body">
+                              {name}
+                            </span>
+                            {status && (
+                              <span className="block text-caption text-muted">
+                                {status}
+                              </span>
+                            )}
+                          </>
+                        }
                         onClick={() => onOpen(`installed:${id}`)}
                       />
                     }
-                  >
-                    <PluginIcon plugin={plugin} size={24} />
-                    <span className="min-w-0 text-left">
-                      <span className="block truncate text-body">{name}</span>
-                      {status && (
-                        <span className="block text-caption text-muted">
-                          {status}
-                        </span>
-                      )}
-                    </span>
-                  </ContextMenuTrigger>
+                  />
                   <MenuPopup>
                     <MenuItem onClick={() => void copyLink(plugin)}>
                       <MenuIcon>

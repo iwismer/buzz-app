@@ -59,7 +59,7 @@ export function NavigationItem({
   highlighted?: boolean;
   inset?: boolean;
   /** `avatar` is an identity tile: its label stays the accessible name only. */
-  variant?: "row" | "pill" | "option" | "search" | "text" | "avatar";
+  variant?: "row" | "pill" | "option" | "search" | "text" | "avatar" | "tile";
   /** Stacked labels grow the row without clipping its primary target. */
   multiline?: boolean;
 } & Omit<ComponentProps<typeof BaseButton>, "className" | "children">) {
