@@ -37,6 +37,7 @@ export type PluginCard = {
   metadata?: string[];
   titleAccessory?: ReactNode;
   installed?: boolean;
+  inPreview?: boolean;
   showFallbackBadge?: boolean;
 };
 
@@ -49,6 +50,7 @@ export function formatInstallCount(count: number | undefined) {
 export function publisherRow(
   listing: PublisherMarketplaceListing,
   counts?: ReadonlyMap<string, number>,
+  inPreview = false,
 ) {
   const installs = formatInstallCount(counts?.get(listing.artifact.id));
   return {
@@ -57,6 +59,7 @@ export function publisherRow(
     logo: listing.logo,
     media: listing,
     metadata: [
+      ...(inPreview ? ["Installed"] : []),
       pluginCategoryLabel(listing.category || "other"),
       ...(installs ? [installs] : []),
       ...(listing.owner ? [`By ${listing.owner}`] : []),
@@ -267,7 +270,7 @@ function PluginCardRow({
       action={card.rowAction}
       titleAccessory={card.titleAccessory}
       {...(card.listing
-        ? publisherRow(card.listing, installCounts)
+        ? publisherRow(card.listing, installCounts, card.inPreview)
         : {
             title: card.name,
             subtitle: card.description,

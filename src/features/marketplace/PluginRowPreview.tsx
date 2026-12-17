@@ -1,4 +1,4 @@
-import { useReducedMotion } from "motion/react";
+import { LayoutGroup, useReducedMotion } from "motion/react";
 import {
   createContext,
   useContext,
@@ -28,7 +28,9 @@ export function PluginRowPreviewGroup(props: ComponentPropsWithoutRef<"div">) {
   const container = useRef<HTMLDivElement>(null);
   return (
     <PreviewGroup.Provider value={{ warm, setWarm, container }}>
-      <div {...props} ref={container} onPointerLeave={() => setWarm(false)} />
+      <LayoutGroup>
+        <div {...props} ref={container} onPointerLeave={() => setWarm(false)} />
+      </LayoutGroup>
     </PreviewGroup.Provider>
   );
 }

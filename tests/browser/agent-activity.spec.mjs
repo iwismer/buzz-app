@@ -279,7 +279,7 @@ test("channel activity consumes telemetry, opens each agent's profile, and reset
   await page
     .getByRole("button", { name: "Manage plugins", exact: true })
     .click();
-  await openPluginView(page, "Installed plugins");
+  await openPluginView(page, "Your plugins");
   const toggle = pluginAction(page, "Agent Activity");
   const disabled = page.waitForResponse(
     (response) =>

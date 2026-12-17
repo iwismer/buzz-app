@@ -410,7 +410,7 @@ test("joined sidebar and workspace surface, real link panel and compact communit
   await expect(page.getByRole("dialog")).toHaveCount(1);
   await selectSettingsSection(page, "Manage plugins");
   // Channels is required; use another page to exercise UI activation.
-  await openPluginView(page, "Installed plugins");
+  await openPluginView(page, "Your plugins");
   const projects = pluginAction(page, "Workflows");
   const search = page.getByRole("dialog", { name: "Search Buzz", exact: true });
   // Header search is inert behind Settings; close it to read the palette.
@@ -927,7 +927,7 @@ companionTest(
     // Reach the plugin toggle with real wheel input in the page's scrollport.
     await openSettings(page);
     await selectSettingsSection(page, "Manage plugins");
-    await openPluginView(page, "Installed plugins");
+    await openPluginView(page, "Your plugins");
     const settingsPage = page.getByRole("main").locator(".buzz-settings-page");
     await expect(enabled).not.toBeInViewport();
     const viewport = await box(settingsPage);

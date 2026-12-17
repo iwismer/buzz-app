@@ -228,13 +228,13 @@ export async function closeSettings(page) {
 export async function selectSettingsSection(page, name, regionName = name) {
   const managePlugins = regionName === "Manage plugins";
   if (await pluginsPage(page).isVisible()) {
-    if (managePlugins) return openPluginView(page, "Installed plugins");
+    if (managePlugins) return openPluginView(page, "Your plugins");
     await openSettings(page);
   }
   await settingsSections(page)
     .getByRole("button", { name, exact: true })
     .click();
-  if (managePlugins) return openPluginView(page, "Installed plugins");
+  if (managePlugins) return openPluginView(page, "Your plugins");
   await expect(
     page.getByRole("region", { name: regionName, exact: true }),
   ).toBeVisible();

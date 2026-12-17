@@ -169,7 +169,7 @@ export function pluginRowAction(
   return (hovered: boolean) => (
     <Button
       size="sm"
-      variant={hovered ? "prominent" : "subtle"}
+      variant={label === "Install" || hovered ? "prominent" : "subtle"}
       aria-label={`${label} ${name}`}
       disabled={disabled}
       onClick={onClick}

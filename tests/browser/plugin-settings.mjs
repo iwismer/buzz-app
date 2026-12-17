@@ -16,7 +16,7 @@ export async function disableNotesFixture(page) {
 // The details trigger stays named while Enable/Disable changes after activation.
 export function pluginAction(page, name) {
   return page
-    .getByRole("region", { name: /^(Installed|Explore) plugins$/ })
+    .getByRole("region", { name: /^(Your|Explore) plugins$/ })
     .getByRole("article")
     .filter({
       has: page.getByRole("button", {
@@ -30,7 +30,7 @@ export function pluginAction(page, name) {
 export async function openPluginView(page, name) {
   const view = page.getByRole("region", { name, exact: true });
   const tab = page.locator("[data-manage-plugins-page]").getByRole("tab", {
-    name: name === "Explore plugins" ? "All" : /^Installed\b/,
+    name: name === "Explore plugins" ? "All" : /^Your plugins\b/,
     exact: true,
   });
   await expect(view.or(tab).first()).toBeVisible();
@@ -52,7 +52,7 @@ export async function setPluginEnabled(page, name, enabled) {
   const action = pluginAction(page, name);
   const target = `${enabled ? "Disable" : "Enable"} ${name}`;
   if (!(await action.isVisible())) {
-    await openPluginView(page, "Installed plugins");
+    await openPluginView(page, "Your plugins");
     if (!(await action.isVisible())) await searchBrowsePlugins(page, name);
   }
   await expect(action).toBeVisible();
@@ -65,7 +65,7 @@ export async function setPluginEnabled(page, name, enabled) {
     })
     .toBe(target);
   if (!(await action.isVisible())) {
-    if (enabled) await openPluginView(page, "Installed plugins");
+    if (enabled) await openPluginView(page, "Your plugins");
     else await searchBrowsePlugins(page, name);
   }
   await expect(action).toHaveAccessibleName(target);

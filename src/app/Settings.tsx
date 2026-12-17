@@ -32,6 +32,7 @@ import {
   publisherCatalogEnabled,
   matchesPublisherRelease,
   publisherCatalogName,
+  publisherListingLink,
   marketplaceCategory,
   marketplaceSlug,
 } from "../features/marketplace/publisher-catalog";
@@ -65,11 +66,27 @@ import type {
 } from "../features/speech/service";
 import { SpeechSettings } from "./SpeechSettings";
 import { Header, InlineHeader } from "../shared/design-system/ui/Header";
-import { ToastNotice } from "../shared/design-system/ui/Toast";
+import { writeClipboardText } from "../shared/clipboard";
+import {
+  ToastNotice,
+  useToastNotification,
+} from "../shared/design-system/ui/Toast";
 import { Panel } from "../shared/design-system/ui/Panel";
 import { NavigationItem } from "../shared/design-system/ui/NavigationItem";
 import { NavigationSection } from "../shared/design-system/ui/NavigationSection";
 import { Button } from "../shared/design-system/ui/Button";
+import {
+  ContextMenuRoot,
+  ContextMenuTrigger,
+  MenuPopup,
+  MenuItem,
+  MenuIcon,
+} from "../shared/design-system/ui/Menu";
+import {
+  PopoverRoot,
+  PopoverTrigger,
+  PopoverPopup,
+} from "../shared/design-system/ui/Popover";
 import { PluginMenu } from "./PluginMenu";
 import { Tooltip } from "../shared/design-system/ui/Tooltip";
 import { IconButton } from "../shared/design-system/ui/IconButton";
@@ -96,7 +113,11 @@ import { RecoveryScreen } from "./RecoveryScreen";
 import styles from "./Settings.module.css";
 import type { PluginPageTab } from "./navigation";
 import {
+  CaretDownIcon,
   CaretLeftIcon,
+  LinkIcon,
+  PauseIcon,
+  PlayIcon,
   CaretRightIcon,
   CheckCircleIcon,
   SparklesIcon,
@@ -231,7 +252,7 @@ const pluginTabs = [
   },
   {
     value: "installed",
-    label: "Installed",
+    label: "Your plugins",
     panelId: "plugin-results-installed",
   },
 ] as const;
@@ -240,7 +261,7 @@ const nativePluginTabs = [
   { value: "all", label: "All", panelId: "plugin-results-all" },
   {
     value: "installed",
-    label: "Installed",
+    label: "Your plugins",
     panelId: "plugin-results-installed",
   },
 ] as const;
@@ -436,6 +457,172 @@ const pluginShortcuts = [
   { label: "docs", category: "docs-files", icon: "buzz.docs" },
   { label: "workflows", category: "tasks-projects", icon: "buzz.workflows" },
 ];
+
+function pluginSettingsLink(id: string) {
+  return `buzz://settings?section=plugins&pluginId=${encodeURIComponent(id)}`;
+}
+
+// Newly installed plugins stay in the browse list for this visit. Track successful
+// catalog transitions, including installs and changes made from details.
+function useRecentInstalls(
+  section: string | undefined,
+  active: ReadonlySet<string>,
+) {
+  const [visit, setVisit] = useState(() => ({
+    section,
+    active,
+    recent: new Map<string, number>(),
+    order: 0,
+  }));
+  if (visit.section !== section || visit.active !== active) {
+    const recent = new Map<string, number>();
+    let order = 0;
+    if (section && visit.section === section) {
+      order = visit.order;
+      for (const id of active) {
+        const previous = visit.recent.get(id);
+        if (!visit.active.has(id)) recent.set(id, ++order);
+        else if (previous !== undefined) recent.set(id, previous);
+      }
+    }
+    setVisit({ section, active, recent, order });
+  }
+  return visit.recent;
+}
+
+function belongsToYourPlugins(plugin: PluginInfo) {
+  return (
+    plugin.enabled || plugin.source === "external" || isRequiredPlugin(plugin)
+  );
+}
+
+function InstalledPreview({
+  onViewAll,
+  statusFor,
+  plugins,
+  busy,
+  listingFor,
+  onOpen,
+  onToggle,
+}: {
+  onViewAll: () => void;
+  statusFor: (plugin: PluginInfo) => string | undefined;
+  plugins: readonly PluginInfo[];
+  busy: boolean;
+  listingFor: (plugin: PluginInfo) => PublisherMarketplaceListing | undefined;
+  onOpen: (key: string) => void;
+  onToggle: (plugin: PluginInfo) => void;
+}) {
+  const reducedMotion = useReducedMotion();
+  const transition = {
+    duration: reducedMotion ? 0 : 0.18,
+    ease: "easeOut" as const,
+  };
+  const notify = useToastNotification();
+  async function copyLink(plugin: PluginInfo) {
+    const id = plugin.manifest.id;
+    const source = plugin.updateSource;
+    const listing = listingFor(plugin);
+    const link =
+      plugin.source === "external" && listing && source && "url" in source
+        ? publisherListingLink(listing, {
+            id,
+            url: source.url,
+            sha256: source.sha256,
+          })
+        : pluginSettingsLink(id);
+    try {
+      await writeClipboardText(link);
+      notify("Link copied", "success");
+    } catch {
+      notify("Couldn’t copy the link. Try again.", "error");
+    }
+  }
+  return (
+    <PopoverPopup
+      align="center"
+      size="fit"
+      padding="none"
+      aria-label="Your plugins"
+      style={{
+        width: "49rem",
+        borderRadius: "calc(var(--radius-row) + var(--space-2))",
+      }}
+    >
+      <div className={styles.installedPreview}>
+        <ul className={styles.installedGrid}>
+          {plugins.map((plugin, index) => {
+            const status = statusFor(plugin);
+            const delay = reducedMotion ? 0 : Math.min(index, 5) * 0.045;
+            const { id, name } = plugin.manifest;
+            return (
+              <motion.li
+                key={id}
+                className={styles.installedRow}
+                layout={reducedMotion ? false : "position"}
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  default: { ...transition, delay },
+                  layout: transition,
+                }}
+              >
+                <ContextMenuRoot>
+                  <ContextMenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        className={styles.installedEntry}
+                        onClick={() => onOpen(`installed:${id}`)}
+                      />
+                    }
+                  >
+                    <PluginIcon plugin={plugin} size={24} />
+                    <span className="min-w-0 text-left">
+                      <span className="block truncate text-body">{name}</span>
+                      {status && (
+                        <span className="block text-caption text-muted">
+                          {status}
+                        </span>
+                      )}
+                    </span>
+                  </ContextMenuTrigger>
+                  <MenuPopup>
+                    <MenuItem onClick={() => void copyLink(plugin)}>
+                      <MenuIcon>
+                        <LinkIcon size={16} />
+                      </MenuIcon>
+                      Copy link
+                    </MenuItem>
+                    {!isRequiredPlugin(plugin) && (
+                      <MenuItem
+                        disabled={busy}
+                        onClick={() => onToggle(plugin)}
+                      >
+                        <MenuIcon>
+                          {plugin.enabled ? (
+                            <PauseIcon size={16} />
+                          ) : (
+                            <PlayIcon size={16} />
+                          )}
+                        </MenuIcon>
+                        {plugin.enabled ? "Disable" : "Enable"}
+                      </MenuItem>
+                    )}
+                  </MenuPopup>
+                </ContextMenuRoot>
+              </motion.li>
+            );
+          })}
+        </ul>
+        <Button size="sm" variant="link" onClick={onViewAll}>
+          View all your plugins
+          <CaretRightIcon size={16} aria-hidden="true" />
+        </Button>
+      </div>
+    </PopoverPopup>
+  );
+}
 
 function PluginCategoryTiles({
   core,
@@ -997,7 +1184,7 @@ function PluginDetails({
             artwork: undefined,
             ...bundledPluginLinks.get(plugin.manifest.id),
           }}
-          link={`buzz://settings?section=plugins&pluginId=${encodeURIComponent(plugin.manifest.id)}`}
+          link={pluginSettingsLink(plugin.manifest.id)}
           provenance={coreBadges}
           action={actions}
         >
@@ -1580,7 +1767,7 @@ export function Settings({
         }
       : installedView
         ? {
-            title: "Installed",
+            title: "Your plugins",
             description: "Manage your plugins and check for updates.",
           }
         : marketplaceView
@@ -1631,7 +1818,7 @@ export function Settings({
   const showPluginBack = !!publisherCategory || coreView || marketplaceView;
   const pluginSortControl = (
     <Select
-      label={sortingCore ? "Core order" : "Installed order"}
+      label={sortingCore ? "Core order" : "Your plugins order"}
       variant="compact"
       appearance="subtle"
       size="md"
@@ -1673,9 +1860,7 @@ export function Settings({
     for (const plugin of catalog?.plugins ?? []) {
       const inInstalledTab =
         (pluginsPage ? tabPlacements.get(plugin.manifest.id) : undefined) ??
-        (plugin.enabled ||
-          plugin.source === "external" ||
-          isRequiredPlugin(plugin));
+        belongsToYourPlugins(plugin);
       (inInstalledTab ? installed : bundled).push(plugin);
       if (plugin.source === "bundled" && listedPlugin(plugin))
         core.push(plugin);
@@ -1756,7 +1941,7 @@ export function Settings({
         ? (pluginProduct ?? pluginFilter)
         : undefined,
   });
-  // Count the full inventory even while browsing All or searching Installed.
+  // Count the full inventory even while browsing All or searching Your plugins.
   const installedUpdateIds = useMemo(() => {
     const ids = new Set<string>();
     if (!pluginsPage || !imports) return ids;
@@ -1787,6 +1972,38 @@ export function Settings({
   const updateLabel = updateCount
     ? `${updateSummary} available`
     : "Plugins are up to date";
+  const installedIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!showPluginBack) return ids;
+    for (const plugin of catalog?.plugins ?? []) {
+      if (listedPlugin(plugin) && belongsToYourPlugins(plugin))
+        ids.add(plugin.manifest.id);
+    }
+    return ids;
+  }, [showPluginBack, catalog?.plugins]);
+  function previewStatus(plugin: PluginInfo) {
+    const running = activation[plugin.manifest.id];
+    if (
+      plugin.error ||
+      (running?.revision === plugin.revision && running.error)
+    )
+      return "Failed";
+    if (!plugin.enabled) return "Disabled";
+    if (externalPluginsPaused && plugin.source === "external") return "Paused";
+  }
+  const recent = useRecentInstalls(
+    selected === "plugins" && showPluginBack && catalog
+      ? JSON.stringify([catalog.profile, pluginFilter, publisherCategory])
+      : undefined,
+    installedIds,
+  );
+  const excludedIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!pluginFiltersActive) {
+      for (const id of installedIds) if (!recent.has(id)) ids.add(id);
+    }
+    return ids;
+  }, [installedIds, recent, pluginFiltersActive]);
   const pluginGroups = useMemo(() => {
     if (
       !pluginsVisited ||
@@ -1803,20 +2020,22 @@ export function Settings({
         : browseActive
           ? pluginInventory.bundled
           : pluginInventory.installed
-    ).filter(({ manifest }) =>
-      [
-        manifest.name,
-        manifest.id,
-        manifest.description,
-        ...(searchingCore
-          ? [
-              "Core",
-              "Bundled",
-              pluginCategoryLabel(manifest.discovery?.category ?? "other"),
-            ]
-          : []),
-        ...(manifest.discovery?.tags ?? []),
-      ].some((value) => value?.toLowerCase().includes(query)),
+    ).filter(
+      ({ manifest }) =>
+        !(coreView && excludedIds.has(manifest.id)) &&
+        [
+          manifest.name,
+          manifest.id,
+          manifest.description,
+          ...(searchingCore
+            ? [
+                "Core",
+                "Bundled",
+                pluginCategoryLabel(manifest.discovery?.category ?? "other"),
+              ]
+            : []),
+          ...(manifest.discovery?.tags ?? []),
+        ].some((value) => value?.toLowerCase().includes(query)),
     );
     if (pluginsPage && pluginFilter === "all" && !flatAll) {
       const plugins = matches.filter(listedPlugin).sort(compareCore);
@@ -1864,6 +2083,8 @@ export function Settings({
     return groups.filter(({ plugins }) => plugins.length);
   }, [
     flatAll,
+    coreView,
+    excludedIds,
     installedView,
     installedUpdateIds,
     pluginsVisited,
@@ -1987,6 +2208,57 @@ export function Settings({
             (entry.install !== "manual" && installedById.has(entry.id)),
         )
       : [];
+  const sectionCore = publisherCategory
+    ? pluginInventory.core.filter(
+        ({ manifest }) =>
+          pluginCategory(manifest.discovery?.category).id === publisherCategory,
+      )
+    : coreView
+      ? pluginInventory.core
+      : [];
+  const categoryCore = publisherCategory
+    ? sectionCore
+        .filter(({ manifest }) => !excludedIds.has(manifest.id))
+        .sort(compareCore)
+    : [];
+  const sectionIds = new Set(sectionCore.map(({ manifest }) => manifest.id));
+  if (publisherCategory || marketplaceView) {
+    for (const listing of publisherCatalog.listings ?? []) {
+      if (
+        !publisherCategory ||
+        (listing.category || "other") === publisherCategory
+      )
+        sectionIds.add(listing.artifact.id);
+    }
+    if (!publisherCategory) {
+      for (const entry of recommendations) sectionIds.add(entry.id);
+    }
+  }
+  const previewPlugins = (catalog?.plugins ?? [])
+    .filter(
+      ({ manifest }) =>
+        !pluginFiltersActive &&
+        installedIds.has(manifest.id) &&
+        sectionIds.has(manifest.id),
+    )
+    .sort(
+      (a, b) =>
+        (recent.get(a.manifest.id) ?? 0) - (recent.get(b.manifest.id) ?? 0) ||
+        Number(b.source === "bundled") - Number(a.source === "bundled") ||
+        compareCore(a, b),
+    );
+  const previewIds = new Set(previewPlugins.map(({ manifest }) => manifest.id));
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const previewSection =
+    selected === "plugins" && previewPlugins.length > 0
+      ? JSON.stringify([catalog?.profile, pluginFilter, publisherCategory])
+      : null;
+  const [openPreviewSection, setOpenPreviewSection] = useState<string | null>(
+    null,
+  );
+  if (openPreviewSection && openPreviewSection !== previewSection)
+    setOpenPreviewSection(null);
+  const previewOpen = !!previewSection && openPreviewSection === previewSection;
   const recommendationRows =
     showBrowseRows && !publisherCategory ? matchingRecommendations : [];
   const installCounts = usePublisherInstallCounts(
@@ -2007,6 +2279,7 @@ export function Settings({
     const metadata = row?.metadata ?? [
       pluginCategoryLabel(manifest.discovery?.category || "other"),
     ];
+    if (previewIds.has(manifest.id)) metadata.unshift("Installed");
     if (bundled) metadata.push("Bundled", "By Buzz");
     else {
       if (!row) {
@@ -2034,51 +2307,50 @@ export function Settings({
   };
   const recommendationCards =
     marketplacePreview || publisherOnly
-      ? recommendations.map((entry) => {
-          const action =
-            entry.state === "missing"
-              ? "Install"
-              : entry.state === "outdated" &&
-                  managed?.status === "ready" &&
-                  offeredManaged(entry, managed.source)
-                ? "Update"
-                : "Manage";
-          // Manage describes the installed copy. Install and Update must
-          // describe the exact package offered by the policy.
-          const installed = action === "Manage" && installedById.get(entry.id);
-          const listing = installed
-            ? undefined
-            : managedPluginListing(entry, publisherCatalog.listings);
-          const card = installed
-            ? pluginCard(installed)
-            : {
-                product: `recommended:${entry.id}`,
-                name: listing?.name ?? entry.id,
-                description: listing?.tagline || listing?.description,
-                listing,
-                icon: <PluginListingIcon logo={listing?.logo} />,
-              };
-          return {
-            ...card,
-            id: entry.id,
-            installed: installedById.has(entry.id),
-            rowAction: pluginRowAction(
-              action,
-              card.name,
-              (event) => openPluginProduct(card.product, event.currentTarget),
-              busy,
-            ),
-          };
-        })
+      ? recommendations
+          .filter((entry) => !excludedIds.has(entry.id))
+          .map((entry) => {
+            const action =
+              entry.state === "missing"
+                ? "Install"
+                : entry.state === "outdated" &&
+                    managed?.status === "ready" &&
+                    offeredManaged(entry, managed.source)
+                  ? "Update"
+                  : "Manage";
+            // Manage describes the installed copy. Install and Update must
+            // describe the exact package offered by the policy.
+            const installed =
+              action === "Manage" && installedById.get(entry.id);
+            const listing = installed
+              ? undefined
+              : managedPluginListing(entry, publisherCatalog.listings);
+            const card = installed
+              ? pluginCard(installed)
+              : {
+                  product: `recommended:${entry.id}`,
+                  name: listing?.name ?? entry.id,
+                  description: listing?.tagline || listing?.description,
+                  listing,
+                  icon: <PluginListingIcon logo={listing?.logo} />,
+                };
+            return {
+              ...card,
+              id: entry.id,
+              inPreview: previewIds.has(entry.id),
+              installed: installedById.has(entry.id),
+              rowAction: pluginRowAction(
+                action,
+                card.name,
+                (event) => openPluginProduct(card.product, event.currentTarget),
+                busy,
+              ),
+            };
+          })
       : [];
   const splitMarketplace =
     marketplaceView &&
     (recommendationCards.length > 0 || recommendationRows.length > 0);
-  const categoryCore = publisherCategory
-    ? groupPlugins(pluginInventory.core, { core: true }).find(
-        (group) => group.id === publisherCategory,
-      )?.plugins
-    : undefined;
   const coreCards = marketplacePreview
     ? pluginInventory.core
         .map((plugin) => ({
@@ -2157,6 +2429,10 @@ export function Settings({
   );
   const showPublisherCatalog =
     selected === "plugins" && publisherCatalogEnabled && !!onMarketplaceRoute;
+  const sectionComplete =
+    previewSection &&
+    (coreView || !showPublisherCatalog || publisherCatalog.listings) &&
+    [...sectionIds].every((id) => excludedIds.has(id));
   const addressedProduct = !pluginsPage
     ? undefined
     : publisherSlug || linkedListing
@@ -3011,7 +3287,7 @@ export function Settings({
                 pluginsPage
                   ? exploringPlugins
                     ? "Explore plugins"
-                    : "Installed plugins"
+                    : "Your plugins"
                   : undefined
               }
               className={pluginsPage ? styles.pluginPageContent : undefined}
@@ -3071,6 +3347,57 @@ export function Settings({
                   <p className="m-0 text-pretty text-body text-secondary">
                     {intro.description}
                   </p>
+                  {previewSection && (
+                    <PopoverRoot
+                      open={previewOpen}
+                      onOpenChange={(open) =>
+                        setOpenPreviewSection(open ? previewSection : null)
+                      }
+                    >
+                      <PopoverTrigger
+                        ref={previewTrigger}
+                        className={`${styles.installedToggle} text-label-sm`}
+                      >
+                        <span
+                          className={styles.installedMosaic}
+                          aria-hidden="true"
+                        >
+                          {previewPlugins.slice(0, 4).map((plugin) => (
+                            <PluginIcon
+                              key={plugin.manifest.id}
+                              plugin={plugin}
+                              size={10}
+                            />
+                          ))}
+                        </span>
+                        Your plugins ({previewPlugins.length})
+                        <motion.span
+                          className="flex"
+                          initial={false}
+                          animate={{ rotate: previewOpen ? 180 : 0 }}
+                          transition={{ duration: reducedMotion ? 0 : 0.18 }}
+                        >
+                          <CaretDownIcon size={16} aria-hidden="true" />
+                        </motion.span>
+                      </PopoverTrigger>
+                      <InstalledPreview
+                        plugins={previewPlugins}
+                        statusFor={previewStatus}
+                        onViewAll={() => {
+                          setOpenPreviewSection(null);
+                          installedSearch[1]("");
+                          onPluginTabChange?.("installed");
+                        }}
+                        busy={busy}
+                        listingFor={installedListing}
+                        onOpen={(key) => {
+                          setOpenPreviewSection(null);
+                          openPluginProduct(key, previewTrigger.current);
+                        }}
+                        onToggle={togglePlugin}
+                      />
+                    </PopoverRoot>
+                  )}
                 </header>
               )}
               {catalog && (
@@ -3325,6 +3652,7 @@ export function Settings({
                                     </div>
                                   )}
                                 {pluginGroups.length === 0 &&
+                                  previewPlugins.length === 0 &&
                                   matchingRecommendations.length === 0 &&
                                   (!pluginsPage || !catalogTab || flatAll) && (
                                     <EmptyState
@@ -3367,7 +3695,7 @@ export function Settings({
                           {filter === pluginFilter &&
                             catalogTab &&
                             publisherCategory &&
-                            categoryCore &&
+                            categoryCore.length > 0 &&
                             renderPluginGroup({
                               id: "core",
                               label: "Core",
@@ -3435,6 +3763,7 @@ export function Settings({
                             catalogTab &&
                             showPublisherCatalog && (
                               <PublisherMarketplace
+                                previewIds={previewIds}
                                 installedUpdates={installedUpdates}
                                 data={publisherCatalog}
                                 installCounts={installCounts}
@@ -3459,15 +3788,17 @@ export function Settings({
                                       }
                                     : undefined
                                 }
-                                excludeIds={
-                                  categoryCore?.map(
-                                    ({ manifest }) => manifest.id,
-                                  ) ??
-                                  (publisherOnly
-                                    ? recommendationCards
-                                    : recommendationRows
-                                  ).map(({ id }) => id)
-                                }
+                                excludeIds={[
+                                  ...excludedIds,
+                                  ...(publisherCategory
+                                    ? categoryCore.map(
+                                        ({ manifest }) => manifest.id,
+                                      )
+                                    : (publisherOnly
+                                        ? recommendationCards
+                                        : recommendationRows
+                                      ).map(({ id }) => id)),
+                                ]}
                                 browseOrder={
                                   pluginsPage
                                     ? marketplacePreview
@@ -3524,6 +3855,13 @@ export function Settings({
                                 onManage={openInstalledPlugin}
                               />
                             )}
+                          {filter === pluginFilter && sectionComplete && (
+                            <EmptyState
+                              icon={<SquaresFourIcon size={24} />}
+                              title="No more plugins to add"
+                              description="Open Your plugins above to manage this collection."
+                            />
+                          )}
                           {filter === pluginFilter && categoryShelves}
                         </PluginRowPreviewGroup>
                       );

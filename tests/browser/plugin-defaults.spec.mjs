@@ -18,7 +18,7 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 async function plugins(page) {
   await openSettings(page);
   await selectSettingsSection(page, "Manage plugins");
-  await openPluginView(page, "Installed plugins");
+  await openPluginView(page, "Your plugins");
 }
 
 // An unseeded page exercises startup ordering: plugin storage must mark the
@@ -125,7 +125,7 @@ test("an untouched client profile keeps its defaults and can opt in to Docs", as
   await setPluginEnabled(upgraded, "Docs", true);
   await expect(action).toHaveAccessibleName("Disable Docs");
   await upgraded.reload();
-  await openPluginView(upgraded, "Installed plugins");
+  await openPluginView(upgraded, "Your plugins");
   await expect(action).toHaveAccessibleName("Disable Docs");
   await closeSettings(upgraded);
   await docs.click();
@@ -162,7 +162,7 @@ test("an existing profile can opt in to Bestie and keep its choice across reload
   await bestie.click();
   await expect(bestie).toHaveAccessibleName(/^Disable /);
   await page.reload();
-  await openPluginView(page, "Installed plugins");
+  await openPluginView(page, "Your plugins");
   await expect(bestie).toHaveAccessibleName(/^Disable /);
   await closeSettings(page);
   await openPage(page, "Messages");
@@ -186,7 +186,7 @@ test("an existing profile can opt in to Bestie and keep its choice across reload
   });
   await expect(createAgent).toBeVisible();
   await plugins(page);
-  await openPluginView(page, "Installed plugins");
+  await openPluginView(page, "Your plugins");
   await bestie.click();
   await expect(bestie).toHaveAccessibleName(/^Enable /);
   await page.reload();
@@ -277,7 +277,7 @@ test("Membership action removes and restores the working Invite destination", as
   await page.reload();
   await searchBrowsePlugins(page, "Moderation");
   await expect(moderation).toHaveAccessibleName("Unavailable Moderation");
-  await openPluginView(page, "Installed plugins");
+  await openPluginView(page, "Your plugins");
   await expect(admin).toHaveAccessibleName(/^Disable /);
   await closeSettings(page);
   await menu();

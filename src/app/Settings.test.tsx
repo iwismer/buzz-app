@@ -555,7 +555,7 @@ it.each([false, true])("groups plugins (Essentials=%s)", async (essentials) => {
   fireEvent.change(search, { target: { value: "  BUZZ.CODEX  " } });
   expect(within(content).queryAllByRole("article")).toHaveLength(0);
 
-  fireEvent.click(within(content).getByRole("tab", { name: "Installed" }));
+  fireEvent.click(within(content).getByRole("tab", { name: "Your plugins" }));
   expect(search).toHaveValue("");
   fireEvent.change(search, { target: { value: "Reconcile" } });
   expect(within(content).getAllByRole("article")).toHaveLength(1);
@@ -1090,10 +1090,215 @@ it("confirms rollback in plugin details and retains failures for retry", async (
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
+it("opens the full installed grid from the selected category toolbar", async () => {
+  const { snapshot, publish, manager, showSettings } = reviewPluginFixture({
+    pluginsPage: true,
+    navigationPane: true,
+    activePluginTab: "all",
+    navigation: {
+      entryId: "agents",
+      target: {
+        version: 1,
+        kind: "settings",
+        section: "plugins",
+        route: {
+          version: 1,
+          params: { marketplace: true, category: "agents" },
+        },
+      },
+      complete: vi.fn(),
+      savePosition: vi.fn(),
+    } as unknown as Parameters<typeof Settings>[0]["navigation"],
+    onMarketplaceCategory: () => {},
+  });
+  const catalog = snapshot.configuration.catalog;
+  const core = catalog.plugins[0];
+  if (!core) throw new Error("Missing bundled fixture");
+  catalog.plugins = [
+    ...Array.from({ length: 6 }, (_, index) => ({
+      ...core,
+      manifest: {
+        ...core.manifest,
+        id: `example.addon${index}`,
+        name: `Addon ${index}`,
+      },
+    })),
+    {
+      ...core,
+      enabled: false,
+      manifest: {
+        ...core.manifest,
+        id: "example.disabled",
+        name: "A disabled plugin",
+      },
+    },
+    {
+      ...core,
+      manifest: {
+        ...core.manifest,
+        id: "example.other",
+        name: "A different category",
+        discovery: { category: "other", tags: [] },
+      },
+    },
+    core,
+  ];
+  showSettings(false);
+  act(publish);
+  showSettings(true);
+  expect(screen.queryByText("No more plugins to add")).toBeNull();
+  const toggle = screen.getByRole("button", {
+    name: "Your plugins (7)",
+    expanded: false,
+  });
+  expect(screen.queryByRole("dialog", { name: "Your plugins" })).toBeNull();
+  await userEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(toggle);
+  expect(screen.queryByRole("dialog", { name: "Your plugins" })).toBeNull();
+  await userEvent.click(toggle);
+  const preview = within(screen.getByRole("dialog", { name: "Your plugins" }));
+  const entries = preview.getAllByRole("listitem");
+  expect(entries).toHaveLength(7);
+  expect(entries[0]).toHaveTextContent("Addon 0");
+  expect(
+    screen.queryByRole("button", { name: "View Alphabet bundled details" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Enable A disabled plugin" }),
+  ).toBeVisible();
+  expect(
+    preview.getByRole("button", { name: "Alphabet bundled" }),
+  ).toBeVisible();
+  expect(
+    preview.queryByRole("button", { name: /^More actions for / }),
+  ).toBeNull();
+  fireEvent.contextMenu(preview.getByRole("button", { name: "Addon 1" }));
+  await userEvent.click(
+    await screen.findByRole("menuitem", { name: "Disable" }),
+  );
+  expect(manager.change).toHaveBeenCalledWith("disable", "example.addon1");
+  expect(screen.getByRole("dialog", { name: "Your plugins" })).toBeVisible();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Enable A disabled plugin" }),
+  );
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  catalog.plugins = catalog.plugins.map((plugin) =>
+    plugin.manifest.id === "example.disabled"
+      ? { ...plugin, enabled: true }
+      : plugin,
+  );
+  act(publish);
+  expect(
+    screen.getByRole("button", { name: "View A disabled plugin details" }),
+  ).toHaveAccessibleDescription(/^.*Installed, /);
+  await userEvent.click(toggle);
+  const updated = within(
+    screen.getByRole("dialog", { name: "Your plugins" }),
+  ).getAllByRole("listitem");
+  expect(updated).toHaveLength(8);
+  expect(updated.slice(0, 7).map((row) => row.textContent)).toEqual(
+    entries.map((row) => row.textContent),
+  );
+  expect(updated[6]).toHaveTextContent("Alphabet bundled");
+  expect(updated[7]).toHaveTextContent("A disabled plugin");
+  expect(
+    screen.getByRole("button", { name: "Disable A disabled plugin" }),
+  ).toBeVisible();
+  expect(screen.queryByText("No more plugins to add")).toBeNull();
+  showSettings(false);
+  showSettings(true);
+  expect(screen.getByText("No more plugins to add")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Disable A disabled plugin" }),
+  ).toBeNull();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Your plugins (8)", expanded: false }),
+  );
+  const reopened = within(screen.getByRole("dialog", { name: "Your plugins" }));
+  expect(reopened.getAllByRole("listitem")).toHaveLength(8);
+  expect(reopened.getAllByRole("listitem")[0]).toHaveTextContent(
+    "A disabled plugin",
+  );
+  await userEvent.click(reopened.getByRole("button", { name: "Addon 0" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("Addon 0");
+});
+
+it("opens the full Your plugins tab from the preview footer", async () => {
+  const onPluginTabChange = vi.fn();
+  reviewPluginFixture({
+    pluginsPage: true,
+    activePluginTab: "core",
+    onPluginTabChange,
+  });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Your plugins (1)" }));
+  await user.click(
+    await screen.findByRole("button", { name: "View all your plugins" }),
+  );
+  expect(onPluginTabChange).toHaveBeenCalledWith("installed");
+  expect(screen.queryByRole("dialog", { name: "Your plugins" })).toBeNull();
+});
+
+it("dismisses the plugin menu before the Your plugins dropdown on Escape", async () => {
+  reviewPluginFixture({ pluginsPage: true, activePluginTab: "core" });
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("button", { name: "Your plugins (1)" });
+  await user.click(trigger);
+  const actions = await screen.findByRole("button", {
+    name: "Alphabet bundled",
+  });
+  await waitFor(() => expect(actions).toHaveFocus());
+  fireEvent.contextMenu(actions);
+  expect(
+    await screen.findByRole("menuitem", { name: "Disable" }),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(screen.getByRole("menu").contains(document.activeElement)).toBe(
+      true,
+    ),
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(actions).toHaveFocus());
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
+it("offers only Copy link for required plugins in the Your plugins preview", async () => {
+  const { snapshot, publish, showSettings } = reviewPluginFixture({
+    pluginsPage: true,
+    activePluginTab: "core",
+  });
+  const bundled = snapshot.configuration.catalog.plugins[0];
+  if (!bundled) throw new Error("Missing bundled fixture");
+  snapshot.configuration.catalog.plugins = [
+    {
+      ...bundled,
+      manifest: { ...bundled.manifest, id: "buzz.channels", name: "Channels" },
+    },
+  ];
+  showSettings(false);
+  act(publish);
+  showSettings(true);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Your plugins (1)" }),
+  );
+  const preview = within(screen.getByRole("dialog", { name: "Your plugins" }));
+  const user = userEvent.setup();
+  fireEvent.contextMenu(preview.getByRole("button", { name: "Channels" }));
+  expect(screen.queryByRole("menuitem", { name: "Disable" })).toBeNull();
+  await user.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+  expect(await navigator.clipboard.readText()).toBe(
+    "buzz://settings?section=plugins&pluginId=buzz.channels",
+  );
+});
+
 it.each(["all", "core"] as const)(
   "shows every bundled plugin with Essentials first in %s",
   (activePluginTab) => {
-    const { snapshot, publish } = reviewPluginFixture({
+    const { snapshot, publish, showSettings } = reviewPluginFixture({
       pluginsPage: true,
       activePluginTab,
       onMarketplaceCategory: () => {},
@@ -1114,7 +1319,29 @@ it.each(["all", "core"] as const)(
         },
       }),
     );
+    showSettings(false);
     act(publish);
+    showSettings(true);
+    expect(
+      !!screen.queryByRole("button", {
+        name: "Your plugins (6)",
+        expanded: false,
+      }),
+    ).toBe(activePluginTab === "core");
+    if (activePluginTab === "core") {
+      fireEvent.click(screen.getByRole("button", { name: "Your plugins (6)" }));
+      const preview = within(
+        screen.getByRole("dialog", { name: "Your plugins" }),
+      );
+      expect(preview.getAllByRole("listitem")).toHaveLength(6);
+      expect(preview.getAllByRole("listitem")[0]).toHaveTextContent("Z");
+      expect(
+        screen.queryByRole("button", { name: /^View .* details$/ }),
+      ).toBeNull();
+      expect(screen.queryByText("No plugins to show")).toBeNull();
+      expect(screen.getByText("No more plugins to add")).toBeVisible();
+      return;
+    }
     const rows = screen.getAllByRole("button", { name: /^View .* details$/ });
     expect(rows).toHaveLength(6);
     expect(rows[0]).toHaveAccessibleName("View Z details");
@@ -1242,7 +1469,7 @@ it("lists Core-tagged bundled plugins in their categories and filters them like 
     within(bundledPanel).getByRole("button", { name: "Enable Agents" }),
   ).toBeVisible();
   expect(within(bundledPanel).queryByText("Profiles")).toBeNull();
-  fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Your plugins" }));
   content = screen.getByRole("tabpanel");
   expect(
     within(content).queryByRole("button", { name: "View Agents details" }),
@@ -3685,6 +3912,76 @@ const managedPolicy = (...states: ("missing" | "current" | "outdated")[]) => ({
   })),
 });
 
+it("keeps paused and failed plugins in Your plugins and ignores stale activation errors", async () => {
+  const { manager, snapshot, publish, showSettings, external } =
+    reviewPluginFixture({
+      pluginsPage: true,
+      activePluginTab: "marketplace",
+    });
+  showSettings(false);
+  Object.assign(manager, { imports: {} });
+  Object.assign(snapshot.configuration, { managed: managedPolicy("current") });
+  snapshot.configuration.externalPluginsPaused = true;
+  act(publish);
+  showSettings(true);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Your plugins (1)" }),
+  );
+  const preview = within(screen.getByRole("dialog", { name: "Your plugins" }));
+  expect(preview.getByText("Paused")).toBeVisible();
+  snapshot.configuration.externalPluginsPaused = false;
+  snapshot.activation[external.manifest.id] = {
+    revision: external.revision,
+    error: "Activation failed",
+  };
+  act(publish);
+  expect(preview.getByText("Failed")).toBeVisible();
+  external.revision = "new";
+  act(publish);
+  expect(preview.queryByText("Failed")).toBeNull();
+  external.error = "Load failed";
+  act(publish);
+  expect(preview.getByText("Failed")).toBeVisible();
+});
+
+it("keeps disabled Marketplace plugins in Your plugins until removal", async () => {
+  const { manager, snapshot, publish, showSettings, external } =
+    reviewPluginFixture({
+      pluginsPage: true,
+      activePluginTab: "marketplace",
+    });
+  showSettings(false);
+  Object.assign(manager, { imports: {} });
+  Object.assign(snapshot.configuration, { managed: managedPolicy("current") });
+  external.enabled = false;
+  act(publish);
+  showSettings(true);
+  const user = userEvent.setup();
+  const toggle = screen.getByRole("button", { name: "Your plugins (1)" });
+  await user.click(toggle);
+  const preview = within(screen.getByRole("dialog", { name: "Your plugins" }));
+  expect(preview.getByText("Disabled")).toBeVisible();
+  const actions = preview.getByRole("button", {
+    name: /^Zebra external/,
+  });
+  fireEvent.contextMenu(actions);
+  await user.click(await screen.findByRole("menuitem", { name: "Enable" }));
+  expect(manager.change).toHaveBeenCalledWith("enable", external.manifest.id);
+  external.enabled = true;
+  act(publish);
+  expect(preview.queryByText("Disabled")).toBeNull();
+  fireEvent.contextMenu(actions);
+  await user.click(await screen.findByRole("menuitem", { name: "Disable" }));
+  expect(manager.change).toHaveBeenCalledWith("disable", external.manifest.id);
+  external.enabled = false;
+  act(publish);
+  expect(preview.getByText("Disabled")).toBeVisible();
+  expect(toggle).toHaveAccessibleName("Your plugins (1)");
+  snapshot.configuration.catalog.plugins = [];
+  act(publish);
+  expect(toggle).not.toBeInTheDocument();
+});
+
 it("recommends managed plugins in Settings and points to them from navigation", async () => {
   const git = vi.fn(async () => ({
     token: "managed",
@@ -3779,7 +4076,7 @@ it("offers Review update for a managed plugin whose pinned commit changed", () =
   expect(
     screen.getByRole("button", { name: "Review update example.external" }),
   ).toBeVisible();
-  fireEvent.click(screen.getByRole("tab", { name: "Installed" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Your plugins" }));
   expect(
     screen.getByRole("button", { name: "View Zebra external details" }),
   ).toHaveAccessibleDescription(/Managed by Example Org/);

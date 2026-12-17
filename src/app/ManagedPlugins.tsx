@@ -201,11 +201,7 @@ export function ManagedPlugins({
     return (
       <Button
         size="sm"
-        variant={
-          hovered || (!compact && entry.state === "missing")
-            ? "prominent"
-            : "subtle"
-        }
+        variant={hovered || entry.state === "missing" ? "prominent" : "subtle"}
         disabled={busy}
         aria-label={`${label} ${name}`}
         data-plugin-install-action={renderProduct ? "" : undefined}

@@ -194,8 +194,9 @@
 }
 
 .pluginIntro {
+  --intro-gap: var(--space-4);
   display: grid;
-  gap: var(--space-4);
+  gap: var(--intro-gap);
   padding-block: var(--space-8) calc(2 * var(--space-6));
   text-align: center;
 }
@@ -264,7 +265,7 @@
 
 @container plugin-page (max-width: 32rem) {
   .pluginIntro {
-    gap: var(--space-2);
+    --intro-gap: var(--space-2);
     padding-block: var(--space-4) var(--space-6);
   }
 
@@ -415,6 +416,107 @@
   }
 }
 
+.installedToggle {
+  display: inline-flex;
+  justify-self: center;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-subtle);
+  cursor: pointer;
+}
+
+.installedToggle:hover,
+.installedToggle[aria-expanded="true"] {
+  color: var(--text-standard);
+  background: var(--affordance-subtle-hover);
+}
+
+.installedToggle:focus-visible {
+  outline: 2px solid var(--border-focus);
+}
+
+.installedMosaic {
+  display: grid;
+  margin-inline-end: var(--space-1);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-half);
+  width: var(--space-8);
+  height: var(--space-8);
+  align-content: center;
+}
+
+.installedPreview {
+  container: plugin-preview / inline-size;
+  display: grid;
+  justify-items: center;
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+
+.installedGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  list-style: none;
+  gap: var(--space-2);
+}
+
+.installedRow {
+  min-width: 0;
+}
+
+.installedEntry {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: var(--interaction-row-hover);
+  color: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .installedEntry:hover {
+    background-color: color-mix(
+      in srgb,
+      var(--interaction-row-hover) 70%,
+      transparent
+    );
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .installedEntry {
+    transition: background-color var(--duration-state) ease-out;
+  }
+}
+
+.installedEntry:focus-visible {
+  outline: 2px solid var(--border-focus);
+}
+
+@container plugin-preview (max-width: 46rem) {
+  .installedGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container plugin-preview (max-width: 34rem) {
+  .installedGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .pluginCategories {
   position: relative;
   display: grid;
@@ -469,6 +571,29 @@
   flex: none;
   place-items: center;
   color: var(--text-secondary);
+}
+
+.installedMosaic > .pluginIcon {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.installedMosaic > .pluginIcon:only-child {
+  grid-column: span 2;
+}
+
+.installedMosaic svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.installedEntry > .pluginIcon {
+  width: 2.25rem;
+  height: 2.25rem;
+  overflow: hidden;
 }
 
 .pluginShortcutIcon > .pluginIcon {
