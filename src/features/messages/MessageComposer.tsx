@@ -5945,7 +5945,7 @@ function Composer({
                       checked={alsoSendToChannel}
                       disabled={editingDisabled || sendPending}
                       onCheckedChange={(checked) => {
-                        if (checked && canAskQuietly) chooseQuiet(false);
+                        if (checked) chooseQuiet(false);
                         setAlsoSendToChannel(checked);
                       }}
                     />

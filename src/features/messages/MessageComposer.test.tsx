@@ -22785,7 +22785,10 @@ it.each(["no history that way", "a rebound Back"])(
 async function quietDraft(
   members = [first.pubkey, second.pubkey],
   eligibility: "supported" | "other owner" | "unsupported" = "supported",
-  soloLink?: string,
+  {
+    soloLink,
+    shareFirst = false,
+  }: { soloLink?: string; shareFirst?: boolean } = {},
 ) {
   const agents = sessionAgents("thread");
   Object.assign(agents, { portable: async () => ({ agents: [] }) });
@@ -22795,7 +22798,7 @@ async function quietDraft(
     threadRootId: "b".repeat(64),
     allowChannelBroadcast: true,
     members,
-    defaultMention: first,
+    ...(!shareFirst ? { defaultMention: first } : {}),
   });
   const agent = agents.find(first.pubkey);
   const type = agents.types()[0];
@@ -22806,6 +22809,12 @@ async function quietDraft(
   });
   Object.assign(type, { invocationRouting: eligibility !== "unsupported" });
   await userEvent.type(h.input(), "Check coverage");
+  if (shareFirst) {
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Also send to channel" }),
+    );
+    act(() => h.input().insertText("", first));
+  }
   return h;
 }
 
@@ -22908,39 +22917,70 @@ it.each([
   },
 );
 
-it("keeps quiet off after cancelling a Solo link broadcast", async () => {
-  const id = "11111111-1111-4111-8111-111111111111";
-  const h = await quietDraft(undefined, "supported", id);
-  const end = h.input().value.length;
-  act(() => {
-    h.input().setSelectionRange(end, end);
-    h.input().insertText(` buzz://channel/${id}`);
-  });
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "Also send to channel" }),
-  );
-  fireEvent.click(h.send());
-  const dialog = await screen.findByRole("alertdialog", {
-    name: "Share this chat?",
-  });
-  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  act(() => {
-    const input = h.input();
-    input.focus();
-    input.setSelectionRange(end, input.value.length);
-    input.insertText(" again");
-  });
-  fireEvent.click(h.send());
-  await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
-  const tags = h.publish.mock.calls[0]?.[0].tags;
-  expect(tags).toContainEqual(["p", first.pubkey]);
-  expect(tags).not.toContainEqual(["broadcast", "1"]);
-  expect(tags).not.toContainEqual([
-    "buzz:subthread-audience",
-    "agents",
-    "participants",
-  ]);
-});
+it.each([false, true])(
+  "keeps quiet off after reopening a shared draft (share first %s)",
+  async (shareFirst) => {
+    const h = await quietDraft(undefined, "supported", { shareFirst });
+    if (!shareFirst)
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: "Also send to channel" }),
+      );
+    h.reopen();
+    fireEvent.click(h.send());
+    await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+    const tags = h.publish.mock.calls[0]?.[0].tags;
+    expect(tags).toContainEqual(["p", first.pubkey]);
+    expect(tags).not.toContainEqual(["broadcast", "1"]);
+    expect(tags).not.toContainEqual([
+      "buzz:subthread-audience",
+      "agents",
+      "participants",
+    ]);
+  },
+);
+
+it.each([false, true])(
+  "keeps quiet off after cancelling a Solo link broadcast (share first %s)",
+  async (shareFirst) => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const h = await quietDraft(undefined, "supported", {
+      soloLink: id,
+      shareFirst,
+    });
+    const end = h.input().value.length;
+    act(() => {
+      h.input().setSelectionRange(end, end);
+      h.input().insertText(` buzz://channel/${id}`);
+    });
+    if (!shareFirst)
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: "Also send to channel" }),
+      );
+    fireEvent.click(h.send());
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Share this chat?",
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
+    act(() => {
+      const input = h.input();
+      input.focus();
+      input.setSelectionRange(end, input.value.length);
+      input.insertText(" again");
+    });
+    fireEvent.click(h.send());
+    await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
+    const tags = h.publish.mock.calls[0]?.[0].tags;
+    expect(tags).toContainEqual(["p", first.pubkey]);
+    expect(tags).not.toContainEqual(["broadcast", "1"]);
+    expect(tags).not.toContainEqual([
+      "buzz:subthread-audience",
+      "agents",
+      "participants",
+    ]);
+  },
+);
 
 it("defaults a single supported agent mention to a quiet subthread", async () => {
   const { h } = await quietComposer();
