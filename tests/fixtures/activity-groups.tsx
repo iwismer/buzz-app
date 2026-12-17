@@ -253,18 +253,22 @@ function Fixture() {
               ...update(2, false),
               id: "2".repeat(64),
               authorId: owner.session.viewer,
-              content: viewerMark
-                ? "The draft is ready."
-                : "Second thread title",
-              threadTitle: !viewerMark,
-              reactions: viewerMark
-                ? []
-                : [
-                    {
-                      content: "🎉",
-                      events: [{ id: "3".repeat(64), authorId: agent }],
-                    },
-                  ],
+              ...(viewerMark
+                ? {
+                    content: "The draft is ready.",
+                    threadTitle: false,
+                    reactions: [],
+                  }
+                : {
+                    content: "Second thread title",
+                    threadTitle: true,
+                    reactions: [
+                      {
+                        content: "🎉",
+                        events: [{ id: "3".repeat(64), authorId: agent }],
+                      },
+                    ],
+                  }),
             },
             ...(gutter
               ? [
@@ -297,11 +301,12 @@ function Fixture() {
                           : {
                               ...update(4, false),
                               id: "4".repeat(64),
-                              content: viewerMark
-                                ? "Thanks for sharing.\nI added a few comments.\nLet’s discuss."
-                                : "The surrounding conversation continues here.",
+                              content:
+                                "The surrounding conversation continues here.",
                               ...(viewerMark
                                 ? {
+                                    content:
+                                      "Thanks for sharing.\nI added a few comments.\nLet’s discuss.",
                                     replyCount: 1,
                                     participants: [owner.session.viewer],
                                   }

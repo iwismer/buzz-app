@@ -301,7 +301,6 @@ export function GutterMarkRun({
   gutterMarks,
   arrival,
 }: {
-  unreadAfter?: boolean;
   /** Place the mark and report whether its virtual neighbors have measured. */
   onReveal?(target: HTMLElement): boolean;
   gutterMarks?: ConversationExtensions["gutterMarks"] | undefined;
@@ -320,6 +319,8 @@ export function GutterMarkRun({
   onOpenThread?: OpenThread | undefined;
   previousId?: string | undefined;
   nextId?: string | undefined;
+  /** The virtual item immediately after this run starts with New messages. */
+  unreadAfter?: boolean;
 }) {
   const contributions = useGutterMarks(gutterMarks);
   const density = useMessageDensity();
