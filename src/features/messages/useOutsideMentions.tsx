@@ -100,7 +100,7 @@ export function useOutsideMentions({
   channelId,
   channelName,
   recipients,
-  groupReach = [],
+  groupsMentioned = false,
   sending,
   focusComposer,
 }: {
@@ -108,8 +108,9 @@ export function useOutsideMentions({
   channelId: string;
   channelName: string;
   recipients: readonly MentionRecipient[];
-  /** People a group the draft mentions can notify wherever they are. */
-  groupReach?: readonly string[];
+  /** The draft mentions a group, which may notify people outside the
+   * channel: any group's roster may have changed since it was read. */
+  groupsMentioned?: boolean;
   /** A send is preparing: the switches it read are fixed until it ends. */
   sending: boolean;
   focusComposer(): void;
@@ -134,6 +135,16 @@ export function useOutsideMentions({
         ? directMessageAddsAgents(session, channel, fixed)
         : canAddMembers(session, channel)),
   );
+  // Group mentions push to members outside only a public, listed channel.
+  const listedPublic = useListedChannel(
+    session.channels,
+    channelId,
+    (channel) =>
+      channel?.visibility === "public" &&
+      !channel.private &&
+      channel.channelType !== "dm",
+  );
+  const groupMayReach = groupsMentioned && listedPublic;
   const isPrivate = useListedChannel(
     session.channels,
     channelId,
@@ -468,8 +479,8 @@ export function useOutsideMentions({
               ) : (
                 <>
                   <strong>{person.name}</strong> isn't in this {place}
-                  {groupReach.includes(person.pubkey)
-                    ? ", but a group you mentioned can still notify them."
+                  {groupMayReach
+                    ? " and may still be notified through a group you mentioned."
                     : " and won't be notified."}
                   {canAdd ? null : " You can't add members here."}
                 </>
@@ -506,8 +517,7 @@ export function useOutsideMentions({
     muted: outside
       .filter(
         (person) =>
-          (!canAdd || !chosen.includes(person.pubkey)) &&
-          !groupReach.includes(person.pubkey),
+          (!canAdd || !chosen.includes(person.pubkey)) && !groupMayReach,
       )
       .map((person) => person.pubkey),
     /** The keys a send now would leave as references, adding no one. */

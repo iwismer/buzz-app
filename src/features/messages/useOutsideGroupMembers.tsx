@@ -327,16 +327,6 @@ export function useOutsideGroupMembers({
 
   return {
     strip,
-    /** Everyone the draft's mentioned groups can notify, as last read. */
-    reaches: [
-      ...new Set(
-        (groups ?? []).flatMap((group) =>
-          chips?.some((chip) => chip.id === group.id)
-            ? (fresh[group.id] ?? group.members)
-            : [],
-        ),
-      ),
-    ],
     /** Some group is switched on, so send must add its people first. */
     adding: Object.keys(agreed).length > 0,
     confirm,

@@ -19337,24 +19337,48 @@ it("refuses a full group plus an agent who hasn't joined a Solo chat before addi
   expect(g.h.messages.send).not.toHaveBeenCalled();
 });
 
-it("doesn't promise an outside person won't be notified when a mentioned group has them", async () => {
-  // The directory lists Honey in @design; neither is in the channel.
-  const g = groupChips(async () => [designGroup([first.pubkey])], {
-    add: vi.fn(async () => {}),
-  });
-  g.pick("Look @des");
-  await g.mention("Hon", first);
-  const strip = await screen.findByRole("group", {
-    name: "People outside this channel",
-  });
-  expect(strip).toHaveTextContent(
-    "Honey isn't in this channel, but a group you mentioned can still notify them.",
-  );
-  expect(strip).not.toHaveTextContent("won't be notified");
-  expect(
-    within(g.h.input()).queryByRole("img", { name: /won't be notified/ }),
-  ).toBeNull();
-});
+it.each([
+  ["public", "and may still be notified through a group you mentioned."],
+  ["private", "and won't be notified."],
+] as const)(
+  "says whether a group can still reach someone outside a %s channel, whatever its cached roster says",
+  async (visibility, says) => {
+    // The cached directory doesn't list Honey in @design; the relay may.
+    const g = groupChips(async () => [designGroup([second.pubkey])], {
+      add: vi.fn(async () => {}),
+    });
+    const viewer = "e".repeat(64);
+    const list = {
+      status: "ready",
+      channels: [
+        {
+          id: "channel",
+          name: "channel",
+          channelType: "stream",
+          visibility,
+          ...(visibility === "private" ? { private: true } : {}),
+          members: [viewer],
+          viewerMembership: { pubkey: viewer, joined: true },
+        },
+      ],
+    };
+    g.h.retarget({
+      session: {
+        ...g.session,
+        channels: {
+          ...g.session.channels,
+          list: () => list,
+          subscribeList: () => () => {},
+        },
+      } as unknown as RelaySession,
+    });
+    g.pick("Look @des");
+    await g.mention("Hon", first);
+    expect(
+      await screen.findByRole("group", { name: "People outside this channel" }),
+    ).toHaveTextContent(`Honey isn't in this channel ${says}`);
+  },
+);
 
 it("turns a group that stopped being mentionable into text at send, keeping the draft, and the next send carries no group", async () => {
   // Renamed since the picker listed it.

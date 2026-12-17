@@ -1054,28 +1054,28 @@ export function createUnread({
    * mentionable groups, so the tag itself needs no further gate. */
   function inMentionedGroup(event: RelayEvent): boolean {
     // Only where the relay advertises group mentions (the store offers
-    // viewerGroups only then): elsewhere a g tag is just a tag.
-    if (event.pubkey === viewer || !channels.viewerGroups) return false;
+    // viewerGroups only then): elsewhere a g tag is just a tag. The viewer's
+    // own messages are settled where `p` mentions are, so their agent's
+    // relayed mention still counts.
+    if (!channels.viewerGroups) return false;
     return event.tags.some((tag) => {
       if (tag.length !== 2 || tag[0] !== "g" || !tag[1]) return false;
       const group = channels.get?.(tag[1]);
       return group?.channelType === "group" && !!group.viewerMembership?.joined;
     });
   }
-  /** A `g` tag names a group whose roster hasn't arrived, so whether it
-   * mentions the viewer is still unknown (any message, any category). A group the viewer isn't in may
-   * never arrive, so this holds only within a live alert's window. */
+  /** A live event names a group before the viewer's groups have loaded:
+   * until a complete roster read commits (it reads the viewer's group
+   * rosters too), whether it mentions the viewer is unknown. After that, a
+   * group the viewer isn't in is known not to be theirs. */
   function groupUnsettled(event: RelayEvent): boolean {
-    if (event.pubkey === viewer || !channels.viewerGroups) return false;
+    if (!channels.viewerGroups) return false;
     if (Date.now() / 1000 - event.created_at > LIVE_ALERT_WINDOW_SECONDS)
       return false;
-    return event.tags.some((tag) => {
-      if (tag.length !== 2 || tag[0] !== "g" || !tag[1]) return false;
-      const group = channels.get?.(tag[1]);
-      return (
-        !group || (group.channelType === "group" && !group.viewerMembership)
-      );
-    });
+    return (
+      channels.list().rosterAsOf === undefined &&
+      event.tags.some((tag) => tag.length === 2 && tag[0] === "g" && !!tag[1])
+    );
   }
   function markReferenced(event: RelayEvent) {
     for (const [name, id] of event.tags)

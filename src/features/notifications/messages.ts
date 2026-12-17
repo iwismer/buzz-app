@@ -6,13 +6,17 @@ import {
 import type { Communities } from "../communities/service";
 import { communityDestination } from "../communities/destination";
 import type { OpenTarget } from "../navigation/targets";
-import type { IncomingListener } from "../relay/incoming";
+import type { IncomingListener, IncomingMessage } from "../relay/incoming";
 import { relayPartition } from "../relay/partition";
 import { LIVE_ALERT_WINDOW_SECONDS } from "../relay/unread";
 import type { RelaySession } from "../relay/session";
-import type { NotificationEligibility, NotificationsService } from "./service";
+import type { NotificationsService } from "./service";
 import { OWN_AGENT_MESSAGES } from "./preferences";
 import { messageNotificationText } from "./content";
+
+/** How long before a live alert's window ends a message still waiting on
+ * the viewer's groups goes through as it is. */
+const FALLBACK_MARGIN_SECONDS = 10;
 
 const labels = {
   mention: "Mentions",
@@ -159,9 +163,38 @@ export function bindMessageNotifications(
       !closed &&
       bound.get(id) === entry &&
       communities.retained(scope)?.session === owned;
+    const unsettled = new Map<string, IncomingMessage>();
+    // If the groups never load (a failed or partial discovery), a waiting
+    // message still goes through as it is, shortly before its window ends.
+    const fallbacks = new Map<string, ReturnType<typeof setTimeout>>();
+    const settling = new Set<string>();
+    const settleLater = (message: IncomingMessage) => {
+      if (fallbacks.has(message.messageId)) return;
+      const due =
+        message.createdAt * 1000 +
+        (LIVE_ALERT_WINDOW_SECONDS - FALLBACK_MARGIN_SECONDS) * 1000 -
+        Date.now();
+      fallbacks.set(
+        message.messageId,
+        setTimeout(
+          () => {
+            fallbacks.delete(message.messageId);
+            if (!unsettled.has(message.messageId)) return;
+            settling.add(message.messageId);
+            try {
+              receive([message]);
+            } finally {
+              settling.delete(message.messageId);
+            }
+          },
+          Math.max(0, due),
+        ),
+      );
+    };
     const receive: IncomingListener = (messages) => {
       for (const message of messages) {
         if (!valid()) return;
+        unsettled.delete(message.messageId);
         const age = Date.now() - message.createdAt * 1000;
         // Coordination between agents never alerts people.
         if (
@@ -174,64 +207,86 @@ export function bindMessageNotifications(
           message.channelId,
           message.messageId,
         );
+        // A message naming a group waits until the viewer's groups have
+        // loaded, then goes through once with what they settle. The live
+        // window bounds the wait.
+        if (attention.groupPending && !settling.has(message.messageId)) {
+          unsettled.set(message.messageId, message);
+          settleLater(message);
+          continue;
+        }
+        clearTimeout(fallbacks.get(message.messageId));
+        fallbacks.delete(message.messageId);
         // Nor does an agent where a plugin made agents quiet, apart from a
         // mention of the viewer it still counts.
         if (owned.quietAgentIncoming(message, !!attention.mentioned)) continue;
         // A reply whose conversation lookup is pending may become thread
         // attention; admission waits until the lookup decides it.
-        const known = attention.category
-          ? [attention.category]
-          : attention.pending
-            ? ["thread" as const]
-            : [];
-        // A message naming a group whose roster hasn't arrived may also be a
-        // mention, whatever else it is: a mention candidate waits for the
-        // roster beside the others. Each applies its own preference, and the
-        // first to alert claims the message, so it alerts once.
-        const held = !!attention.groupPending && !known.includes("mention");
-        const categories = held ? [...known, "mention" as const] : known;
-        let claimed: string | undefined;
-        for (const category of categories) {
-          const waitsForGroup = held && category === "mention";
-          const soloReply =
-            category === "mention"
-              ? localSoloAgentReply(
-                  localActivity,
-                  message,
-                  relayPartition(origin, viewer),
-                )
-              : undefined;
-          if (
-            !category ||
-            (!waitsForGroup &&
-              attention.status !== "eligible" &&
-              !attention.pending) ||
-            soloReply === "reply"
-          )
-            continue;
-          // Where a plugin made agents quiet, a relayed message is the verified
-          // agent's: the viewer's own relay reaches here only as that agent's
-          // counted mention. Elsewhere it stays the signer's, as before. An
-          // attestation can verify while the alert waits, so each check asks
-          // again.
-          const author = () =>
-            owned.quietRelayedAgent(message) ?? message.authorId;
-          const senders = new Map<string, () => MessageSender | "wait">();
-          const check = (id: string) => {
-            let read = senders.get(id);
-            if (!read) {
-              read = messageSender(owned.profiles, id, viewer, () =>
-                notifications.revalidate(),
-              );
-              senders.set(id, read);
-            }
-            return read();
-          };
-          // Workflow output is the community's, not an agent's.
-          const sender = message.workflowOwnerId
-            ? () => "person" as const
-            : () => check(author());
-          const decide = (): NotificationEligibility => {
+        const category =
+          attention.category ?? (attention.pending ? "thread" : undefined);
+        const soloReply =
+          category === "mention"
+            ? localSoloAgentReply(
+                localActivity,
+                message,
+                relayPartition(origin, viewer),
+              )
+            : undefined;
+        if (
+          !category ||
+          (attention.status !== "eligible" && !attention.pending) ||
+          soloReply === "reply"
+        )
+          continue;
+        // Where a plugin made agents quiet, a relayed message is the verified
+        // agent's: the viewer's own relay reaches here only as that agent's
+        // counted mention. Elsewhere it stays the signer's, as before. An
+        // attestation can verify while the alert waits, so each check asks
+        // again.
+        const author = () =>
+          owned.quietRelayedAgent(message) ?? message.authorId;
+        const senders = new Map<string, () => MessageSender | "wait">();
+        const check = (id: string) => {
+          let read = senders.get(id);
+          if (!read) {
+            read = messageSender(owned.profiles, id, viewer, () =>
+              notifications.revalidate(),
+            );
+            senders.set(id, read);
+          }
+          return read();
+        };
+        // Workflow output is the community's, not an agent's.
+        const sender = message.workflowOwnerId
+          ? () => "person" as const
+          : () => check(author());
+        void notifications.admit(
+          category,
+          labels[category],
+          {
+            sourceKey: message.messageId,
+            target: {
+              version: 1,
+              kind: "conversation",
+              scope,
+              channelId: message.channelId,
+              messageId: message.messageId,
+              // A reply opens its thread, which a page may claim as it may a
+              // link to it; one whose root is still unknown is placed when it
+              // opens. A top-level message opens in the timeline, even before
+              // the conversation's rows are fresh.
+              ...(attention.rootId
+                ? {
+                    threadRootId: attention.rootId,
+                    messageLink: "thread" as const,
+                  }
+                : attention.reply
+                  ? {}
+                  : { context: "channel" as const }),
+            },
+          },
+          valid,
+          () => {
             if (
               !valid() ||
               Date.now() - message.createdAt * 1000 >
@@ -245,8 +300,6 @@ export function bindMessageNotifications(
               message.channelId,
               message.messageId,
             );
-            // The group's roster decides this candidate.
-            if (waitsForGroup && attention.groupPending) return "wait";
             if (
               attention.status === "ineligible" ||
               owned.quietAgentIncoming(message, !!attention.mentioned)
@@ -325,70 +378,29 @@ export function bindMessageNotifications(
             // presentation settles. With Notify while viewing, that read must
             // not cancel the alert; a read row no longer in view stays quiet.
             return attention.unread || (whileViewing && attention.viewing);
-          };
-          void notifications.admit(
-            category,
-            labels[category],
-            {
-              sourceKey: waitsForGroup
-                ? `${message.messageId}:mention`
-                : message.messageId,
-              target: {
-                version: 1,
-                kind: "conversation",
-                scope,
-                channelId: message.channelId,
-                messageId: message.messageId,
-                // A reply opens its thread, which a page may claim as it may a
-                // link to it; one whose root is still unknown is placed when it
-                // opens. A top-level message opens in the timeline, even before
-                // the conversation's rows are fresh.
-                ...(attention.rootId
-                  ? {
-                      threadRootId: attention.rootId,
-                      messageLink: "thread" as const,
-                    }
-                  : attention.reply
-                    ? {}
-                    : { context: "channel" as const }),
-              },
-            },
-            valid,
-            // Only the claim's holder may alert. Another candidate waits
-            // rather than dropping out, and a holder that drops out before it
-            // shows releases the claim to the others.
-            () => {
-              const eligible = decide();
-              if (claimed && claimed !== category)
-                return eligible === false ? false : "wait";
-              if (eligible === false && claimed === category)
-                claimed = undefined;
-              if (eligible !== true) return eligible;
-              claimed ??= category;
-              return true;
-            },
-            () =>
-              messageNotificationText(
-                message,
-                category,
+          },
+          () =>
+            messageNotificationText(
+              message,
+              category,
+              owned.channels
+                .list()
+                .channels.find((item) => item.id === message.channelId),
+              owned.profiles
+                .snapshot()
+                .get(message.workflowOwnerId ?? author()),
+              owned.names.resolve(
+                message.workflowOwnerId ?? author(),
+                undefined,
                 owned.channels
                   .list()
-                  .channels.find((item) => item.id === message.channelId),
-                owned.profiles
-                  .snapshot()
-                  .get(message.workflowOwnerId ?? author()),
-                owned.names.resolve(
-                  message.workflowOwnerId ?? author(),
-                  undefined,
-                  owned.channels
-                    .list()
-                    .channels.find((item) => item.id === message.channelId)
-                    ?.members ?? [],
-                ),
-                attention.viaGroup,
+                  .channels.find((item) => item.id === message.channelId)
+                  ?.members ?? [],
               ),
-          );
-        }
+              owned.unread.attention(message.channelId, message.messageId)
+                .viaGroup,
+            ),
+        );
       }
     };
     const stopIncoming = owned.subscribeIncoming(receive);
@@ -416,6 +428,8 @@ export function bindMessageNotifications(
     // after discovery, so an empty startup roster cannot consume the unread
     // owner's one-shot evidence repair.
     const accessChanged = () => {
+      // The viewer's groups may have settled what waiting messages mean.
+      if (unsettled.size) receive([...unsettled.values()]);
       notifications.revalidate();
       // The Dock badge counts the selected community only.
       if (communities.relay.snapshot().session === owned)
@@ -428,6 +442,9 @@ export function bindMessageNotifications(
     };
     const stopAccess = owned.channels.subscribeList(accessChanged);
     entry.stop = () => {
+      for (const timer of fallbacks.values()) clearTimeout(timer);
+      fallbacks.clear();
+      unsettled.clear();
       stopIncoming();
       stopSync();
       stopSidebar();

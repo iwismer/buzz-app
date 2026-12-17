@@ -1165,7 +1165,7 @@ it.each(
     (shape) => [true, false].map((member) => [shape, member] as const),
   ),
 )(
-  "a live message naming a group whose roster hasn't arrived alerts once, as the roster decides, with thread alerts off (%s, member=%s)",
+  "a live message naming a group waits for the viewer's groups to load, then alerts once as they settle it, with thread alerts off (%s, member=%s)",
   async (shape, member) => {
     vi.spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
     const h = await setup(
@@ -1183,20 +1183,21 @@ it.each(
         thread: false,
       },
     });
-    if (shape === "dm")
-      h.emit([
-        signed(h.relay, {
-          kind: 39000,
-          content: JSON.stringify({ name: "dm", channel_type: "dm" }),
-          tags: [
-            ["d", "room"],
-            ["name", "dm"],
-            ["t", "dm"],
-          ],
-          // Newer than the stream metadata the harness starts with.
-          created_at: 1_700_000_001,
-        }),
-      ]);
+    const roomMetadata =
+      shape === "dm"
+        ? signed(h.relay, {
+            kind: 39000,
+            content: JSON.stringify({ name: "dm", channel_type: "dm" }),
+            tags: [
+              ["d", "room"],
+              ["name", "dm"],
+              ["t", "dm"],
+            ],
+            // Newer than the stream metadata the harness starts with.
+            created_at: 1_700_000_001,
+          })
+        : metadata(h.relay, "room", "Room", 1_700_000_000, [["t", "stream"]]);
+    if (shape === "dm") h.emit([roomMetadata]);
     // The viewer's own conversation is thread attention; someone else's,
     // from before the window, is looked up.
     const parent =
@@ -1204,19 +1205,26 @@ it.each(
         ? message(h.viewer, "room", "mine", 1_779_999_990)
         : message(h.peer, "room", "old", 1_700_000_000);
     let release = () => {};
-    if (shape === "unknown reply") {
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const base = h.query.getMockImplementation();
-      h.query.mockImplementation(async (filters, ...rest) => {
-        if (filters[0]?.ids?.includes(parent.id)) {
-          await held;
-          return [parent];
-        }
-        return (await base?.(filters, ...rest)) ?? [];
-      });
-    }
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Discovery's complete roster read: the room, and nothing else.
+    const base = h.query.getMockImplementation();
+    h.query.mockImplementation(async (filters, ...rest) => {
+      if (filters[0]?.ids?.includes(parent.id)) {
+        if (shape === "unknown reply") await held;
+        return [parent];
+      }
+      if (filters.some((filter) => filter.kinds?.includes(39002)))
+        return filters.flatMap((filter) =>
+          filter.kinds?.includes(39002) && !filter["#t"]
+            ? [roster(h.relay, "room", [h.viewer.pubkey])]
+            : filter.kinds?.includes(39000)
+              ? [roomMetadata]
+              : [],
+        );
+      return (await base?.(filters, ...rest)) ?? [];
+    });
     if (shape === "known reply") h.emit([parent], "replay");
     const reply = shape === "known reply" || shape === "unknown reply";
     const live = message(h.peer, "room", "@team see", 1_780_000_000, [
@@ -1225,33 +1233,45 @@ it.each(
     ]);
     h.emit([live], "live");
     await flush();
+    // Nothing alerts, by any category, before the viewer's groups load.
+    expect(h.show).not.toHaveBeenCalled();
+    if (member)
+      h.emit(
+        [
+          roster(h.relay, "team", [h.viewer.pubkey]),
+          metadata(h.relay, "team", "Team", 1_700_000_000, [
+            ["t", "group"],
+            ["handle", "team"],
+            ["mentionable"],
+          ]),
+        ],
+        "live",
+      );
+    await flush();
+    // The roster naming the viewer settles a member's mention by itself; a
+    // non-member's waits for the complete roster read.
+    if (!member) expect(h.show).not.toHaveBeenCalled();
+    h.owner.session.channels.ensureList();
+    await vi.waitFor(() =>
+      expect(h.owner.session.channels.list().rosterAsOf).toBeDefined(),
+    );
     release();
     await flush();
-    // A DM alerts as a direct message; anything else waits for the roster.
-    if (shape !== "dm") expect(h.show).not.toHaveBeenCalled();
-    h.emit(
-      [
-        roster(h.relay, "team", member ? [h.viewer.pubkey] : [h.peer.pubkey]),
-        metadata(h.relay, "team", "Team", 1_700_000_000, [
-          ["t", "group"],
-          ["handle", "team"],
-          ["mentionable"],
-        ]),
-      ],
-      "live",
-    );
+    // A DM alerts as a direct message either way; elsewhere only a member.
+    const alerts = member || shape === "dm" ? 1 : 0;
+    if (alerts) await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
     await flush();
-    if (member || shape === "dm")
-      await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
-    await flush();
-    expect(h.show).toHaveBeenCalledTimes(member || shape === "dm" ? 1 : 0);
-    if (member && shape !== "dm")
-      expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned");
+    expect(h.show).toHaveBeenCalledTimes(alerts);
+    if (member)
+      expect(h.show.mock.calls[0]?.[0].title).toContain(
+        shape === "dm" ? "direct message" : "mentioned a group",
+      );
   },
 );
 
-it("hands a group reply's alert to its mention when the roster lands while the thread alert waits to show", async () => {
-  vi.spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
+it("lets a waiting group reply through as it is before its window ends when the viewer's groups never load", async () => {
+  // Half a second before the fallback is due.
+  vi.spyOn(Date, "now").mockReturnValue(1_780_000_109_500);
   const h = await setup(
     undefined,
     undefined,
@@ -1261,40 +1281,22 @@ it("hands a group reply's alert to its mention when the roster lands while the t
     undefined,
     true,
   );
-  // The viewer's own conversation: the reply is thread attention at once.
+  // The viewer's own conversation: the reply is thread attention.
   const parent = message(h.viewer, "room", "mine", 1_779_999_990);
   h.emit([parent], "replay");
-  let finish!: (permission: "granted") => void;
-  h.permission.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
   const live = message(h.peer, "room", "@team see", 1_780_000_000, [
     ["e", parent.id, "", "reply"],
     ["g", "team"],
   ]);
   h.emit([live], "live");
-  // The thread alert passed its checks and waits on the platform.
-  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-  h.emit(
-    [
-      roster(h.relay, "team", [h.viewer.pubkey]),
-      metadata(h.relay, "team", "Team", 1_700_000_000, [
-        ["t", "group"],
-        ["handle", "team"],
-        ["mentionable"],
-      ]),
-    ],
-    "live",
-  );
   await flush();
-  finish("granted");
-  await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce());
+  expect(h.show).not.toHaveBeenCalled();
+  // Discovery never completes; the thread alert still goes out, once.
+  await vi.waitFor(() => expect(h.show).toHaveBeenCalledOnce(), {
+    timeout: 3000,
+  });
   await flush();
   expect(h.show).toHaveBeenCalledOnce();
-  expect(h.show.mock.calls[0]?.[0].title).toContain("mentioned");
 });
 
 it("explicit thread choices decide reply alerts; mentions still alert", async () => {
