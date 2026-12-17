@@ -3950,15 +3950,44 @@ it("ignores retained search when entering a category through the heading", async
   ).toBeNull();
 });
 
-it.each([false, true])(
-  "restores focus after the last preview item disappears unless focus moved (%s)",
-  async (moved) => {
+it.each([
+  { remaining: false, moved: false },
+  { remaining: false, moved: true },
+  { remaining: true, moved: false },
+  { remaining: true, moved: true },
+])(
+  "restores focus after a preview item disappears (remaining $remaining, moved $moved)",
+  async ({ remaining, moved }) => {
     const { snapshot, publish } = reviewPluginFixture({
       pluginsPage: true,
       activePluginTab: "core",
     });
+    if (remaining) {
+      const catalog = snapshot.configuration.catalog;
+      const first = catalog.plugins.find((p) => p.source === "bundled");
+      if (!first) throw new Error("Missing bundled fixture");
+      snapshot.configuration.catalog = {
+        ...catalog,
+        plugins: [
+          ...catalog.plugins,
+          {
+            ...first,
+            manifest: {
+              ...first.manifest,
+              id: "buzz.second",
+              name: "Second bundled",
+            },
+          },
+        ],
+      };
+      act(publish);
+    }
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Your plugins (1)" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: remaining ? "Your plugins (2)" : "Your plugins (1)",
+      }),
+    );
     const tile = await screen.findByRole("button", {
       name: "Alphabet bundled",
     });
@@ -3971,14 +4000,20 @@ it.each([false, true])(
     const catalog = snapshot.configuration.catalog;
     snapshot.configuration.catalog = {
       ...catalog,
-      plugins: catalog.plugins.map((p) => ({ ...p, enabled: false })),
+      plugins: catalog.plugins.map((p) =>
+        p.manifest.id === "buzz.alphabet" ? { ...p, enabled: false } : p,
+      ),
     };
     act(publish);
     expect(
       screen.getByRole("button", { name: "Enable Alphabet bundled" }),
     ).toBeVisible();
     expect(
-      moved ? back : screen.getByRole("region", { name: "Explore plugins" }),
+      moved
+        ? back
+        : remaining
+          ? screen.getByRole("button", { name: "View all your plugins" })
+          : screen.getByRole("region", { name: "Explore plugins" }),
     ).toHaveFocus();
   },
 );

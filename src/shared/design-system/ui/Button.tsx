@@ -10,6 +10,7 @@ type ButtonVariant =
   | "glass"
   | "subtle-muted"
   | "ghost"
+  | "disclosure"
   | "destructive"
   | "outline"
   | "outline-subtle"

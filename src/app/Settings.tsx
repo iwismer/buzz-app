@@ -517,6 +517,16 @@ function InstalledPreview({
   onToggle: (plugin: PluginInfo) => void;
 }) {
   const content = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLButtonElement>(null);
+  // The menu may return focus before the catalog removes its tile. WebKit
+  // can drop focus without a focusout event, so move it before removal.
+  const trackTile = useCallback((tile: HTMLLIElement | null) => {
+    if (!tile) return;
+    return () => {
+      if (tile.contains(document.activeElement))
+        footer.current?.focus({ preventScroll: true });
+    };
+  }, []);
   // Removing the last tile unmounts the trigger as well as the popup.
   useLayoutEffect(
     () => () => {
@@ -567,6 +577,7 @@ function InstalledPreview({
             return (
               <motion.li
                 key={id}
+                ref={trackTile}
                 className={styles.installedRow}
                 layout={reducedMotion ? false : "position"}
                 initial={reducedMotion ? false : { opacity: 0, y: 6 }}
@@ -624,7 +635,7 @@ function InstalledPreview({
             );
           })}
         </ul>
-        <Button size="sm" variant="link" onClick={onViewAll}>
+        <Button ref={footer} size="sm" variant="link" onClick={onViewAll}>
           View all your plugins
           <CaretRightIcon size={16} aria-hidden="true" />
         </Button>
@@ -3368,32 +3379,38 @@ export function Settings({
                         setOpenPreviewSection(open ? previewSection : null)
                       }
                     >
-                      <PopoverTrigger
-                        ref={previewTrigger}
-                        className={`${styles.installedToggle} text-label-sm`}
-                      >
-                        <span
-                          className={styles.installedMosaic}
-                          aria-hidden="true"
-                        >
-                          {previewPlugins.slice(0, 4).map((plugin) => (
-                            <PluginIcon
-                              key={plugin.manifest.id}
-                              plugin={plugin}
-                              size={10}
-                            />
-                          ))}
-                        </span>
-                        Your plugins ({previewPlugins.length})
-                        <motion.span
-                          className="flex"
-                          initial={false}
-                          animate={{ rotate: previewOpen ? 180 : 0 }}
-                          transition={{ duration: reducedMotion ? 0 : 0.18 }}
-                        >
-                          <CaretDownIcon size={16} aria-hidden="true" />
-                        </motion.span>
-                      </PopoverTrigger>
+                      <div className="justify-self-center">
+                        <PopoverTrigger
+                          ref={previewTrigger}
+                          render={
+                            <Button variant="disclosure">
+                              <span
+                                className={styles.installedMosaic}
+                                aria-hidden="true"
+                              >
+                                {previewPlugins.slice(0, 4).map((plugin) => (
+                                  <PluginIcon
+                                    key={plugin.manifest.id}
+                                    plugin={plugin}
+                                    size={10}
+                                  />
+                                ))}
+                              </span>
+                              Your plugins ({previewPlugins.length})
+                              <motion.span
+                                className="flex"
+                                initial={false}
+                                animate={{ rotate: previewOpen ? 180 : 0 }}
+                                transition={{
+                                  duration: reducedMotion ? 0 : 0.18,
+                                }}
+                              >
+                                <CaretDownIcon size={16} aria-hidden="true" />
+                              </motion.span>
+                            </Button>
+                          }
+                        />
+                      </div>
                       <InstalledPreview
                         section={pluginSection}
                         plugins={previewPlugins}

@@ -191,6 +191,17 @@
     min-height: var(--size-control-lg);
     padding-block: calc(var(--space-3) + var(--space-half));
   }
+  .buzz-button[data-variant="disclosure"] {
+    padding: var(--space-1) var(--space-4);
+    color: var(--text-subtle);
+  }
+  .buzz-button[data-variant="disclosure"]:is(
+    :hover,
+    [aria-expanded="true"]
+  ):not([data-disabled]) {
+    color: var(--text-standard);
+    background: var(--affordance-subtle-hover);
+  }
   .buzz-button[data-variant="prominent"] {
     background: var(--affordance-prominent);
     color: var(--text-on-prominent);
