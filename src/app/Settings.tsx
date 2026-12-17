@@ -523,8 +523,7 @@ function InstalledPreview({
   const trackTile = useCallback((tile: HTMLLIElement | null) => {
     if (!tile) return;
     return () => {
-      if (tile.contains(document.activeElement))
-        footer.current?.focus({ preventScroll: true });
+      if (tile.contains(document.activeElement)) footer.current?.focus();
     };
   }, []);
   // Removing the last tile unmounts the trigger as well as the popup.
